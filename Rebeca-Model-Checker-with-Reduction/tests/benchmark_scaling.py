@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Balanced repeated four-path scaling measurements, with explicit timeouts."""
-import argparse,csv,hashlib,json,os,platform,random,re,statistics,subprocess,time,shutil
+import argparse,csv,hashlib,json,platform,random,re,statistics,subprocess,time,shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from scaling_models import make_model
@@ -28,11 +28,11 @@ def copy_without_por(source,destination):
 
 def prepare(case,family,n,a):
     name=f'Scale_{family}_{n}';model=case/(name+'.rebeca');model.write_text(make_model(family,n))
-    export=ROOT.parent/'ARIA/output'/(name+'_pruned')
+    export=ROOT.parent/'ARIA/output'/name
     annotated=export/(name+'_annotated.rebeca')
     annotated.unlink(missing_ok=True)
     start=time.perf_counter()
-    command(['java','-jar',ROOT.parent/'ARIA/target/erdg-tool-0.1.0.jar','file',model],ROOT.parent/'ARIA',case/'aria.log')
+    command(['env','ARIA_PRUNE=0','ARIA_EXPORT=0','java','-jar',ROOT.parent/'ARIA/target/erdg-tool-0.1.0.jar','file',model],ROOT.parent/'ARIA',case/'aria.log')
     cost={'aria_export_seconds':time.perf_counter()-start,'modes':{}}
     if not annotated.exists() or body(annotated.read_text())!=body(model.read_text()):raise ValueError('Annotation changed bodies or export failed')
     (case/'annotated.rebeca').write_bytes(annotated.read_bytes())
@@ -139,9 +139,9 @@ def main():
     if a.audit_small and max(n for v in sizes.values() for n in v)>3:p.error('Finite graph audit restricted to <=3 workers; do not time exports')
     out=a.output.resolve()
     if out.exists():p.error('Choose a fresh output directory')
-    out.mkdir(parents=True);os.environ['ARIA_PRUNE']='1';os.environ['ARIA_EXPORT']='1'
+    out.mkdir(parents=True)
     result={'java':subprocess.run(['java','-version'],capture_output=True,text=True,check=True).stderr.strip(),
-            'native_flags':['-std=c++11','-pthread','-O2'],'diagnostics':False,'platform':platform.platform(),'compiler':subprocess.check_output(['g++','--version'],text=True).splitlines()[0],
+            'static_aria_prune':False,'native_flags':['-std=c++11','-pthread','-O2'],'diagnostics':False,'platform':platform.platform(),'compiler':subprocess.check_output(['g++','--version'],text=True).splitlines()[0],
             'rmc_jar_sha256':digest(ROOT/'target/rmc-2.14.jar'),'aria_jar_sha256':digest(ROOT.parent/'ARIA/target/erdg-tool-0.1.0.jar'),
             'modes':list(MODES),'schema_version':2,'repeats':a.repeats,'warmups_per_mode':1,'seed':a.seed,'graph_export':a.audit_small,'cases':[]}
     rng=random.Random(a.seed)

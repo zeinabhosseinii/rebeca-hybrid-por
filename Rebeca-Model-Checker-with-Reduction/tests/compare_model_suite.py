@@ -41,13 +41,13 @@ def sample(directory,index,timeout):
 def run_case(name,model,expected,out,repeats,timeout):
     case=out/name;case.mkdir(parents=True)
     forjar=ROOT.parent/'ARIA/target/erdg-tool-0.1.0.jar'
-    export_dir=ROOT.parent/'ARIA/output'/(name+'_pruned')
+    export_dir=ROOT.parent/'ARIA/output'/name
     for stale in (export_dir/(name+'_annotated.rebeca'),export_dir/(name+'_conditional.json')):
         stale.unlink(missing_ok=True)
     started=time.perf_counter()
-    command(['java','-jar',forjar,'file',model],ROOT.parent/'ARIA',case/'aria.log')
+    command(['env','ARIA_PRUNE=0','ARIA_EXPORT=0','java','-jar',forjar,'file',model],ROOT.parent/'ARIA',case/'aria.log')
     aria_seconds=time.perf_counter()-started
-    annotated=ROOT.parent/'ARIA/output'/(name+'_pruned')/(name+'_annotated.rebeca')
+    annotated=ROOT.parent/'ARIA/output'/name/(name+'_annotated.rebeca')
     if not annotated.exists() or body(annotated.read_text())!=body(model.read_text()):
         raise ValueError('Static export missing or changed model bodies')
     (case/'original.rebeca').write_bytes(model.read_bytes())
@@ -98,7 +98,6 @@ def main():
     out=a.output.resolve()
     if out.exists():p.error('Output already exists; choose a fresh --output to avoid stale results')
     out.mkdir(parents=True)
-    os.environ['ARIA_PRUNE']='1';os.environ['ARIA_EXPORT']='1'
     meta={'implementation_baseline':json.loads((ROOT/'tests/ARIA_BASELINE.json').read_text()),
           'rss_method':'per-native-child os.wait4 ru_maxrss, normalized to KiB',
           'platform':platform.platform(),'machine':platform.machine(),'repeats':a.repeats,
@@ -106,7 +105,7 @@ def main():
           'java':subprocess.run(['java','-version'],capture_output=True,text=True,check=True).stderr.strip(),
           'rmc_jar_sha256':digest(ROOT/'target/rmc-2.14.jar'),
           'aria_jar_sha256':digest(ROOT.parent/'ARIA/target/erdg-tool-0.1.0.jar'),
-          'native_flags':['-std=c++11','-pthread','-O2'],'diagnostics':False,'graph_export':False,
+          'static_aria_prune':False,'native_flags':['-std=c++11','-pthread','-O2'],'diagnostics':False,'graph_export':False,
           'scope':'Outcome and performance comparison, not semantic POR proof','rows':[]}
     def save():
         (out/'summary.json').write_text(json.dumps(meta,indent=2)+'\n')
