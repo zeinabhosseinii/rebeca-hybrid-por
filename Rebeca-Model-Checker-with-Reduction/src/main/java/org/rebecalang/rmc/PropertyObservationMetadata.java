@@ -100,14 +100,16 @@ public final class PropertyObservationMetadata {
  static class Effects {
   Set<List<String>> reads=new LinkedHashSet<>(),writes=new LinkedHashSet<>(),sends=new LinkedHashSet<>();
   Set<String> params=new HashSet<>();Index index;String instance;int nodes;boolean hasAssertions;
-  Effects(Index i,String name,MethodDeclaration method){index=i;instance=name;need(method.getBlock()!=null&&method.getAnnotations().isEmpty(),"missing/annotated method");for(var p:method.getFormalParameters()){need(scalar(p.getType())&&!RESERVED.contains(p.getName()),"reserved/reference/array parameters unsupported");params.add(p.getName());}}
+  private final boolean capacityOnly;
+  Effects(Index i,String name,MethodDeclaration method){this(i,name,method,false);}
+  Effects(Index i,String name,MethodDeclaration method,boolean capacityOnly){this.capacityOnly=capacityOnly;index=i;instance=name;need(method.getBlock()!=null&&method.getAnnotations().isEmpty(),"missing/annotated method");for(var p:method.getFormalParameters()){need(scalar(p.getType())&&!RESERVED.contains(p.getName()),"reserved/reference/array parameters unsupported");params.add(p.getName());}}
   void budget(int depth){need(depth<100&&++nodes<100000,"AST traversal budget");}
   List<String> local(TermPrimary t){need(CoreRebecaLabelUtility.STATE_VARIABLE.equals(t.getLabel()),"assignment target must be local state");return List.of(instance,index.field(instance,t.getName()));}
   void expr(Expression e,int depth){
    budget(depth);need(e!=null&&scalar(e.getType()),"unsupported expression type");
    if(e.getClass()==Literal.class)return;
    if(e.getClass()==TermPrimary.class){var t=term(e);if(CoreRebecaLabelUtility.STATE_VARIABLE.equals(t.getLabel()))reads.add(local(t));else need(params.contains(t.getName()),"unknown/nonlocal expression term");return;}
-   if(e.getClass()==BinaryExpression.class){var b=(BinaryExpression)e;need(OPS.contains(b.getOperator())||Set.of("+","-").contains(b.getOperator()),"side effect/arithmetic outside expression fragment");expr(b.getLeft(),depth+1);expr(b.getRight(),depth+1);return;}
+   if(e.getClass()==BinaryExpression.class){var b=(BinaryExpression)e;need(OPS.contains(b.getOperator())||Set.of("+","-").contains(b.getOperator())||(capacityOnly&&"*".equals(b.getOperator())),"side effect/arithmetic outside expression fragment");expr(b.getLeft(),depth+1);expr(b.getRight(),depth+1);return;}
    if(e.getClass()==UnaryExpression.class){var u=(UnaryExpression)e;need(Set.of("!","-","+").contains(u.getOperator()),"unary side effects unsupported");expr(u.getExpression(),depth+1);return;}
    throw new Reject("opaque expression "+e.getClass().getSimpleName());
   }

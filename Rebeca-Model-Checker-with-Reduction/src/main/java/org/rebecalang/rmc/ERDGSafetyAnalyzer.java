@@ -956,8 +956,19 @@ public class ERDGSafetyAnalyzer {
             AriaDependencyInput.apply(jsonPath, modelHash, idx.instanceTypeName, actionIds, sdiTable);
         }
         retainLocallyConflictingContinuations(g, svi, idx, sdiTable);
-        if (!NullaryQueueCertificate.provesQueueCapacity(rebecaModel, idx.maxMsgId + 1)) {
+        int width = idx.maxMsgId + 1;
+        Set<Integer> reachable = NullaryQueueCertificate.capacityCheckedActions(rebecaModel, width);
+        if (reachable == null) {
             retainQueueSpaceDependencies(g, sdiTable);
+        } else {
+            // The closed send graph includes every constructor seed and successor send.
+            // An unreachable action cannot block a choice, even if omitted from JSON.
+            for (var actor : sdiTable)
+                for (var action : actor)
+                    for (int receiver = 0; receiver < idx.instanceCount; receiver++)
+                        for (int message = 1; message < width; message++)
+                            if (!reachable.contains(receiver * width + message))
+                                action.get(receiver).set(message, false);
         }
         return new PORSafetyAnalyzer.Result(table, idx.maxMsgId, sdiTable, ampSetOrder);
     }

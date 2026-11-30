@@ -11,6 +11,7 @@ public final class NullaryQueueCertificate {
   public final List<List<List<List<Boolean>>>> sends=new ArrayList<>(), conflicts=new ArrayList<>();
   public final List<List<Boolean>> known=new ArrayList<>(), variablePayload=new ArrayList<>();
   public long tokenBound;
+  private Set<Integer> reachableActions;
   public int commutingScalarPairs;
  }
  private static Object scalarExpression(Expression e){
@@ -60,12 +61,12 @@ public final class NullaryQueueCertificate {
   }
   catch(RuntimeException failure){return new Assessment(null,failure.getMessage()==null?failure.getClass().getSimpleName():failure.getMessage());}
  }
- /** Prove capacity independently of an external observation. */
- static boolean provesQueueCapacity(RebecaModel model,int width){
+ /** Reachable action superset from constructor seeds, when queue capacity is proved. */
+ static Set<Integer> capacityCheckedActions(RebecaModel model,int width){
   try{
-   return analyzeChecked(model,null,width)!=null;
+   return analyzeChecked(model,null,width).reachableActions;
   }catch(PropertyObservationMetadata.Reject failure){
-   return false;
+   return null;
   }
  }
  private static Result analyzeChecked(RebecaModel model,PropertyModel property,int width){
@@ -74,6 +75,7 @@ public final class NullaryQueueCertificate {
     JsonObject metadata=PropertyObservationMetadata.audit(model,property);
     PropertyObservationMetadata.need(metadata.get("metadata_supported").getAsBoolean(),"unsupported_model_or_property_metadata");
    }
+   boolean capacityOnly=property==null;
    var index=new PropertyObservationMetadata.Index(model);List<String> names=new ArrayList<>(index.instances.keySet());int n=names.size();
    Map<List<String>,Integer> ids=new HashMap<>();Map<Integer,PropertyObservationMetadata.Effects> effects=new HashMap<>();Map<Integer,List<List<String>>> outgoing=new HashMap<>();Map<Integer,Integer> seeds=new HashMap<>();Map<Integer,Object> scalarPrograms=new HashMap<>();
    for(int r=0;r<n;r++){int m=1;for(var method:index.instances.get(names.get(r)).getMsgsrvs()){
@@ -86,10 +88,10 @@ public final class NullaryQueueCertificate {
    for(int r=0;r<n;r++){
     String name=names.get(r);var actor=index.instances.get(name);int m=1;
     for(var method:actor.getMsgsrvs()){
-     var f=new PropertyObservationMetadata.Effects(index,name,method);f.walk(method.getBlock(),0);int key=r*width+m++;effects.put(key,f);scalarPrograms.put(key,scalarProgram(method.getBlock()));outgoing.put(key,sends(method.getBlock(),f,false,false,literals,variablePayloads));
+     var f=new PropertyObservationMetadata.Effects(index,name,method,capacityOnly);f.walk(method.getBlock(),0);int key=r*width+m++;effects.put(key,f);if(!capacityOnly)scalarPrograms.put(key,scalarProgram(method.getBlock()));outgoing.put(key,sends(method.getBlock(),f,false,false,literals,variablePayloads));
     }
     for(var ctor:actor.getConstructors()){
-     var f=new PropertyObservationMetadata.Effects(index,name,ctor);f.walk(ctor.getBlock(),0);
+     var f=new PropertyObservationMetadata.Effects(index,name,ctor,capacityOnly);f.walk(ctor.getBlock(),0);
      for(var target:sends(ctor.getBlock(),f,false,true,literals,variablePayloads)){Integer key=ids.get(target);PropertyObservationMetadata.need(key!=null,"unmapped_constructor_message");seeds.merge(key,1,Integer::sum);tokens++;}
     }
    }
@@ -105,7 +107,19 @@ public final class NullaryQueueCertificate {
    long transientBound=tokens+1;
    for(var actor:index.instances.values())PropertyObservationMetadata.need(actor.getQueueSize()!=null&&actor.getQueueSize()>transientBound,"insufficient_queue_margin");
    Result result=new Result();result.tokenBound=tokens;
-   if(property==null)return result;
+   if(capacityOnly){
+    Set<Integer> reached=new HashSet<>(seeds.keySet());
+    Deque<Integer> pending=new ArrayDeque<>(reached);
+    while(!pending.isEmpty()){
+     int action=pending.removeFirst();
+     for(var target:outgoing.get(action)){
+      int id=ids.get(target);
+      if(reached.add(id))pending.add(id);
+     }
+    }
+    result.reachableActions=reached;
+    return result;
+   }
    Set<Integer> variableIds=new HashSet<>();
    for(var target:variablePayloads)variableIds.add(ids.get(target));
    for(int r=0;r<n;r++){
