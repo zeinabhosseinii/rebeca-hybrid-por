@@ -58,7 +58,6 @@ Output goes to `output/<ModelName>/`:
 | TicketService (2 customers) | 34 | 18 | 33% | Deadlock |
 | TicketService (3 customers) | 126 | 45 | 64% | Deadlock |
 | BankTransfer | 5,026 | 2,381 | 52% | Deadlock |
-| ResourceManager | 143,978 | 46,759 | 67% | — |
 | LoadBalancer | 992 | 362 | 63% | — |
 | SlotGuard | 3,521,765 | 919,634 | 74% | — |
 | GradientSync | 1,313 | 584 | 55% | Queue Overflow |
