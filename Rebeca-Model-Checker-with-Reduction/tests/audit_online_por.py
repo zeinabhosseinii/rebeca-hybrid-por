@@ -162,6 +162,8 @@ def run(full, online, model, output):
         'fbd2dbefff81ef86df52c961ba93784f8f5f3ff4bea7a2e9cf9c842ae579108b',
         'afdfc935b09c8ec0e1643cdcecd6bb6776d46a2774851939b1ebf1ffeeaf7513',
         '0cb73200e664c4632dc12b36d1d66293744e17d4076d5ab94f22c5ff3c2593d3',
+        'e2cdaa2e62324289071e398cf251a54c7f34d2065379f23b58c4033a12dc34f7',
+        '24c5af5a8c419a2c4ce2285f051dc1507f1f492b9b033049aad1deb664182956',
         '46f2c9b1fc316d5b85f842fae7d5bfdb1495ed9e082a4760de4e02190bb83774'}:
         raise ValueError('Sender projection is restricted to reviewed fixtures')
     graph = read_full_graph(full/'statespace.xml', full/'report.xml')
