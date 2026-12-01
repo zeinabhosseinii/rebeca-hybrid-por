@@ -29,12 +29,12 @@ public final class NullaryQueueCertificate {
   if(s instanceof TermPrimary)return "assertion_present"; // Such methods are explicitly excluded from scalar-equivalence relaxation.
   throw new PropertyObservationMetadata.Reject("opaque scalar program");
  }
- private static List<List<String>> sends(Statement statement,PropertyObservationMetadata.Effects context,boolean inBranch,boolean constructor,Map<List<String>,List<Object>> literals,Set<List<String>> variablePayloads){
+ private static List<List<String>> sends(Statement statement,PropertyObservationMetadata.Effects context,boolean inBranch,boolean allowConditional,Map<List<String>,List<Object>> literals,Set<List<String>> variablePayloads){
   List<List<String>> out=new ArrayList<>();
-  if(statement instanceof BlockStatement block){for(var child:block.getStatements())out.addAll(sends(child,context,inBranch,constructor,literals,variablePayloads));}
-  else if(statement instanceof ConditionalStatement branch){out.addAll(sends(branch.getStatement(),context,true,constructor,literals,variablePayloads));if(branch.getElseStatement()!=null)out.addAll(sends(branch.getElseStatement(),context,true,constructor,literals,variablePayloads));}
+  if(statement instanceof BlockStatement block){for(var child:block.getStatements())out.addAll(sends(child,context,inBranch,allowConditional,literals,variablePayloads));}
+  else if(statement instanceof ConditionalStatement branch){out.addAll(sends(branch.getStatement(),context,true,allowConditional,literals,variablePayloads));if(branch.getElseStatement()!=null)out.addAll(sends(branch.getElseStatement(),context,true,allowConditional,literals,variablePayloads));}
   else if(statement instanceof DotPrimary dot){
-   PropertyObservationMetadata.need(constructor||!inBranch,"conditional runtime send");
+   PropertyObservationMetadata.need(allowConditional||!inBranch,"conditional runtime send");
    var receiver=PropertyObservationMetadata.term(dot.getLeft());var call=(TermPrimary)dot.getRight();
    String target="self".equals(receiver.getName())?context.instance:context.index.bindings.get(context.instance).get(receiver.getName());
    PropertyObservationMetadata.need(target!=null,"unresolved send");List<String> label=List.of(target,call.getName().toUpperCase(Locale.ROOT));
@@ -67,6 +67,63 @@ public final class NullaryQueueCertificate {
    return analyzeChecked(model,null,width).reachableActions;
   }catch(PropertyObservationMetadata.Reject failure){
    return null;
+  }
+ }
+ /**
+  * A receiver and all of its transitive senders form a closed region. If constructors
+  * seed at most one frame there and each handler in the region can add at most one,
+  * an enabled receiver owns the only frame in the region. Reserve an extra slot
+  * for the enqueue before dequeue. Count both branches of a conditional.
+  */
+ static Set<String> singleFrameRegions(RebecaModel model) {
+  try {
+   PropertyObservationMetadata.need(!PropertyObservationMetadata.hasModelAnnotations(model), "annotated model");
+   var index = new PropertyObservationMetadata.Index(model);
+   Map<String, Set<String>> incoming = new HashMap<>();
+   Map<String, List<List<String>>> handlerTargets = new HashMap<>();
+   List<String> seeds = new ArrayList<>();
+   Map<List<String>, List<Object>> literals = new HashMap<>();
+   Set<List<String>> variablePayloads = new HashSet<>();
+   for (String actor : index.instances.keySet()) incoming.put(actor, new HashSet<>());
+   for (var entry : index.instances.entrySet()) {
+    String actor = entry.getKey();
+    var declaration = entry.getValue();
+    List<List<String>> outgoing = new ArrayList<>();
+    handlerTargets.put(actor, outgoing);
+    for (var method : declaration.getMsgsrvs()) {
+     var effects = new PropertyObservationMetadata.Effects(index, actor, method, true);
+     effects.walk(method.getBlock(), 0);
+     List<String> targets = sends(method.getBlock(), effects, false, true, literals, variablePayloads)
+         .stream().map(target -> target.get(0)).toList();
+     outgoing.add(targets);
+     for (String target : targets) incoming.get(target).add(actor);
+    }
+    for (var ctor : declaration.getConstructors()) {
+     var effects = new PropertyObservationMetadata.Effects(index, actor, ctor, true);
+     effects.walk(ctor.getBlock(), 0);
+     for (var target : sends(ctor.getBlock(), effects, false, true, literals, variablePayloads))
+      seeds.add(target.get(0));
+    }
+   }
+   Set<String> safe = new HashSet<>();
+   for (String receiver : index.instances.keySet()) {
+    Integer capacity = index.instances.get(receiver).getQueueSize();
+    if (capacity == null || capacity <= 2) continue;
+    Set<String> region = new HashSet<>();
+    Deque<String> pending = new ArrayDeque<>();
+    pending.add(receiver);
+    while (!pending.isEmpty()) {
+     String actor = pending.removeFirst();
+     if (region.add(actor)) pending.addAll(incoming.get(actor));
+    }
+    if (seeds.stream().filter(region::contains).limit(2).count() > 1) continue;
+    boolean singleFrame = region.stream().flatMap(actor -> handlerTargets.get(actor).stream())
+        .noneMatch(targets -> targets.stream().filter(region::contains).limit(2).count() > 1);
+    if (singleFrame) safe.add(receiver);
+   }
+   return safe;
+  } catch (PropertyObservationMetadata.Reject failure) {
+   return Set.of();
   }
  }
  private static Result analyzeChecked(RebecaModel model,PropertyModel property,int width){

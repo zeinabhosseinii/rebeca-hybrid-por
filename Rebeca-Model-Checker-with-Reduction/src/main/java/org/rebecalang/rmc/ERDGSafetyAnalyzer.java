@@ -959,7 +959,7 @@ public class ERDGSafetyAnalyzer {
         int width = idx.maxMsgId + 1;
         Set<Integer> reachable = NullaryQueueCertificate.capacityCheckedActions(rebecaModel, width);
         if (reachable == null) {
-            retainQueueSpaceDependencies(g, sdiTable);
+            retainQueueSpaceDependencies(g, sdiTable, idx, NullaryQueueCertificate.singleFrameRegions(rebecaModel));
         } else {
             // The closed send graph includes every constructor seed and successor send.
             // An unreachable action cannot block a choice, even if omitted from JSON.
@@ -979,9 +979,11 @@ public class ERDGSafetyAnalyzer {
      * independently proved. Include future senders, as for the SDI fallback.
      */
     private static void retainQueueSpaceDependencies(
-            SendGraph graph, List<List<List<List<Boolean>>>> dependencies) {
+            SendGraph graph, List<List<List<List<Boolean>>>> dependencies, ModelIndex index,
+            Set<String> singleFrameReceivers) {
         for (var destination : graph.senders.entrySet()) {
             int receiver = instanceOf(destination.getKey());
+            if (singleFrameReceivers.contains(index.instanceNames.get(receiver))) continue;
             for (int sender : destination.getValue()) {
                 int senderActor = instanceOf(sender);
                 if (senderActor == receiver) continue;
