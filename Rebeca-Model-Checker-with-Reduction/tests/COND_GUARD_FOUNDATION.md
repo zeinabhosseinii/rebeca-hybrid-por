@@ -72,4 +72,15 @@ handler mismatch. Missing inputs or inconsistent references fail the command.
 Full Java compilation and both test layers passed on the validation host with
 the original compiler 2.27 artifact. No C++ solver behavior changed, so the
 previous LoadBalancer 27/32 and first-deadlock behavior are not new measurements
-of a runtime guard optimization. Runtime COND pruning remains unimplemented.
+of a runtime guard optimization.
+
+The online JSON path now has a separate, restricted COND rule. A source
+handler with a single integer parameter comparison and an empty false branch
+can supply a candidate when its actual queued argument makes the guard false.
+The compiler AST must prove the receiver is in a closed one-frame region,
+and the existing cycle proviso still applies. The static dependency matrix
+continues to retain every COND pair. True guards, unsupported conditions,
+and handlers with an effect outside the guard use the existing selection.
+
+Run `python3 tests/validate_dynamic_cond_por.py --output tmp/DynamicCondRegression`
+to check positive and negative controls and audit the finite full graph.

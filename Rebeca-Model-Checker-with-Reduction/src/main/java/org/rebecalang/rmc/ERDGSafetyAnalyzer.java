@@ -941,6 +941,7 @@ public class ERDGSafetyAnalyzer {
         });
         List<Integer> ampSetOrder = Arrays.asList(orderArr);
 
+        List<List<Integer>> dynamicCondGuards = List.of();
         if (jsonPath != null) {
             Map<String, int[]> actionIds = new LinkedHashMap<>();
             for (String inst : idx.instanceNames) {
@@ -953,7 +954,9 @@ public class ERDGSafetyAnalyzer {
                     }
                 }
             }
-            AriaDependencyInput.apply(jsonPath, modelHash, idx.instanceTypeName, actionIds, sdiTable);
+            Set<String> conditional = AriaDependencyInput.apply(jsonPath, modelHash, idx.instanceTypeName,
+                    actionIds, sdiTable);
+            dynamicCondGuards = NullaryQueueCertificate.emptyFalseBranches(rebecaModel, conditional);
         }
         retainLocallyConflictingContinuations(g, svi, idx, sdiTable);
         int width = idx.maxMsgId + 1;
@@ -970,7 +973,7 @@ public class ERDGSafetyAnalyzer {
                             if (!reachable.contains(receiver * width + message))
                                 action.get(receiver).set(message, false);
         }
-        return new PORSafetyAnalyzer.Result(table, idx.maxMsgId, sdiTable, ampSetOrder);
+        return new PORSafetyAnalyzer.Result(table, idx.maxMsgId, sdiTable, ampSetOrder, dynamicCondGuards);
     }
 
     /**

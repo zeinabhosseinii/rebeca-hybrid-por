@@ -9,7 +9,7 @@ import java.util.*;
 public final class AriaDependencyInput {
     private AriaDependencyInput() {}
 
-    public static void apply(String path, String sourceHash, Map<String, String> instanceTypes,
+    public static Set<String> apply(String path, String sourceHash, Map<String, String> instanceTypes,
                              Map<String, int[]> modelActions,
                              List<List<List<List<Boolean>>>> matrix) {
         try {
@@ -29,6 +29,7 @@ public final class AriaDependencyInput {
             require(instances.equals(instanceTypes.keySet()), "Instance inventory mismatch");
             Map<Integer, int[]> actions = new HashMap<>();
             Set<String> labels = new HashSet<>();
+            Map<Integer, String> actionLabels = new HashMap<>();
             for (JsonElement element : root.getAsJsonArray("actions")) {
                 JsonObject action = element.getAsJsonObject();
                 int id = action.get("id").getAsInt();
@@ -36,10 +37,12 @@ public final class AriaDependencyInput {
                 require(modelActions.containsKey(label), "Unknown model action " + label);
                 require(labels.add(label) && actions.put(id, modelActions.get(label)) == null,
                         "Duplicate action " + label);
+                actionLabels.put(id, label);
             }
             // Validate the complete table before mutating the caller's matrix.
             Map<String, Boolean> pairs = new HashMap<>();
             int conditional = 0;
+            Set<String> conditionalActions = new HashSet<>();
             for (JsonElement element : root.getAsJsonArray("actionDependencies")) {
                 JsonObject pair = element.getAsJsonObject();
                 int left = pair.get("left").getAsInt(), right = pair.get("right").getAsInt();
@@ -50,7 +53,11 @@ public final class AriaDependencyInput {
                 require(actions.get(left)[0] != actions.get(right)[0] || dependent,
                         "Same-instance actions must retain dependency");
                 require(pairs.put(left + ":" + right, dependent) == null, "Duplicate pair");
-                if (cls.equals("COND")) conditional++;
+                if (cls.equals("COND")) {
+                    conditional++;
+                    conditionalActions.add(actionLabels.get(left));
+                    conditionalActions.add(actionLabels.get(right));
+                }
             }
             long count = actions.size();
             require(pairs.size() == count * (count + 1) / 2, "Incomplete dependency table");
@@ -76,6 +83,7 @@ public final class AriaDependencyInput {
             }
             System.out.println("ARIA-JSON: loaded " + actions.size() + " actions, " + pairs.size()
                     + " pairs; " + conditional + " conditional pairs retained as dependent");
+            return Set.copyOf(conditionalActions);
         } catch (Exception ex) {
             throw new IllegalArgumentException("Cannot import ARIA JSON " + path + ": " + ex.getMessage(), ex);
         }

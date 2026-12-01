@@ -1,0 +1,19 @@
+reactiveclass Source(4) {
+    knownrebecs { Sink sink; }
+    Source(int initial) { self.check(initial); }
+    msgsrv check(int requested) {
+        if (requested > 0) { sink.accept(); self.again(); }
+    }
+    msgsrv again() { self.check(0); }
+}
+reactiveclass Sink(5) {
+    statevars { int count; }
+    Sink() { count = 0; self.keepAlive(); }
+    msgsrv accept() { count = count + 1; }
+    msgsrv keepAlive() { self.keepAlive(); }
+}
+main {
+    Sink sink():();
+    Source alpha(sink):(1);
+    Source beta(sink):(1);
+}

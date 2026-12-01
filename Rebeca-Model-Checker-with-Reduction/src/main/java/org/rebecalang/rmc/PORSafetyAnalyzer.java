@@ -66,27 +66,25 @@ public class PORSafetyAnalyzer {
          */
         public final List<Integer> ampSetOrder;
 
+        public final List<List<Integer>> dynamicCondGuards;
+
         Result(List<List<Boolean>> safeActionsTable, int maxMsgId) {
-            this.safeActionsTable = safeActionsTable;
-            this.maxMsgId = maxMsgId;
-            this.sdiMatrix = null;
-            this.ampSetOrder = null;
+            this(safeActionsTable, maxMsgId, null, null, List.of());
         }
 
         Result(List<List<Boolean>> safeActionsTable, int maxMsgId,
                List<List<List<List<Boolean>>>> sdiMatrix) {
-            this.safeActionsTable = safeActionsTable;
-            this.maxMsgId = maxMsgId;
-            this.sdiMatrix = sdiMatrix;
-            this.ampSetOrder = null;
+            this(safeActionsTable, maxMsgId, sdiMatrix, null, List.of());
         }
 
         Result(List<List<Boolean>> safeActionsTable, int maxMsgId,
-               List<List<List<List<Boolean>>>> sdiMatrix, List<Integer> ampSetOrder) {
+               List<List<List<List<Boolean>>>> sdiMatrix, List<Integer> ampSetOrder,
+               List<List<Integer>> dynamicCondGuards) {
             this.safeActionsTable = safeActionsTable;
             this.maxMsgId = maxMsgId;
             this.sdiMatrix = sdiMatrix;
             this.ampSetOrder = ampSetOrder;
+            this.dynamicCondGuards = dynamicCondGuards;
         }
     }
 

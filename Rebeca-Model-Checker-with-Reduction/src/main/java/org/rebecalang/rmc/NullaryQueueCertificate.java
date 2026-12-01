@@ -126,6 +126,56 @@ public final class NullaryQueueCertificate {
    return Set.of();
   }
  }
+ /**
+  * A false guard in this fragment consumes the only frame in a closed region
+  * without sending, writing, or asserting. Every step outside the region
+  * therefore commutes with it. Guards come from the compiler AST, while the
+  * validated JSON identifies which actions have a conditional dependency.
+  */
+ static List<List<Integer>> emptyFalseBranches(RebecaModel model, Set<String> conditionalActions) {
+  if (conditionalActions.isEmpty()) return List.of();
+  Set<String> closedReceivers = singleFrameRegions(model);
+  if (closedReceivers.isEmpty()) return List.of();
+
+  var index = new PropertyObservationMetadata.Index(model);
+  // Bit masks encode which of the less/equal/greater comparisons satisfy the guard.
+  Map<String, Integer> comparisons = Map.of("<", 1, "<=", 3, "==", 2, "!=", 5, ">=", 6, ">", 4);
+  List<List<Integer>> rows = new ArrayList<>();
+  int actorId = 0;
+  for (var entry : index.instances.entrySet()) {
+   String actor = entry.getKey();
+   int messageId = 0;
+   for (var method : entry.getValue().getMsgsrvs()) {
+    messageId++;
+    if (!closedReceivers.contains(actor) || !conditionalActions.contains(actor + "." + method.getName())
+        || method.getFormalParameters().size() != 1) continue;
+    var parameter = method.getFormalParameters().get(0);
+    if (!"int".equals(parameter.getType().getTypeName())) continue;
+    var statements = method.getBlock().getStatements();
+    if (statements.size() != 1 || !(statements.get(0) instanceof ConditionalStatement branch)
+        || branch.getElseStatement() != null
+        || !(branch.getCondition() instanceof BinaryExpression condition)
+        || !(condition.getLeft() instanceof TermPrimary term)
+        || !parameter.getName().equals(term.getName())
+        || term.getParentSuffixPrimary() != null || !term.getIndices().isEmpty()
+        || org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaLabelUtility.STATE_VARIABLE.equals(term.getLabel())
+        || !(condition.getRight() instanceof Literal literal)
+        || !Set.of("int", "short", "byte").contains(literal.getType().getTypeName())) continue;
+    Integer mask = comparisons.get(condition.getOperator());
+    if (mask == null) continue;
+    try {
+     int bound = Integer.parseInt(literal.getLiteralValue());
+     if (Integer.toString(bound).equals(literal.getLiteralValue()))
+      rows.add(List.of(actorId, messageId, mask, bound));
+    } catch (NumberFormatException ignored) {
+     // Unsupported literals leave the dependency intact.
+    }
+   }
+   actorId++;
+  }
+  return rows;
+ }
+
  private static Result analyzeChecked(RebecaModel model,PropertyModel property,int width){
    PropertyObservationMetadata.need(!PropertyObservationMetadata.hasModelAnnotations(model),"annotated model");
    if(property!=null){
