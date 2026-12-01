@@ -1,0 +1,47 @@
+reactiveclass Worker(3) {
+    knownrebecs { Relay relay; Cell cell; }
+    statevars { byte id; byte progress; }
+    Worker(byte workerId) {
+        id = workerId;
+        progress = 0;
+        self.begin();
+    }
+    msgsrv begin() {
+        progress = 1;
+        if (id == 0) {
+            cell.store(id);
+        }
+        relay.forward();
+        self.finish();
+    }
+    msgsrv finish() {
+        progress = 2;
+    }
+}
+
+reactiveclass Relay(3) {
+    statevars { boolean forwarded; }
+    Relay() { forwarded = false; }
+    msgsrv forward() {
+        forwarded = true;
+    }
+}
+
+reactiveclass Cell(5) {
+    statevars { int value; }
+    Cell() {
+        value = -1;
+        self.keepAlive();
+        self.store(0);
+    }
+    msgsrv store(byte newValue) { value = newValue; }
+    msgsrv keepAlive() { self.keepAlive(); }
+}
+
+main {
+    Cell cell():();
+    Worker worker1(relay1, cell):(1);
+    Worker worker2(relay2, cell):(2);
+    Relay relay1():();
+    Relay relay2():();
+}
