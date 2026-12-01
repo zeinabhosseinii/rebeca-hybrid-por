@@ -256,10 +256,15 @@ public class TimedRebecaFileGenerator extends CoreRebecaFileGenerator {
                 !fileGeneratorProperties.isSymmetry() && propertyModel == null &&
                 assertions.isEmpty() && definitions.isEmpty());
 
-        context.put("cycleBarriersAllowed", fileGeneratorProperties.isAriaReduction() &&
+        boolean cycleBarriersAllowed = fileGeneratorProperties.isAriaReduction() &&
                 !fileGeneratorProperties.isSymmetry() && propertyModel == null &&
                 assertions.isEmpty() && definitions.isEmpty() &&
-                org.rebecalang.rmc.ERDGSafetyAnalyzer.supportsFullExpansionBarriers(rebecaModel));
+                org.rebecalang.rmc.ERDGSafetyAnalyzer.supportsFullExpansionBarriers(rebecaModel);
+        context.put("cycleBarriersAllowed", cycleBarriersAllowed);
+        if (cycleBarriersAllowed) {
+            var privateBranches = org.rebecalang.rmc.NullaryQueueCertificate.privateParameterBranches(rebecaModel);
+            if (!privateBranches.isEmpty()) context.put("privateParameterBranches", privateBranches);
+        }
 
 		if (porResult.sdiMatrix != null)
 			context.put("sdiMatrix", porResult.sdiMatrix);

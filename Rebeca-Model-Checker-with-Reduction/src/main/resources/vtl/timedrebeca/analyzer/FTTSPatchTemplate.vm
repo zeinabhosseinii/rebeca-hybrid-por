@@ -340,6 +340,33 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
         cursor = k + 1;
     }
     if (!choices.empty()) return choices;
+#if($privateParameterBranches)
+    static const int privateBranches[][3] = {
+#foreach($row in $privateParameterBranches)
+        {#foreach($value in $row)$value#if(!$foreach.last), #end#end},
+#end
+    };
+    if (execTime == current.currentTime && rebecs[r]->getNow() == execTime &&
+        rebecs[r]->executionTime[0] == execTime && rebecs[r]->deadline[0] == MAX_TIME &&
+        rebecs[r]->maxParamLength == INT_SIZE && getNumberOfAlternatives(r, execTime) == 1 &&
+        rebecs[r]->messageQueue[1] == 0) {
+        int message = (unsigned char)rebecs[r]->messageQueue[0];
+        for (const auto& branch : privateBranches) {
+            if (r != branch[0] || message != branch[1]) continue;
+            int argument;
+            memcpy(&argument, rebecs[r]->paramQueue[0], sizeof(argument));
+            if (argument < branch[2]) {
+#ifdef POR_DIAGNOSTICS
+                cerr << "POR_PRIVATE_PARAMETER state=" << current.state->stateID
+                     << " actor=" << rebecs[r]->getName() << " msg=" << message
+                     << " argument=" << argument << " upperBound=" << branch[2] << endl;
+#endif
+                choices.push_back({r, message, "closed_single_frame_parameter_branch", {0}});
+                return choices;
+            }
+        }
+    }
+#end
     // Global safety alone does NOT justify splitting distinct methods of one actor.
 #if($ariaPropertyFilterEnabled && $tokenQueueCertified)
     if (!isNullaryQueueCandidateSafe(r, execTime)) return choices;
