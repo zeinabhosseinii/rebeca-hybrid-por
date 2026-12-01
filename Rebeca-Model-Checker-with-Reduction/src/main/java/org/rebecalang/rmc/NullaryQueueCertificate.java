@@ -2,7 +2,6 @@ package org.rebecalang.rmc;
 
 import java.util.*;
 import com.google.gson.*;
-import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaLabelUtility;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.*;
 import org.rebecalang.compiler.propertycompiler.generalrebeca.objectmodel.PropertyModel;
 
@@ -77,10 +76,6 @@ public final class NullaryQueueCertificate {
   * for the enqueue before dequeue. Count both branches of a conditional.
   */
  static Set<String> singleFrameRegions(RebecaModel model) {
-  return closedSingleFrameRegions(model).keySet();
- }
-
- private static Map<String, Set<String>> closedSingleFrameRegions(RebecaModel model) {
   try {
    PropertyObservationMetadata.need(!PropertyObservationMetadata.hasModelAnnotations(model), "annotated model");
    var index = new PropertyObservationMetadata.Index(model);
@@ -110,7 +105,7 @@ public final class NullaryQueueCertificate {
       seeds.add(target.get(0));
     }
    }
-   Map<String, Set<String>> safe = new HashMap<>();
+   Set<String> safe = new HashSet<>();
    for (String receiver : index.instances.keySet()) {
     Integer capacity = index.instances.get(receiver).getQueueSize();
     if (capacity == null || capacity <= 2) continue;
@@ -124,72 +119,13 @@ public final class NullaryQueueCertificate {
     if (seeds.stream().filter(region::contains).limit(2).count() > 1) continue;
     boolean singleFrame = region.stream().flatMap(actor -> handlerTargets.get(actor).stream())
         .noneMatch(targets -> targets.stream().filter(region::contains).limit(2).count() > 1);
-    if (singleFrame) safe.put(receiver, region);
+    if (singleFrame) safe.add(receiver);
    }
    return safe;
   } catch (PropertyObservationMetadata.Reject failure) {
-   return Map.of();
+   return Set.of();
   }
  }
-
- /**
-  * Rows identify a single int parameter guard and its upper bound. The true branch
-  * must send exactly once inside a certified region, forwarding its parameter.
-  * The region analysis has already checked statement shapes and resolved bindings.
-  */
- public static List<List<Integer>> privateParameterBranches(RebecaModel model) {
-  var regions = closedSingleFrameRegions(model);
-  if (regions.isEmpty()) return List.of();
-
-  var index = new PropertyObservationMetadata.Index(model);
-  List<List<Integer>> rows = new ArrayList<>();
-  int actorId = 0;
-  for (var entry : index.instances.entrySet()) {
-   String actor = entry.getKey();
-   Set<String> region = regions.get(actor);
-   int messageId = 0;
-   for (var method : entry.getValue().getMsgsrvs()) {
-    messageId++;
-    if (region == null || method.getFormalParameters().size() != 1) continue;
-    var parameter = method.getFormalParameters().get(0);
-    if (!"int".equals(parameter.getType().getTypeName())) continue;
-    var statements = method.getBlock().getStatements();
-    if (statements.size() != 1 || !(statements.get(0) instanceof ConditionalStatement branch)
-        || !(branch.getCondition() instanceof BinaryExpression condition)
-        || !"<".equals(condition.getOperator())
-        || !parameterTerm(condition.getLeft(), parameter.getName())
-        || !(condition.getRight() instanceof Literal bound)
-        || !Set.of("byte", "short", "int").contains(bound.getType().getTypeName())) continue;
-
-    Statement taken = branch.getStatement();
-    if (taken instanceof BlockStatement block && block.getStatements().size() == 1)
-     taken = block.getStatements().get(0);
-    if (!(taken instanceof DotPrimary send)) continue;
-    String receiver = PropertyObservationMetadata.term(send.getLeft()).getName();
-    String target = "self".equals(receiver) ? actor : index.bindings.get(actor).get(receiver);
-    if (!region.contains(target)) continue;
-    Integer targetCapacity = index.instances.get(target).getQueueSize();
-    if (targetCapacity == null || targetCapacity <= 2) continue;
-    var arguments = ((TermPrimary) send.getRight()).getParentSuffixPrimary().getArguments();
-    if (arguments.size() != 1 || !parameterTerm(arguments.get(0), parameter.getName())) continue;
-    try {
-     int limit = Integer.parseInt(bound.getLiteralValue());
-     if (Integer.toString(limit).equals(bound.getLiteralValue())) rows.add(List.of(actorId, messageId, limit));
-    } catch (NumberFormatException ignored) {
-     // An unsupported literal cannot justify a partial expansion.
-    }
-   }
-   actorId++;
-  }
-  return rows;
- }
-
- private static boolean parameterTerm(Expression expression, String name) {
-  return expression instanceof TermPrimary term && name.equals(term.getName()) &&
-      term.getParentSuffixPrimary() == null && term.getIndices().isEmpty() &&
-      !CoreRebecaLabelUtility.STATE_VARIABLE.equals(term.getLabel());
- }
-
  private static Result analyzeChecked(RebecaModel model,PropertyModel property,int width){
    PropertyObservationMetadata.need(!PropertyObservationMetadata.hasModelAnnotations(model),"annotated model");
    if(property!=null){
