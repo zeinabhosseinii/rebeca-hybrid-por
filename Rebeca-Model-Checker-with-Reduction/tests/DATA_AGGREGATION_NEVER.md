@@ -1,57 +1,51 @@
-# DataAggregation with NEVER-pruned sends
+# DataAggregation with one NEVER-pruned send
 
-This variant keeps the original `DataAggregation.rebeca` intact and gives two
-collectors an immutable `Active=false` constructor value. Their `submit` handler
-contains a send guarded by `Active`; the journal analyzer proves those two sends
-NEVER. The other two collectors remain active. The repository capacity is one,
-so both active sends can still produce a real queue overflow.
+This separate variant leaves the original `DataAggregation.rebeca` unchanged.
+Only `Collector3` receives the immutable constructor value `Active=false`. Its
+`submit` handler contains a send guarded by `Active`; the journal analyzer proves
+that single send NEVER. Collectors 1, 2 and 4 remain active. The repository has
+capacity one, so two active sends still produce a real queue overflow.
 
 ## Compared implementations
 
 | Path | Implementation and settings |
 |---|---|
-| Full | Original, unannotated variant with no reduction flags |
-| Static | `zeinabhosseinii/aria-model-checker` `main` at `2adde82ec4d3b62685789c2b2af2dbbd65e77c46`; its unpruned priority output, run without `--aria` |
-| Journal | Hybrid project JSON export with `ARIA_PRUNE=1 ARIA_EXPORT=1`, run with `--aria --aria-json` |
+| Full | Unannotated variant, without reduction flags |
+| Static | `zeinabhosseinii/aria-model-checker` `main` at `2adde82ec4d3b62685789c2b2af2dbbd65e77c46`; default unpruned priority output, run without `--aria` |
+| Journal | Hybrid JSON export with `ARIA_PRUNE=1 ARIA_EXPORT=1`, run with `--aria --aria-json` |
 
-The static source above has no guard-pruning implementation or `ARIA_PRUNE`
-switch. Its ordinary analysis retains the syntactic sends from all four
-collectors and reports six collector-pair RIG edges. The journal JSON prunes the
-two `submit -> Repository.Store` sends for `Collector3` and `Collector4`, leaving the active `Collector1`/`Collector2` pair dependent.
+The static repository has no guard-pruning pass or `ARIA_PRUNE` option. Its
+dependency analysis retains the syntactic sends from all four collectors and
+reports six collector-pair RIG edges. The journal export prunes only
+`Collector3.submit -> Repository.Store`; the other three senders remain active
+and dependent.
 
 ## Results
 
-Counts are reached states / reported transitions. Every run stops at the first
-queue overflow, so these are error-prefix counts, not complete reachability
-graphs.
+Counts are reached states / transitions before the first error. They are
+error-prefix counts, not complete reachability graphs.
 
 | Path | States / transitions | Result | Counterexample trace states |
 |---|---:|---|---:|
-| Full, no reduction | 306 / 463 | queue overflow | 22 |
-| Static, unpruned ARIA baseline | 296 / 453 | queue overflow | 22 |
-| Journal, pruned JSON | 26 / 26 | queue overflow | 25 |
-| Journal-generated control, PO disabled | 306 / 463 | queue overflow | 22 |
+| Full, no reduction | 295 / 397 | queue overflow | 16 |
+| Static, unpruned baseline | 221 / 310 | queue overflow | 15 |
+| Journal, one NEVER-pruned send | 26 / 26 | queue overflow | 24 |
+| Journal-generated control, PO disabled | 295 / 397 | queue overflow | 16 |
 
-The same-generated control shows that the journal's 26-state result comes from
-POR, not just from a different generated representation. A diagnostics run
-recorded 22 accepted action-level `global_dependency_check` trials and two full
-expansions before the error. Both statically dependent active senders remain
-dependent, and all three production paths report the overflow.
-
-This is a focused finite benchmark showing that NEVER pruning can improve the
-dynamic result while the unpruned static priorities reduce less. Since each
-production run stops on the overflow, the counts do not establish equivalence
-of complete graphs or a general correctness theorem.
+The same-generated control confirms that the 26-state journal run is reduced by
+POR, rather than only differing because of code generation. All three
+production paths still detect the actual overflow. Since each production
+exploration stops at that error, these counts do not prove equivalence of the
+complete graphs or a general correctness theorem.
 
 ## Reproduction outline
 
-1. Build the linked static repository with JDK 17 and run it on this model with
-   its default unpruned behavior to produce the priority-annotated model.
-2. In the hybrid `ARIA` directory, export journal JSON with
-   `ARIA_PRUNE=1 ARIA_EXPORT=1` from this same unannotated model.
-3. Generate and run three FTTS RMC variants: original model, static annotated
-   model, and original model with `--aria --aria-json <export>`.
+1. Build the linked static repository with JDK 17; run its default, unpruned
+   analysis on this model and check the generated priority-annotated model.
+2. Export journal JSON from the hybrid `ARIA` analyzer with
+   `ARIA_PRUNE=1 ARIA_EXPORT=1` on the same input model.
+3. Generate and run the full, static-priority and journal-JSON FTTS variants.
+   For the control, use the generated journal C++ and disable `PO` in `Config.h`.
 
-The full logs, generated checkers and first-error traces from the measurement are
-kept in the temporary comparison directory used during the run, not committed
-to the repository.
+The generated checkers and first-error traces are in the temporary comparison
+directory `/tmp/DataAggregationOneNever_run`.
