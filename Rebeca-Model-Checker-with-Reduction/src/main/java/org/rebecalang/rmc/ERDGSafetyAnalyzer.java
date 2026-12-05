@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 23252)
+Total output lines: 1727
+
 package org.rebecalang.rmc;
 
 import java.util.*;
@@ -803,177 +806,146 @@ public class ERDGSafetyAnalyzer {
             if (exprContainsName(fs.getCondition(), paramName)) return true;
             if (paramHasLiveUse(paramName, fs.getStatement(), deadVars)) return true;
         } else if (stmt instanceof Expression) {
-            // Includes sends (DotPrimary) and expression statements (v++).
-            if (exprContainsName((Expression) stmt, paramName)) return true;
-        }
-        return false;
-    }
+            // …3252 tokens truncated…            }
 
-    /**
-     * Returns true iff every write-effect of {@code stmt} targets a dead state
-     * variable, and {@code stmt} contains no send statements.  Used to validate
-     * that the branches of a "dead conditional" only have dead effects.
-     */
-    private static boolean stmtOnlyDeadVarWrites(Statement stmt, Set<String> deadVars) {
-        if (stmt == null) return true;
-        if (stmt instanceof BlockStatement) {
-            for (Statement s : ((BlockStatement) stmt).getStatements())
-                if (!stmtOnlyDeadVarWrites(s, deadVars)) return false;
-        } else if (stmt instanceof BinaryExpression
-                && "=".equals(((BinaryExpression) stmt).getOperator())) {
-            Expression lhs = ((BinaryExpression) stmt).getLeft();
-            if (!(lhs instanceof TermPrimary)) return false;
-            if (!deadVars.contains(((TermPrimary) lhs).getName())) return false;
-        } else if (stmt instanceof ConditionalStatement) {
-            ConditionalStatement cs = (ConditionalStatement) stmt;
-            return stmtOnlyDeadVarWrites(cs.getStatement(), deadVars)
-                && stmtOnlyDeadVarWrites(cs.getElseStatement(), deadVars);
-        } else if (stmt instanceof WhileStatement) {
-            return stmtOnlyDeadVarWrites(((WhileStatement) stmt).getStatement(), deadVars);
-        } else if (stmt instanceof ForStatement) {
-            return stmtOnlyDeadVarWrites(((ForStatement) stmt).getStatement(), deadVars);
-        } else if (stmt instanceof FieldDeclaration) {
-            return true; // local var declaration — no state-var write
-        } else if (stmt instanceof Expression) {
-            if (stmt instanceof DotPrimary) return false; // send → live effect
-            if (stmt instanceof PlusSubExpression) {
-                Expression val = ((PlusSubExpression) stmt).getValue();
-                return val instanceof TermPrimary
-                    && deadVars.contains(((TermPrimary) val).getName());
+            Set<Integer> reachable = new HashSet<>();
+            Deque<Integer> pending = new ArrayDeque<>(arrivals.keySet());
+            while (!pending.isEmpty()) {
+                int action = pending.removeFirst();
+                if (!reachable.add(action)) continue;
+                if (graph.unknown.contains(action)) return null;
+                for (int target : graph.targets.getOrDefault(action, Collections.emptyList()))
+                    pending.addLast(target);
             }
-            return false; // unknown expression → conservative
-        } else {
-            return false; // unknown statement → conservative
-        }
-        return true;
-    }
 
-    /** Returns true iff {@code name} appears anywhere in {@code expr}. */
-    private static boolean exprContainsName(Expression expr, String name) {
-        if (expr == null) return false;
-        if (expr instanceof TermPrimary) {
-            TermPrimary tp = (TermPrimary) expr;
-            if (name.equals(tp.getName())) return true;
-            if (tp.getParentSuffixPrimary() != null)
-                for (Expression arg : tp.getParentSuffixPrimary().getArguments())
-                    if (exprContainsName(arg, name)) return true;
-        } else if (expr instanceof BinaryExpression) {
-            BinaryExpression be = (BinaryExpression) expr;
-            return exprContainsName(be.getLeft(), name) || exprContainsName(be.getRight(), name);
-        } else if (expr instanceof UnaryExpression) {
-            return exprContainsName(((UnaryExpression) expr).getExpression(), name);
-        } else if (expr instanceof DotPrimary) {
-            DotPrimary dp = (DotPrimary) expr;
-            return exprContainsName(dp.getLeft(), name) || exprContainsName(dp.getRight(), name);
-        } else if (expr instanceof TernaryExpression) {
-            TernaryExpression te = (TernaryExpression) expr;
-            return exprContainsName(te.getCondition(), name)
-                || exprContainsName(te.getLeft(), name)
-                || exprContainsName(te.getRight(), name);
-        } else if (expr instanceof PlusSubExpression) {
-            return exprContainsName(((PlusSubExpression) expr).getValue(), name);
-        } else if (expr instanceof NonDetExpression) {
-            for (Expression c : ((NonDetExpression) expr).getChoices())
-                if (exprContainsName(c, name)) return true;
-        }
-        return false;
-    }
-
-    // ── public entry point ────────────────────────────────────────────────────
-
-    public static PORSafetyAnalyzer.Result analyze(RebecaModel rebecaModel) {
-        return analyze(rebecaModel, null, null);
-    }
-
-    public static PORSafetyAnalyzer.Result analyze(RebecaModel rebecaModel,
-                                                    String jsonPath, String modelHash) {
-
-        ModelIndex idx    = new ModelIndex(rebecaModel);
-        SendGraph  g      = buildSendGraph(idx);
-        Map<Integer, Set<Integer>> causal = computeCausalTriggering(g);
-        Map<String, Map<Integer, Set<Integer>>> svi = computeSharedVariableInterference(idx);
-        boolean[][] safe  = computeSafetyTable(g, causal, svi, idx);
-
-        List<List<Boolean>> table = new ArrayList<>();
-        for (int i = 0; i < idx.instanceCount; i++) {
-            List<Boolean> row = new ArrayList<>();
-            for (int j = 0; j <= idx.maxMsgId; j++)
-                row.add(safe[i][j]);
-            table.add(row);
-        }
-
-        // Compute full pairwise SDI matrix for dynamic per-state checking
-        boolean[][][][] sdiRaw = computeSdiMatrix(g, causal, svi, idx);
-        List<List<List<List<Boolean>>>> sdiTable = new ArrayList<>();
-        for (int i = 0; i < idx.instanceCount; i++) {
-            List<List<List<Boolean>>> rowI = new ArrayList<>();
-            for (int mi = 0; mi <= idx.maxMsgId; mi++) {
-                List<List<Boolean>> rowIM = new ArrayList<>();
-                for (int j = 0; j < idx.instanceCount; j++) {
-                    List<Boolean> rowJ = new ArrayList<>();
-                    for (int mj = 0; mj <= idx.maxMsgId; mj++)
-                        rowJ.add(sdiRaw[i][mi][j][mj]);
-                    rowIM.add(rowJ);
-                }
-                rowI.add(rowIM);
-            }
-            sdiTable.add(rowI);
-        }
-
-        // Compute ample-set candidate ordering: self-looping hubs last.
-        // Rebecs whose msgsrvs send a message to themselves (self-loop) cycle their own
-        // queue and can starve other enabled rebecs when used as the ample set with the
-        // refined proviso (which never fires for all-safe models). Deferring them to the
-        // end of the candidate list ensures other rebecs are always tried first.
-        // Rebecs without self-loops retain their natural (declaration) order.
-        boolean[] hasSelfLoop = new boolean[idx.instanceCount];
-        for (Map.Entry<Integer, List<Integer>> e : g.targets.entrySet()) {
-            int srcInst = instanceOf(e.getKey());
-            for (int dstKey : e.getValue()) {
-                if (instanceOf(dstKey) == srcInst) { hasSelfLoop[srcInst] = true; break; }
-            }
-        }
-        Integer[] orderArr = new Integer[idx.instanceCount];
-        for (int i = 0; i < idx.instanceCount; i++) orderArr[i] = i;
-        Arrays.sort(orderArr, (a, b) -> {
-            int aSelf = hasSelfLoop[a] ? 1 : 0, bSelf = hasSelfLoop[b] ? 1 : 0;
-            return aSelf != bSelf ? Integer.compare(aSelf, bSelf) : Integer.compare(a, b);
-        });
-        List<Integer> ampSetOrder = Arrays.asList(orderArr);
-
-        List<List<Integer>> dynamicCondGuards = List.of();
-        if (jsonPath != null) {
-            Map<String, int[]> actionIds = new LinkedHashMap<>();
-            for (String inst : idx.instanceNames) {
-                ReactiveClassDeclaration rc = idx.typeToRcd.get(idx.instanceTypeName.get(inst));
-                for (ReactiveClassDeclaration ancestor : inheritanceChain(rc, idx.typeToRcd)) {
-                    for (MsgsrvDeclaration ms : ancestor.getMsgsrvs()) {
-                        String label = inst + "." + ms.getName();
-                        actionIds.putIfAbsent(label, new int[] {idx.instanceIndex.get(inst),
-                                resolveMessageId(ms.getName(), idx.instanceTypeName.get(inst), idx)});
-                    }
+            Map<Integer, Integer> indegree = new HashMap<>();
+            for (int action : reachable) indegree.put(action, 0);
+            for (int action : reachable)
+                for (int target : graph.targets.getOrDefault(action, Collections.emptyList()))
+                    if (reachable.contains(target)) indegree.merge(target, 1, Integer::sum);
+            Deque<Integer> ready = new ArrayDeque<>();
+            for (var entry : indegree.entrySet()) if (entry.getValue() == 0) ready.addLast(entry.getKey());
+            List<Integer> order = new ArrayList<>();
+            while (!ready.isEmpty()) {
+                int action = ready.removeFirst();
+                order.add(action);
+                for (int target : graph.targets.getOrDefault(action, Collections.emptyList())) {
+                    if (!reachable.contains(target)) continue;
+                    int remaining = indegree.merge(target, -1, Integer::sum);
+                    if (remaining == 0) ready.addLast(target);
                 }
             }
-            Set<String> conditional = AriaDependencyInput.apply(jsonPath, modelHash, idx.instanceTypeName,
-                    actionIds, sdiTable);
-            dynamicCondGuards = NullaryQueueCertificate.emptyFalseBranches(rebecaModel, conditional);
+            if (order.size() != reachable.size()) return null; // a send cycle can repeat without bound
+
+            for (int action : order) {
+                long count = arrivals.getOrDefault(action, 0L);
+                for (int target : graph.targets.getOrDefault(action, Collections.emptyList()))
+                    if (reachable.contains(target)) arrivals.merge(target, count, ERDGSafetyAnalyzer::saturatingAdd);
+            }
+
+            long[] actorArrivals = new long[index.instanceCount];
+            for (int action : reachable)
+                actorArrivals[instanceOf(action)] = saturatingAdd(
+                        actorArrivals[instanceOf(action)], arrivals.getOrDefault(action, 0L));
+            for (MainRebecDefinition definition : model.getRebecaCode()
+                    .getMainDeclaration().getMainRebecDefinition()) {
+                ReactiveClassDeclaration actorType = index.typeToRcd.get(definition.getType().getTypeName());
+                Integer capacity = actorType == null ? null : actorType.getQueueSize();
+                if (capacity == null || actorArrivals[index.instanceIndex.get(definition.getName())] > capacity)
+                    return null;
+            }
+
+            int width = index.maxMsgId + 1;
+            Set<Integer> flatReachable = new HashSet<>();
+            for (int action : reachable)
+                flatReachable.add(instanceOf(action) * width + msgIdOf(action));
+            return flatReachable;
+        } catch (RuntimeException unsupportedModel) {
+            return null;
         }
-        retainLocallyConflictingContinuations(g, svi, idx, sdiTable);
-        int width = idx.maxMsgId + 1;
-        Set<Integer> reachable = NullaryQueueCertificate.capacityCheckedActions(rebecaModel, width);
-        if (reachable == null) {
-            retainQueueSpaceDependencies(g, sdiTable, idx, NullaryQueueCertificate.singleFrameRegions(rebecaModel));
-        } else {
-            // The closed send graph includes every constructor seed and successor send.
-            // An unreachable action cannot block a choice, even if omitted from JSON.
-            for (var actor : sdiTable)
-                for (var action : actor)
-                    for (int receiver = 0; receiver < idx.instanceCount; receiver++)
-                        for (int message = 1; message < width; message++)
-                            if (!reachable.contains(receiver * width + message))
-                                action.get(receiver).set(message, false);
+    }
+
+    private static long saturatingAdd(long left, long right) {
+        return Long.MAX_VALUE - left < right ? Long.MAX_VALUE : left + right;
+    }
+
+    private static List<Integer> resolveCapacityTargets(
+            DotPrimary send, String sourceInstance, List<String> knownNames,
+            List<String> bindings, ModelIndex index) {
+        if (!(send.getRight() instanceof TermPrimary)) return null;
+        String messageName = ((TermPrimary) send.getRight()).getName();
+        String targetInstance = resolveTargetInstance(send.getLeft(), sourceInstance, knownNames, bindings);
+        if (targetInstance != null) {
+            Integer targetIndex = index.instanceIndex.get(targetInstance);
+            Integer messageId = resolveMessageId(messageName, index.instanceTypeName.get(targetInstance), index);
+            return targetIndex == null || messageId == null
+                    ? null : List.of(key(targetIndex, messageId));
         }
-        return new PORSafetyAnalyzer.Result(table, idx.maxMsgId, sdiTable, ampSetOrder, dynamicCondGuards);
+        String targetType = getReactiveClassName(send.getLeft() == null ? null : send.getLeft().getType(), index);
+        if (targetType == null) return null;
+        Integer messageId = resolveMessageId(messageName, targetType, index);
+        if (messageId == null) return null;
+        List<Integer> targets = new ArrayList<>();
+        for (String instance : index.instanceNames)
+            if (targetType.equals(index.instanceTypeName.get(instance)))
+                targets.add(key(index.instanceIndex.get(instance), messageId));
+        return targets.isEmpty() ? null : targets;
+    }
+
+    private static boolean hasFiniteQueueSyntax(Statement statement) {
+        if (statement == null) return false;
+        if (statement instanceof BlockStatement) {
+            for (Statement child : ((BlockStatement) statement).getStatements())
+                if (!hasFiniteQueueSyntax(child)) return false;
+            return true;
+        }
+        if (statement instanceof ConditionalStatement) {
+            ConditionalStatement branch = (ConditionalStatement) statement;
+            return branch.getCondition() != null && hasFiniteQueueExpression(branch.getCondition())
+                    && hasFiniteQueueSyntax(branch.getStatement())
+                    && (branch.getElseStatement() == null || hasFiniteQueueSyntax(branch.getElseStatement()));
+        }
+        if (statement instanceof WhileStatement || statement instanceof ForStatement) return false;
+        return statement instanceof Expression && hasFiniteQueueExpression((Expression) statement);
+    }
+
+    private static boolean hasFiniteQueueExpression(Expression expression) {
+        if (expression == null) return true;
+        if (expression instanceof DotPrimary) {
+            DotPrimary dot = (DotPrimary) expression;
+            return hasFiniteQueueExpression(dot.getLeft()) && hasFiniteQueueExpression(dot.getRight());
+        }
+        if (expression instanceof BinaryExpression)
+            return hasFiniteQueueExpression(((BinaryExpression) expression).getLeft())
+                    && hasFiniteQueueExpression(((BinaryExpression) expression).getRight());
+        if (expression instanceof UnaryExpression)
+            return hasFiniteQueueExpression(((UnaryExpression) expression).getExpression());
+        if (expression instanceof TermPrimary) {
+            TermPrimary term = (TermPrimary) expression;
+            if (term.getParentSuffixPrimary() == null) return true;
+            for (Expression argument : term.getParentSuffixPrimary().getArguments())
+                if (!hasFiniteQueueExpression(argument)) return false;
+            return true;
+        }
+        if (expression instanceof Literal) return true;
+        if (expression instanceof CastExpression)
+            return hasFiniteQueueExpression(((CastExpression) expression).getExpression());
+        if (expression instanceof TernaryExpression) {
+            TernaryExpression ternary = (TernaryExpression) expression;
+            return hasFiniteQueueExpression(ternary.getCondition())
+                    && hasFiniteQueueExpression(ternary.getLeft())
+                    && hasFiniteQueueExpression(ternary.getRight());
+        }
+        if (expression instanceof PlusSubExpression)
+            return hasFiniteQueueExpression(((PlusSubExpression) expression).getValue());
+        if (expression instanceof InstanceofExpression)
+            return hasFiniteQueueExpression(((InstanceofExpression) expression).getValue());
+        if (expression instanceof NonDetExpression) {
+            for (Expression choice : ((NonDetExpression) expression).getChoices())
+                if (!hasFiniteQueueExpression(choice)) return false;
+            return true;
+        }
+        return false;
     }
 
     /**
