@@ -1,0 +1,48 @@
+// Data aggregation variant for comparing static priorities with NEVER pruning.
+reactiveclass DataCollector(5) {
+    knownrebecs { CentralRepository Repository; }
+    statevars { int Phase; boolean Active; }
+
+    DataCollector(boolean activeFlag) {
+        Phase = 0;
+        Active = activeFlag;
+        self.Collect();
+    }
+
+    msgsrv Collect() {
+        Phase = Phase + 1;
+        if (Phase < 5) {
+            self.Collect();
+        }
+        else if (Phase == 5) {
+            self.submit();
+        }
+    }
+
+    msgsrv submit() {
+        if (Active) {
+            Repository.Store();
+        }
+    }
+}
+
+reactiveclass CentralRepository(1) {
+    statevars { int TotalStored; }
+
+    CentralRepository() {
+        TotalStored = 0;
+    }
+
+    msgsrv Store() {
+        TotalStored = TotalStored + 1;
+    }
+}
+
+main {
+    CentralRepository Repository():();
+
+    DataCollector Collector1(Repository):(true);
+    DataCollector Collector2(Repository):(true);
+    DataCollector Collector3(Repository):(true);
+    DataCollector Collector4(Repository):(true);
+}
