@@ -245,8 +245,27 @@ public class Main {
             fa.run();
             fa.print();
             try {
+                PriorityAssignment jsonPriorities = pa;
+                if (PRUNE_NEVER) {
+                    // JSON carries dynamic dependency classes but keeps the
+                    // baseline article's static order (guards treated as true).
+                    SVIAnalyzer baselineSvi = new SVIAnalyzer(erdg, null);
+                    CausalAnalyzer baselineCausal = new CausalAnalyzer(erdg);
+                    SDIAnalyzer baselineSdi = new SDIAnalyzer(erdg, baselineSvi, baselineCausal, null);
+                    RebecDependencyGraph baselineRig = new Step1RebecDependencyGraph(erdg, baselineSdi).build();
+                    Step2HierarchicalRebecGraph baselineStep2 =
+                            new Step2HierarchicalRebecGraph(erdg, result, baselineRig);
+                    HRG baselineHrg = baselineStep2.build();
+                    Map<String, Integer> baselineActorPriorities =
+                            new Step3RebecPriorities(erdg, result, baselineHrg, baselineStep2).assign();
+                    Map<String, Map<String, Integer>> baselineMethodPriorities =
+                            new Step4MessageServerPriorities(erdg, result, baselineSvi).assign();
+                    jsonPriorities = new Step5PriorityAssignmentGenerator(
+                            baselineActorPriorities, baselineMethodPriorities).generate();
+                    if (externalProperty) jsonPriorities = ExternalPropertyPriorityPolicy.conservative(jsonPriorities);
+                }
                 JsonExporter.write("output/" + modelName + (PRUNE_NEVER ? "_pruned" : "")
-                        + "/" + modelName + "_conditional.json", modelName, ga, fa, code);
+                        + "/" + modelName + "_conditional.json", modelName, ga, fa, code, jsonPriorities);
             } catch (java.io.IOException ex) {
                 throw new RuntimeException(ex);
             }

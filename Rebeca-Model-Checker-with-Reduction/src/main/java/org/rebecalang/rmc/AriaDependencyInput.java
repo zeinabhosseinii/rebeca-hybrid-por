@@ -9,15 +9,27 @@ import java.util.*;
 public final class AriaDependencyInput {
     private AriaDependencyInput() {}
 
-    public static Set<String> apply(String path, String sourceHash, Map<String, String> instanceTypes,
+    public record Imported(Set<String> conditionalActions, List<Integer> actorOrder,
+                           List<Integer> actorPriorities,
+                           List<List<Integer>> actionPriorities) {}
+
+    public static Imported apply(String path, String sourceHash, Map<String, String> instanceTypes,
+                             Map<String, Integer> instanceIndices,
                              Map<String, int[]> modelActions,
                              List<List<List<List<Boolean>>>> matrix) {
         try {
             JsonObject root = JsonParser.parseString(Files.readString(Path.of(path))).getAsJsonObject();
-            require(root.get("version").getAsInt() == 2, "Expected ARIA schema version 2");
+            int version = root.get("version").getAsInt();
+            require(version == 2 || version == 3, "Expected ARIA schema version 2 or 3");
             require(sourceHash != null && root.has("sourceSha256") &&
                     sourceHash.equals(root.get("sourceSha256").getAsString()),
                     "ARIA JSON does not match model source. Regenerate JSON from the same unannotated model.");
+            int actorCount = matrix.size();
+            int messageCount = matrix.get(0).get(0).get(0).size();
+            int[] actorPriorities = new int[actorCount];
+            Arrays.fill(actorPriorities, Integer.MAX_VALUE);
+            boolean hasActorPriorities = false;
+            int actorPriorityCount = 0;
             Set<String> instances = new HashSet<>();
             for (JsonElement element : root.getAsJsonArray("instances")) {
                 JsonObject inst = element.getAsJsonObject();
@@ -25,11 +37,29 @@ public final class AriaDependencyInput {
                 require(instances.add(name), "Duplicate instance " + name);
                 require(Objects.equals(instanceTypes.get(name), inst.get("class").getAsString()),
                         "Instance/class mismatch " + name);
+                if (inst.has("actorPriority")) {
+                    int actor = instanceIndices.getOrDefault(name, -1);
+                    int priority = inst.get("actorPriority").getAsInt();
+                    require(actor >= 0 && actor < actorCount && priority > 0,
+                            "Invalid actor priority for " + name);
+                    actorPriorities[actor] = priority;
+                    hasActorPriorities = true;
+                    actorPriorityCount++;
+                }
             }
             require(instances.equals(instanceTypes.keySet()), "Instance inventory mismatch");
+            if (version >= 3) require(actorPriorityCount == actorCount,
+                    "ARIA v3 instance table must assign every actor priority");
             Map<Integer, int[]> actions = new HashMap<>();
             Set<String> labels = new HashSet<>();
             Map<Integer, String> actionLabels = new HashMap<>();
+            List<List<Integer>> actionPriorities = new ArrayList<>();
+            for (int i = 0; i < actorCount; i++) {
+                List<Integer> row = new ArrayList<>(Collections.nCopies(messageCount, Integer.MAX_VALUE));
+                actionPriorities.add(row);
+            }
+            boolean hasMethodPriorities = false;
+            int methodPriorityCount = 0;
             for (JsonElement element : root.getAsJsonArray("actions")) {
                 JsonObject action = element.getAsJsonObject();
                 int id = action.get("id").getAsInt();
@@ -38,7 +68,19 @@ public final class AriaDependencyInput {
                 require(labels.add(label) && actions.put(id, modelActions.get(label)) == null,
                         "Duplicate action " + label);
                 actionLabels.put(id, label);
+                if (action.has("methodPriority")) {
+                    int methodPriority = action.get("methodPriority").getAsInt();
+                    require(methodPriority > 0, "Method priorities must be positive");
+                    int[] slot = modelActions.get(label);
+                    require(slot[0] >= 0 && slot[0] < actorCount && slot[1] > 0 && slot[1] < messageCount,
+                            "Priority references invalid runtime action " + label);
+                    actionPriorities.get(slot[0]).set(slot[1], methodPriority);
+                    hasMethodPriorities = true;
+                    methodPriorityCount++;
+                }
             }
+            if (version >= 3) require(methodPriorityCount == labels.size(),
+                    "ARIA v3 action table must assign every method priority");
             // Validate the complete table before mutating the caller's matrix.
             Map<String, Boolean> pairs = new HashMap<>();
             int conditional = 0;
@@ -83,7 +125,21 @@ public final class AriaDependencyInput {
             }
             System.out.println("ARIA-JSON: loaded " + actions.size() + " actions, " + pairs.size()
                     + " pairs; " + conditional + " conditional pairs retained as dependent");
-            return Set.copyOf(conditionalActions);
+            List<Integer> actorOrder = null;
+            if (hasActorPriorities) {
+                List<Integer> ordered = new ArrayList<>();
+                for (int i = 0; i < actorCount; i++) ordered.add(i);
+                ordered.sort(Comparator.comparingInt((Integer i) -> actorPriorities[i]).thenComparingInt(i -> i));
+                actorOrder = List.copyOf(ordered);
+            }
+            List<Integer> actorPriorityList = null;
+            if (hasActorPriorities) {
+                List<Integer> ranks = new ArrayList<>(actorCount);
+                for (int rank : actorPriorities) ranks.add(rank);
+                actorPriorityList = List.copyOf(ranks);
+            }
+            return new Imported(Set.copyOf(conditionalActions), actorOrder, actorPriorityList,
+                    List.copyOf(actionPriorities));
         } catch (Exception ex) {
             throw new IllegalArgumentException("Cannot import ARIA JSON " + path + ": " + ex.getMessage(), ex);
         }

@@ -322,6 +322,37 @@ bool TimedModelChecker::isNullaryQueueCandidateSafe(int r, TIME_TYPE execTime) {
 #end
 std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandidates(int r, TIME_TYPE execTime) {
     std::vector<PorCandidate> choices;
+#if($ariaActionPriorities)
+    static const int actionPriority[REBEC_COUNT][$maxMsgIdPlusOne] = {
+#foreach($row in $ariaActionPriorities)
+        {#foreach($value in $row)$value#if(!$foreach.last), #end#end}#if(!$foreach.last),#end
+#end
+    };
+    auto actionRank = [&](const PorCandidate& candidate) {
+        int rank = std::numeric_limits<int>::max();
+        if (candidate.messageId > 0) return actionPriority[candidate.actor][candidate.messageId];
+        for (size_t i = 0; i < candidate.alternatives.size(); ++i) {
+            int message = (unsigned char)rebecs[candidate.actor]->messageQueue[candidate.alternatives[i]];
+            if (message > 0 && message < $maxMsgIdPlusOne)
+                rank = min(rank, actionPriority[candidate.actor][message]);
+        }
+        return rank;
+    };
+    auto sortByStaticPriority = [&]() {
+        // This is only a preference among already-certified POR candidates.
+        // It never filters enabled actions or relaxes a proviso.
+        for (size_t i = 1; i < choices.size(); ++i) {
+            PorCandidate candidate = choices[i];
+            int rank = actionRank(candidate);
+            size_t j = i;
+            while (j > 0 && rank < actionRank(choices[j - 1])) {
+                choices[j] = choices[j - 1];
+                --j;
+            }
+            choices[j] = candidate;
+        }
+    };
+#end
     int cursor = 0;
     while (true) {
         int k = chooseIsolatedLocalAlternative(r, execTime, cursor);
@@ -330,7 +361,12 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
         choices.push_back(c);
         cursor = k + 1;
     }
-    if (!choices.empty()) return choices;
+    if (!choices.empty()) {
+#if($ariaActionPriorities)
+        sortByStaticPriority();
+#end
+        return choices;
+    }
     cursor = 0;
     while (true) {
         int k = choosePassiveSendAlternative(r, execTime, cursor);
@@ -339,7 +375,12 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
         choices.push_back(c);
         cursor = k + 1;
     }
-    if (!choices.empty()) return choices;
+    if (!choices.empty()) {
+#if($ariaActionPriorities)
+        sortByStaticPriority();
+#end
+        return choices;
+    }
 #if($dynamicCondGuards)
     static const int condGuards[][4] = {
 #foreach($row in $dynamicCondGuards)
@@ -393,13 +434,25 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
 }
 
 bool TimedModelChecker::isPorCandidateFull(const PorCandidate& candidate, TIME_TYPE currentTime, int highestPriority) {
+#if($ariaActorPriorities)
+    static const int ariaActorPriority[REBEC_COUNT] = {
+#foreach($priority in $ariaActorPriorities)
+        $priority#if(!$foreach.last),#end
+#end
+    };
+    auto effectivePriority = [&](int actor) {
+        return min(rebecs[actor]->getPriority(), ariaActorPriority[actor]);
+    };
+#else
+    auto effectivePriority = [&](int actor) { return rebecs[actor]->getPriority(); };
+#end
     int r = candidate.actor;
     TIME_TYPE execTime = max(rebecs[r]->getNow(), rebecs[r]->executionTime[0]);
     int count = getNumberOfAlternatives(r, execTime);
     if ((int)candidate.alternatives.size() != count) return false;
     for (int k = 0; k < count; k++) if (candidate.alternatives[k] != k) return false;
     for (int j = 0; j < REBEC_COUNT; j++) {
-        if (j == r || !rebecs[j]->messageQueue[0] || rebecs[j]->getPriority() != highestPriority) continue;
+        if (j == r || !rebecs[j]->messageQueue[0] || effectivePriority(j) != highestPriority) continue;
         if (max(rebecs[j]->getNow(), rebecs[j]->executionTime[0]) <= currentTime) return false;
     }
     return true;
@@ -505,6 +558,19 @@ void TimedModelChecker::exportModelCheckingReportExtraDetails() {
 
 
 void TimedModelChecker::storeInitialState() {
+#if($ariaActionPriorities)
+    static const int ariaMessagePriority[REBEC_COUNT][$maxMsgIdPlusOne] = {
+#foreach($row in $ariaActionPriorities)
+        {#foreach($value in $row)$value#if(!$foreach.last), #end#end}#if(!$foreach.last),#end
+#end
+    };
+    // Install the baseline message-server ordering before the initial state is
+    // captured. Constructors have no exported rank and keep their default.
+    for (int r = 0; r < REBEC_COUNT; ++r)
+        for (int message = 1; message < $maxMsgIdPlusOne; ++message)
+            if (ariaMessagePriority[r][message] != std::numeric_limits<int>::max())
+                rebecs[r]->messagePriorities[message] = ariaMessagePriority[r][message];
+#end
 	TIME_TYPE currentTime = MAX_TIME;
 	for (int r = 0; r < REBEC_COUNT; r++) {
 		if (!rebecs[r]->messageQueue[0])
@@ -562,6 +628,26 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
             highestPriority = min(rebecs[r]->getPriority(), highestPriority);
 		}
 
+#if($ariaActorPriorities)
+        static const int ariaActorPriority[REBEC_COUNT] = {
+#foreach($priority in $ariaActorPriorities)
+            $priority#if(!$foreach.last),#end
+#end
+        };
+        auto effectivePriority = [&](int actor) {
+            return min(rebecs[actor]->getPriority(), ariaActorPriority[actor]);
+        };
+#else
+        auto effectivePriority = [&](int actor) { return rebecs[actor]->getPriority(); };
+#end
+        highestPriority = std::numeric_limits<int>::max();
+        for (int r = 0; r < REBEC_COUNT; r++) {
+            if (!rebecs[r]->messageQueue[0]) continue;
+            TIME_TYPE execTime = max(rebecs[r]->getNow(), rebecs[r]->executionTime[0]);
+            if (execTime > currentTime) continue;
+            highestPriority = min(effectivePriority(r), highestPriority);
+        }
+
         #ifdef PO
 #ifdef POR_DIAGNOSTICS
         cerr << "POR_STATE state=" << current.state->stateID << endl;
@@ -587,7 +673,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
         for (int r = 0; r < REBEC_COUNT && !reductionApplied; r++) {
 #end
             if (!rebecs[r]->messageQueue[0]) continue;
-            if (rebecs[r]->getPriority() != highestPriority) continue;
+            if (effectivePriority(r) != highestPriority) continue;
             TIME_TYPE execTime = (max(rebecs[r]->getNow(), rebecs[r]->executionTime[0]));
             if (execTime > currentTime) continue;
 #ifdef POR_DIAGNOSTICS
@@ -717,7 +803,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
         #endif
 
         for (int r = 0; r < REBEC_COUNT; r++) {
-            if (rebecs[r]->getPriority() != highestPriority)
+            if (effectivePriority(r) != highestPriority)
             	continue;
             if (!rebecs[r]->messageQueue[0])
                 continue;

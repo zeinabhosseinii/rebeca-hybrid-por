@@ -887,6 +887,12 @@ public class ERDGSafetyAnalyzer {
 
     public static PORSafetyAnalyzer.Result analyze(RebecaModel rebecaModel,
                                                     String jsonPath, String modelHash) {
+        return analyze(rebecaModel, jsonPath, modelHash, true);
+    }
+
+    public static PORSafetyAnalyzer.Result analyze(RebecaModel rebecaModel,
+                                                    String jsonPath, String modelHash,
+                                                    boolean allowStaticPriorities) {
 
         ModelIndex idx    = new ModelIndex(rebecaModel);
         SendGraph  g      = buildSendGraph(idx);
@@ -942,6 +948,8 @@ public class ERDGSafetyAnalyzer {
         List<Integer> ampSetOrder = Arrays.asList(orderArr);
 
         List<List<Integer>> dynamicCondGuards = List.of();
+        List<List<Integer>> ariaActionPriorities = null;
+        List<Integer> ariaActorPriorities = null;
         if (jsonPath != null) {
             Map<String, int[]> actionIds = new LinkedHashMap<>();
             for (String inst : idx.instanceNames) {
@@ -954,9 +962,22 @@ public class ERDGSafetyAnalyzer {
                     }
                 }
             }
-            Set<String> conditional = AriaDependencyInput.apply(jsonPath, modelHash, idx.instanceTypeName,
-                    actionIds, sdiTable);
-            dynamicCondGuards = NullaryQueueCertificate.emptyFalseBranches(rebecaModel, conditional);
+            AriaDependencyInput.Imported imported = AriaDependencyInput.apply(jsonPath, modelHash,
+                    idx.instanceTypeName, idx.instanceIndex, actionIds, sdiTable);
+            dynamicCondGuards = NullaryQueueCertificate.emptyFalseBranches(rebecaModel,
+                    imported.conditionalActions());
+            if (allowStaticPriorities && imported.actorOrder() != null) {
+                int[] priorityRank = new int[idx.instanceCount];
+                for (int rank = 0; rank < imported.actorOrder().size(); rank++)
+                    priorityRank[imported.actorOrder().get(rank)] = rank;
+                ampSetOrder.sort(Comparator.comparingInt((Integer actor) -> priorityRank[actor])
+                        .thenComparingInt(actor -> hasSelfLoop[actor] ? 1 : 0)
+                        .thenComparingInt(actor -> actor));
+            }
+            if (allowStaticPriorities) {
+                ariaActionPriorities = imported.actionPriorities();
+                ariaActorPriorities = imported.actorPriorities();
+            }
         }
         retainLocallyConflictingContinuations(g, svi, idx, sdiTable);
         int width = idx.maxMsgId + 1;
@@ -977,7 +998,8 @@ public class ERDGSafetyAnalyzer {
                             if (!reachable.contains(receiver * width + message))
                                 action.get(receiver).set(message, false);
         }
-        return new PORSafetyAnalyzer.Result(table, idx.maxMsgId, sdiTable, ampSetOrder, dynamicCondGuards);
+        return new PORSafetyAnalyzer.Result(table, idx.maxMsgId, sdiTable, ampSetOrder,
+                dynamicCondGuards, ariaActionPriorities, ariaActorPriorities);
     }
 
     /**

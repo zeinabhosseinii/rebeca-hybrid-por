@@ -92,7 +92,7 @@ Test models are located in `src/main/java/org/rebecalang/rmc/testrebecamodels/`.
 
 ## Import ARIA action dependencies
 
-Generate a fresh schema-v2 JSON with `ARIA_EXPORT=1` from the exact source model
+Generate a fresh schema-v3 JSON with `ARIA_EXPORT=1` from the exact source model
 passed to RMC. The export now includes `sourceSha256`. Older exports must be
 regenerated. Use the original unannotated model in both commands.
 
@@ -110,6 +110,14 @@ cd tmp/SlotGuard_json
 g++ -std=c++11 -pthread -O2 *.cpp -o execute
 ./execute
 ```
+
+Schema v3 includes the base static actor and message-server priority ranks.
+Journal exports keep these ranks based on the base static analysis (guards
+treated as true), even when `ARIA_PRUNE=1` is used for the dynamic dependency
+table. RMC applies actor ranks to scheduling and method ranks to queue ordering;
+the journal POR checks still govern partial expansion within that schedule.
+With an external property file, imported static ranks are ignored. Schema-v2
+inputs are still accepted and retain the prior scheduling behavior.
 
 `--aria-json` requires `--aria` and FTTS timed model checking. RMC checks the
 source hash, instance/class inventory, action names, unique pair IDs and complete

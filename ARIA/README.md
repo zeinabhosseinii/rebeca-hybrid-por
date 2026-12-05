@@ -123,7 +123,14 @@ Run `ARIA_EXPORT=1 ./run.sh file benchmarks/SlotGuard.rebeca` to write
 output directory is `SlotGuard_pruned`. Exported access lists always omit
 accesses classified NEVER by GuardAnalysis.
 
-Schema version 2 adds `actions` and `actionDependencies`. Action IDs are local
+Schema version 3 adds `actions`, `actionDependencies`, and the baseline static
+`actorPriority` / `methodPriority` ranks for each action. With `ARIA_PRUNE=1`,
+the dependency table uses dynamic NEVER analysis while the ranks still come
+from the base static analysis (all guards treated as true). The journal
+generator uses actor ranks for scheduling and method ranks for queue ordering;
+its dynamic POR checks remain active within that schedule.
+Schema version 2 remains accepted and uses the generator's prior candidate
+order. Action IDs are local
 to the export and map to an instance and message server. Reachable runtime
 message servers are included, constructors are excluded. Every unordered pair,
 including the diagonal, has one row. Swap left and right when looking up a pair

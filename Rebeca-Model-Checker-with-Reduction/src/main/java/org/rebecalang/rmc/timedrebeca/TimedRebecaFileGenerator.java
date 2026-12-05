@@ -212,7 +212,7 @@ public class TimedRebecaFileGenerator extends CoreRebecaFileGenerator {
 		org.rebecalang.rmc.PORSafetyAnalyzer.Result porResult =
 				fileGeneratorProperties.isAriaReduction()
 						? org.rebecalang.rmc.ERDGSafetyAnalyzer.analyze(rebecaModel, fileGeneratorProperties.getAriaJsonPath(),
-                                fileGeneratorProperties.getAriaModelSha256())
+                                fileGeneratorProperties.getAriaModelSha256(), propertyModel == null)
 						: org.rebecalang.rmc.PORSafetyAnalyzer.analyze(rebecaModel);
 		context.put("safeActionsTable", porResult.safeActionsTable);
 		context.put("maxMsgIdPlusOne", porResult.maxMsgId + 1);
@@ -268,6 +268,10 @@ public class TimedRebecaFileGenerator extends CoreRebecaFileGenerator {
 			context.put("sdiMatrix", porResult.sdiMatrix);
 		if (porResult.ampSetOrder != null)
 			context.put("ampSetOrder", porResult.ampSetOrder);
+        if (porResult.ariaActionPriorities != null)
+            context.put("ariaActionPriorities", porResult.ariaActionPriorities);
+        if (porResult.ariaActorPriorities != null)
+            context.put("ariaActorPriorities", porResult.ariaActorPriorities);
 		context.put("fileGeneratorProperties", fileGeneratorProperties);
 
 		org.rebecalang.rmc.SymmetryAnalyzer.Result symmResult =

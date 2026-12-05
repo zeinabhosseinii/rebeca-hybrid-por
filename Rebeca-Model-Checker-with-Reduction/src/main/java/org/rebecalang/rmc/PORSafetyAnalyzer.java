@@ -67,6 +67,10 @@ public class PORSafetyAnalyzer {
         public final List<Integer> ampSetOrder;
 
         public final List<List<Integer>> dynamicCondGuards;
+        /** Static ARIA method ranks applied to message queue ordering in JSON mode. */
+        public final List<List<Integer>> ariaActionPriorities;
+        /** Static ARIA actor ranks applied to runtime scheduling in JSON mode. */
+        public final List<Integer> ariaActorPriorities;
 
         Result(List<List<Boolean>> safeActionsTable, int maxMsgId) {
             this(safeActionsTable, maxMsgId, null, null, List.of());
@@ -80,11 +84,27 @@ public class PORSafetyAnalyzer {
         Result(List<List<Boolean>> safeActionsTable, int maxMsgId,
                List<List<List<List<Boolean>>>> sdiMatrix, List<Integer> ampSetOrder,
                List<List<Integer>> dynamicCondGuards) {
+            this(safeActionsTable, maxMsgId, sdiMatrix, ampSetOrder, dynamicCondGuards, null);
+        }
+
+        Result(List<List<Boolean>> safeActionsTable, int maxMsgId,
+               List<List<List<List<Boolean>>>> sdiMatrix, List<Integer> ampSetOrder,
+               List<List<Integer>> dynamicCondGuards, List<List<Integer>> ariaActionPriorities) {
+            this(safeActionsTable, maxMsgId, sdiMatrix, ampSetOrder, dynamicCondGuards,
+                    ariaActionPriorities, null);
+        }
+
+        Result(List<List<Boolean>> safeActionsTable, int maxMsgId,
+               List<List<List<List<Boolean>>>> sdiMatrix, List<Integer> ampSetOrder,
+               List<List<Integer>> dynamicCondGuards, List<List<Integer>> ariaActionPriorities,
+               List<Integer> ariaActorPriorities) {
             this.safeActionsTable = safeActionsTable;
             this.maxMsgId = maxMsgId;
             this.sdiMatrix = sdiMatrix;
             this.ampSetOrder = ampSetOrder;
             this.dynamicCondGuards = dynamicCondGuards;
+            this.ariaActionPriorities = ariaActionPriorities;
+            this.ariaActorPriorities = ariaActorPriorities;
         }
     }
 

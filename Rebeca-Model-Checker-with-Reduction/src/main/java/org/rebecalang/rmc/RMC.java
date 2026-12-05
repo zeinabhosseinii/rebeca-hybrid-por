@@ -98,7 +98,7 @@ public class RMC {
 			options.addOption(new Option(null, "tracegenerator", false, "Instead of model checking, some traces of the model is generated."));
 			options.addOption(new Option(null, "compactdtg", false, "Using this feature, compact DTG is generated on-the-fly from TTS."));
 			options.addOption(new Option(null, "por", false, "Enable partial order reduction."));
-			options.addOption(new Option(null, "aria-json", true, "Read ARIA v2 action dependencies (requires --aria, timed FTTS)."));
+			options.addOption(new Option(null, "aria-json", true, "Read ARIA v2/v3 action dependencies (requires --aria, timed FTTS)."));
 			options.addOption(new Option(null, "aria-property-filter", false, "Experimental AST visibility filter; requires --aria, external property, unprioritized timed FTTS. Unsupported metadata retains full choices."));
 			options.addOption(new Option(null, "aria", false, "Enable ERDG-based partial order reduction (Aria's method)."));
 			options.addOption(new Option(null, "symm", false, "Enable symmetry reduction."));

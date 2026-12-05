@@ -13,6 +13,7 @@ import erdg.ast.AnalysisResult.Access;
 import erdg.ast.AnalysisResult.MessageServer;
 import erdg.ast.AnalysisResult.ReactiveClass;
 import erdg.ast.Expr;
+import erdg.model.PriorityAssignment;
 
 /**
  * Writes the information the state-space generator needs (no external JSON library).
@@ -39,11 +40,16 @@ import erdg.ast.Expr;
 public class JsonExporter {
 
     public static void write(String path, String model, GuardAnalysis ga, FlipperAnalysis fa) throws IOException {
-        write(path, model, ga, fa, null);
+        write(path, model, ga, fa, null, null);
     }
 
     public static void write(String path, String model, GuardAnalysis ga, FlipperAnalysis fa,
                              String source) throws IOException {
+        write(path, model, ga, fa, source, null);
+    }
+
+    public static void write(String path, String model, GuardAnalysis ga, FlipperAnalysis fa,
+                             String source, PriorityAssignment priorities) throws IOException {
         StringBuilder sb = new StringBuilder();
         if (source != null) {
             try {
@@ -54,12 +60,13 @@ public class JsonExporter {
                 throw new IllegalStateException(ex);
             }
         } else sb.append("{\n");
-        sb.append("  \"version\": 2,\n  \"model\": ").append(str(model)).append(",\n");
+        sb.append("  \"version\": ").append(priorities == null ? 2 : 3)
+          .append(",\n  \"model\": ").append(str(model)).append(",\n");
         sb.append("  \"instances\": [\n");
 
         List<String> names = ga.instanceNames();
         for (int i = 0; i < names.size(); i++) {
-            instance(sb, names.get(i), ga);
+            instance(sb, names.get(i), ga, priorities);
             sb.append(i + 1 < names.size() ? ",\n" : "\n");
         }
         sb.append("  ],\n  \"flippers\": [\n");
@@ -78,7 +85,7 @@ public class JsonExporter {
             sb.append("]}").append(i + 1 < gv.size() ? ",\n" : "\n");
         }
         sb.append("  ],\n");
-        actionDependencies(sb, ga);
+        actionDependencies(sb, ga, priorities);
         sb.append("\n}\n");
 
         Path p = Path.of(path);
@@ -87,11 +94,19 @@ public class JsonExporter {
         System.out.println("Exported conditional dependency table: " + path);
     }
 
-    private static void instance(StringBuilder sb, String inst, GuardAnalysis ga) {
+    private static void instance(StringBuilder sb, String inst, GuardAnalysis ga,
+                                 PriorityAssignment priorities) {
         ReactiveClass rc = ga.classOfInstance(inst);
         sb.append("    {\n      \"name\": ").append(str(inst));
-        if (rc == null) { sb.append("\n    }"); return; }
+        if (rc == null) {
+            if (priorities != null) sb.append(",\n      \"actorPriority\": ")
+                    .append(priorities.rebecPriorities().getOrDefault(inst, Integer.MAX_VALUE));
+            sb.append("\n    }"); return;
+        }
         sb.append(",\n      \"class\": ").append(str(rc.name()));
+        if (priorities != null)
+            sb.append(",\n      \"actorPriority\": ")
+              .append(priorities.rebecPriorities().getOrDefault(inst, Integer.MAX_VALUE));
 
         sb.append(",\n      \"stateVars\": [");
         boolean first = true;
@@ -167,7 +182,7 @@ public class JsonExporter {
     }
 
     /** Complete unordered pair table, including the diagonal. No causal edges are removed. */
-    private static void actionDependencies(StringBuilder sb, GuardAnalysis ga) {
+    private static void actionDependencies(StringBuilder sb, GuardAnalysis ga, PriorityAssignment priorities) {
         List<Action> actions = new ArrayList<>();
         for (String inst : ga.instanceNames()) {
             ReactiveClass rc = ga.classOfInstance(inst);
@@ -180,9 +195,18 @@ public class JsonExporter {
         sb.append("  \"actions\": [");
         for (int i = 0; i < actions.size(); i++) {
             if (i > 0) sb.append(", ");
+            Action action = actions.get(i);
             sb.append("{\"id\": ").append(i).append(", \"instance\": ")
-              .append(str(actions.get(i).instance())).append(", \"messageServer\": ")
-              .append(str(actions.get(i).method())).append("}");
+              .append(str(action.instance())).append(", \"messageServer\": ")
+              .append(str(action.method()));
+            if (priorities != null) {
+                ReactiveClass rc = ga.classOfInstance(action.instance());
+                Map<String, Integer> byMethod = rc == null ? null : priorities.methodPriorities().get(rc.name());
+                Integer methodPriority = byMethod == null ? null : byMethod.get(action.method());
+                sb.append(", \"methodPriority\": ")
+                  .append(methodPriority == null ? Integer.MAX_VALUE : methodPriority);
+            }
+            sb.append("}");
         }
         sb.append("],\n  \"actionDependencies\": [");
         boolean first = true;
