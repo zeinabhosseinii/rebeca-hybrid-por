@@ -34,5 +34,29 @@ journal's 26-state result comes from POR. All three production paths detect the
 real queue overflow. Because the runs stop at the first error, the counts do
 not establish equivalence of complete graphs or a general correctness theorem.
 
+## Why 26 states also appeared with one NEVER send
+
+With queue capacity one, the all-active run finds the overflow before the newly
+enabled third send can extend the explored prefix. The one-NEVER run therefore
+also stopped at 26 states. This is early-error truncation; it does not mean the
+new send was still treated as NEVER. The exported dependency table changes
+from 16 ALWAYS / 29 INDEPENDENT action pairs with one NEVER send to 19 ALWAYS /
+26 INDEPENDENT pairs with all sends active.
+
+As a diagnostic only, both variants were rerun with repository capacity four,
+so the earlier queue overflow no longer terminates exploration. They then stop
+on deadlock; these are still prefixes through the first deadlock, not complete
+graphs:
+
+| Variant | Full | Static, unpruned | Journal |
+|---|---:|---:|---:|
+| One NEVER send | 439 / 674 | 334 / 548 | 41 / 54 |
+| All sends active | 498 / 720 | 346 / 573 | 62 / 92 |
+
+Here cells are states / transitions. The journal's larger prefix with all sends
+active confirms that the extra send dependencies reduce fewer interleavings.
+The original capacity-one experiment hides that increase because the first
+overflow is reached at the same point in the reduced search.
+
 The generated checkers and first-error traces are in
 `/tmp/DataAggregationAllActive_run`.
