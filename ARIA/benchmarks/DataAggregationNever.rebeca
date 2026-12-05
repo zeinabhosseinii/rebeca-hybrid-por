@@ -44,5 +44,5 @@ main {
     DataCollector Collector1(Repository):(true);
     DataCollector Collector2(Repository):(true);
     DataCollector Collector3(Repository):(false);
-    DataCollector Collector4(Repository):(false);
+    DataCollector Collector4(Repository):(true);
 }
