@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 23252)
-Total output lines: 1727
-
 package org.rebecalang.rmc;
 
 import java.util.*;
@@ -806,7 +803,233 @@ public class ERDGSafetyAnalyzer {
             if (exprContainsName(fs.getCondition(), paramName)) return true;
             if (paramHasLiveUse(paramName, fs.getStatement(), deadVars)) return true;
         } else if (stmt instanceof Expression) {
-            // …3252 tokens truncated…            }
+            // Includes sends (DotPrimary) and expression statements (v++).
+            if (exprContainsName((Expression) stmt, paramName)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns true iff every write-effect of {@code stmt} targets a dead state
+     * variable, and {@code stmt} contains no send statements.  Used to validate
+     * that the branches of a "dead conditional" only have dead effects.
+     */
+    private static boolean stmtOnlyDeadVarWrites(Statement stmt, Set<String> deadVars) {
+        if (stmt == null) return true;
+        if (stmt instanceof BlockStatement) {
+            for (Statement s : ((BlockStatement) stmt).getStatements())
+                if (!stmtOnlyDeadVarWrites(s, deadVars)) return false;
+        } else if (stmt instanceof BinaryExpression
+                && "=".equals(((BinaryExpression) stmt).getOperator())) {
+            Expression lhs = ((BinaryExpression) stmt).getLeft();
+            if (!(lhs instanceof TermPrimary)) return false;
+            if (!deadVars.contains(((TermPrimary) lhs).getName())) return false;
+        } else if (stmt instanceof ConditionalStatement) {
+            ConditionalStatement cs = (ConditionalStatement) stmt;
+            return stmtOnlyDeadVarWrites(cs.getStatement(), deadVars)
+                && stmtOnlyDeadVarWrites(cs.getElseStatement(), deadVars);
+        } else if (stmt instanceof WhileStatement) {
+            return stmtOnlyDeadVarWrites(((WhileStatement) stmt).getStatement(), deadVars);
+        } else if (stmt instanceof ForStatement) {
+            return stmtOnlyDeadVarWrites(((ForStatement) stmt).getStatement(), deadVars);
+        } else if (stmt instanceof FieldDeclaration) {
+            return true; // local var declaration — no state-var write
+        } else if (stmt instanceof Expression) {
+            if (stmt instanceof DotPrimary) return false; // send → live effect
+            if (stmt instanceof PlusSubExpression) {
+                Expression val = ((PlusSubExpression) stmt).getValue();
+                return val instanceof TermPrimary
+                    && deadVars.contains(((TermPrimary) val).getName());
+            }
+            return false; // unknown expression → conservative
+        } else {
+            return false; // unknown statement → conservative
+        }
+        return true;
+    }
+
+    /** Returns true iff {@code name} appears anywhere in {@code expr}. */
+    private static boolean exprContainsName(Expression expr, String name) {
+        if (expr == null) return false;
+        if (expr instanceof TermPrimary) {
+            TermPrimary tp = (TermPrimary) expr;
+            if (name.equals(tp.getName())) return true;
+            if (tp.getParentSuffixPrimary() != null)
+                for (Expression arg : tp.getParentSuffixPrimary().getArguments())
+                    if (exprContainsName(arg, name)) return true;
+        } else if (expr instanceof BinaryExpression) {
+            BinaryExpression be = (BinaryExpression) expr;
+            return exprContainsName(be.getLeft(), name) || exprContainsName(be.getRight(), name);
+        } else if (expr instanceof UnaryExpression) {
+            return exprContainsName(((UnaryExpression) expr).getExpression(), name);
+        } else if (expr instanceof DotPrimary) {
+            DotPrimary dp = (DotPrimary) expr;
+            return exprContainsName(dp.getLeft(), name) || exprContainsName(dp.getRight(), name);
+        } else if (expr instanceof TernaryExpression) {
+            TernaryExpression te = (TernaryExpression) expr;
+            return exprContainsName(te.getCondition(), name)
+                || exprContainsName(te.getLeft(), name)
+                || exprContainsName(te.getRight(), name);
+        } else if (expr instanceof PlusSubExpression) {
+            return exprContainsName(((PlusSubExpression) expr).getValue(), name);
+        } else if (expr instanceof NonDetExpression) {
+            for (Expression c : ((NonDetExpression) expr).getChoices())
+                if (exprContainsName(c, name)) return true;
+        }
+        return false;
+    }
+
+    // ── public entry point ────────────────────────────────────────────────────
+
+    public static PORSafetyAnalyzer.Result analyze(RebecaModel rebecaModel) {
+        return analyze(rebecaModel, null, null);
+    }
+
+    public static PORSafetyAnalyzer.Result analyze(RebecaModel rebecaModel,
+                                                    String jsonPath, String modelHash) {
+
+        ModelIndex idx    = new ModelIndex(rebecaModel);
+        SendGraph  g      = buildSendGraph(idx);
+        Map<Integer, Set<Integer>> causal = computeCausalTriggering(g);
+        Map<String, Map<Integer, Set<Integer>>> svi = computeSharedVariableInterference(idx);
+        boolean[][] safe  = computeSafetyTable(g, causal, svi, idx);
+
+        List<List<Boolean>> table = new ArrayList<>();
+        for (int i = 0; i < idx.instanceCount; i++) {
+            List<Boolean> row = new ArrayList<>();
+            for (int j = 0; j <= idx.maxMsgId; j++)
+                row.add(safe[i][j]);
+            table.add(row);
+        }
+
+        // Compute full pairwise SDI matrix for dynamic per-state checking
+        boolean[][][][] sdiRaw = computeSdiMatrix(g, causal, svi, idx);
+        List<List<List<List<Boolean>>>> sdiTable = new ArrayList<>();
+        for (int i = 0; i < idx.instanceCount; i++) {
+            List<List<List<Boolean>>> rowI = new ArrayList<>();
+            for (int mi = 0; mi <= idx.maxMsgId; mi++) {
+                List<List<Boolean>> rowIM = new ArrayList<>();
+                for (int j = 0; j < idx.instanceCount; j++) {
+                    List<Boolean> rowJ = new ArrayList<>();
+                    for (int mj = 0; mj <= idx.maxMsgId; mj++)
+                        rowJ.add(sdiRaw[i][mi][j][mj]);
+                    rowIM.add(rowJ);
+                }
+                rowI.add(rowIM);
+            }
+            sdiTable.add(rowI);
+        }
+
+        // Compute ample-set candidate ordering: self-looping hubs last.
+        // Rebecs whose msgsrvs send a message to themselves (self-loop) cycle their own
+        // queue and can starve other enabled rebecs when used as the ample set with the
+        // refined proviso (which never fires for all-safe models). Deferring them to the
+        // end of the candidate list ensures other rebecs are always tried first.
+        // Rebecs without self-loops retain their natural (declaration) order.
+        boolean[] hasSelfLoop = new boolean[idx.instanceCount];
+        for (Map.Entry<Integer, List<Integer>> e : g.targets.entrySet()) {
+            int srcInst = instanceOf(e.getKey());
+            for (int dstKey : e.getValue()) {
+                if (instanceOf(dstKey) == srcInst) { hasSelfLoop[srcInst] = true; break; }
+            }
+        }
+        Integer[] orderArr = new Integer[idx.instanceCount];
+        for (int i = 0; i < idx.instanceCount; i++) orderArr[i] = i;
+        Arrays.sort(orderArr, (a, b) -> {
+            int aSelf = hasSelfLoop[a] ? 1 : 0, bSelf = hasSelfLoop[b] ? 1 : 0;
+            return aSelf != bSelf ? Integer.compare(aSelf, bSelf) : Integer.compare(a, b);
+        });
+        List<Integer> ampSetOrder = Arrays.asList(orderArr);
+
+        List<List<Integer>> dynamicCondGuards = List.of();
+        if (jsonPath != null) {
+            Map<String, int[]> actionIds = new LinkedHashMap<>();
+            for (String inst : idx.instanceNames) {
+                ReactiveClassDeclaration rc = idx.typeToRcd.get(idx.instanceTypeName.get(inst));
+                for (ReactiveClassDeclaration ancestor : inheritanceChain(rc, idx.typeToRcd)) {
+                    for (MsgsrvDeclaration ms : ancestor.getMsgsrvs()) {
+                        String label = inst + "." + ms.getName();
+                        actionIds.putIfAbsent(label, new int[] {idx.instanceIndex.get(inst),
+                                resolveMessageId(ms.getName(), idx.instanceTypeName.get(inst), idx)});
+                    }
+                }
+            }
+            Set<String> conditional = AriaDependencyInput.apply(jsonPath, modelHash, idx.instanceTypeName,
+                    actionIds, sdiTable);
+            dynamicCondGuards = NullaryQueueCertificate.emptyFalseBranches(rebecaModel, conditional);
+        }
+        retainLocallyConflictingContinuations(g, svi, idx, sdiTable);
+        int width = idx.maxMsgId + 1;
+        // Keep the existing, stricter closed-token proof when it applies.  The
+        // per-receiver finite DAG proof extends coverage to parameterized models
+        // whose total token count exceeds one queue's capacity.
+        Set<Integer> reachable = NullaryQueueCertificate.capacityCheckedActions(rebecaModel, width);
+        if (reachable == null) reachable = capacityCheckedReachableActions(rebecaModel, g, idx);
+        if (reachable == null) {
+            retainQueueSpaceDependencies(g, sdiTable, idx, NullaryQueueCertificate.singleFrameRegions(rebecaModel));
+        } else {
+            // The closed send graph includes every constructor seed and successor send.
+            // An unreachable action cannot block a choice, even if omitted from JSON.
+            for (var actor : sdiTable)
+                for (var action : actor)
+                    for (int receiver = 0; receiver < idx.instanceCount; receiver++)
+                        for (int message = 1; message < width; message++)
+                            if (!reachable.contains(receiver * width + message))
+                                action.get(receiver).set(message, false);
+        }
+        return new PORSafetyAnalyzer.Result(table, idx.maxMsgId, sdiTable, ampSetOrder, dynamicCondGuards);
+    }
+
+    /**
+     * Prove a finite upper bound on the number of messages that can ever enter
+     * each actor queue.  This is deliberately separate from POR dependence:
+     * queue-space edges may be dropped only when every possible interleaving is
+     * below the actor's actual queue capacity.  Unsupported control flow,
+     * unresolved receivers, and reachable send cycles fail closed.
+     *
+     * Unlike the old global-token bound, this counts arrivals per receiver.
+     * A parameterized send to a typed actor reference is conservatively expanded
+     * to every instance of that type, so the bound can only overestimate.
+     */
+    private static Set<Integer> capacityCheckedReachableActions(
+            RebecaModel model, SendGraph graph, ModelIndex index) {
+        try {
+            var code = model.getRebecaCode();
+            if (!code.getGlobalVariables().isEmpty() || !code.getEnvironmentVariables().isEmpty()
+                    || !code.getFeatureVariables().isEmpty() || !code.getRecordDeclaration().isEmpty()
+                    || !code.getInterfaceDeclaration().isEmpty()) return null;
+            // Count every syntactic send at most once per handler execution.
+            // Loops, synchronous methods, inheritance, or annotations can add
+            // effects that this finite message graph does not represent.
+            for (ReactiveClassDeclaration type : index.typeToRcd.values()) {
+                if (type.getExtends() != null || !type.getImplements().isEmpty()
+                        || !type.getSynchMethods().isEmpty() || !type.getAnnotations().isEmpty()
+                        || type.isAbstract()) return null;
+                for (ConstructorDeclaration constructor : type.getConstructors())
+                    if (!constructor.getAnnotations().isEmpty()
+                            || !hasFiniteQueueSyntax(constructor.getBlock())) return null;
+                for (MsgsrvDeclaration method : type.getMsgsrvs())
+                    if (!method.getAnnotations().isEmpty()
+                            || !hasFiniteQueueSyntax(method.getBlock())) return null;
+            }
+            Map<Integer, Long> arrivals = new HashMap<>();
+            for (MainRebecDefinition definition : model.getRebecaCode()
+                    .getMainDeclaration().getMainRebecDefinition()) {
+                String instance = definition.getName();
+                String type = definition.getType().getTypeName();
+                List<String> knownNames = index.fullKnownRebecNames.get(type);
+                List<String> bindings = index.instanceBindings.get(instance);
+                for (ConstructorDeclaration constructor : index.typeToRcd.get(type).getConstructors()) {
+                    List<DotPrimary> sends = new ArrayList<>();
+                    collectSends(constructor.getBlock(), sends);
+                    for (DotPrimary send : sends) {
+                        List<Integer> targets = resolveCapacityTargets(
+                                send, instance, knownNames, bindings, index);
+                        if (targets == null) return null;
+                        for (int target : targets) arrivals.merge(target, 1L, ERDGSafetyAnalyzer::saturatingAdd);
+                    }
+                }
+            }
 
             Set<Integer> reachable = new HashSet<>();
             Deque<Integer> pending = new ArrayDeque<>(arrivals.keySet());
