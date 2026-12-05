@@ -205,20 +205,11 @@ void ${reactiveClassName}Actor::marshalActorToArray(byte* array) {
     }
     
 #if ($fileGeneratorProperties && $fileGeneratorProperties.isAriaReduction())
-#set($_siSet = $fileGeneratorProperties.getSenderIndepMsgsrvNames().get($reactiveClassName))
 #set($_dpSet = $fileGeneratorProperties.getDeadParamMsgsrvsByClass().get($reactiveClassName))
 #end
 	for (i = (shift ? 1 : 0); i < maxQueueLength; i++) {
-#if ($fileGeneratorProperties && $fileGeneratorProperties.isAriaReduction() && $_siSet && !$_siSet.isEmpty())
-        switch ((unsigned char)messageQueue[i]) {
-    #foreach($_siName in $_siSet)
-            case $_siName.toUpperCase(): array[marshalIndex++] = 0; break;
-    #end
-            default: array[marshalIndex++] = senderQueue[i]; break;
-        }
-#else
+        // Sender identity is needed for queue ordering and counterexample traces.
         array[marshalIndex++] = senderQueue[i];
-#end
     }
 
     if (shift) {

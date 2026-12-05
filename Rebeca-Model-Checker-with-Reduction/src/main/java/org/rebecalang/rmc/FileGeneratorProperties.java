@@ -18,13 +18,6 @@ public class FileGeneratorProperties {
     public void setAriaModelSha256(String hash) { ariaModelSha256 = hash; }
 	protected boolean symmetry;
 
-	// Per-class set of msgsrv names whose bodies never read 'sender'.
-	// Populated only when --aria is active; used to zero senderQueue bytes
-	// during state marshaling so different-sender same-message states merge.
-	private Map<String, Set<String>> senderIndepMsgsrvNames = new HashMap<>();
-	public Map<String, Set<String>> getSenderIndepMsgsrvNames() { return senderIndepMsgsrvNames; }
-	public void setSenderIndepMsgsrvNames(Map<String, Set<String>> m) { this.senderIndepMsgsrvNames = m; }
-
 	// Per-class set of msgsrv names whose ALL formal parameters are transitively dead
 	// (they never affect any live state variable or send argument).
 	// Populated only when --aria is active; used to zero paramQueue bytes
