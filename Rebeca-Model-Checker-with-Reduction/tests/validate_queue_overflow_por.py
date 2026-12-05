@@ -41,14 +41,14 @@ main {
             raise ValueError((mode, 'Expected queue overflow with a trace', result))
         edge = report.find("counter-example-trace/transition[@destination='queue overflow']")
         action = None if edge is None else edge.find('messageserver')
-        if action is None or action.get('title') != 'COLLECT':
-            raise ValueError((mode, 'Expected the Collector send to overflow'))
+        if action is None or action.get('title') != 'SUBMIT':
+            raise ValueError((mode, 'Expected the Collector submit send to overflow'))
         queue = report.findall(
             f"counter-example-trace/state[@id='{edge.get('source')}']"
             "/rebec[@name='Repository']/queue/message"
         )
-        if len(queue) != 3 or any('store' not in (item.text or '').lower() for item in queue):
-            raise ValueError((mode, 'Expected a full Repository queue', queue))
+        if len(queue) != 1 or any('store' not in (item.text or '').lower() for item in queue):
+            raise ValueError((mode, 'Expected the capacity-one Repository queue to be full', queue))
         print(mode, result, flush=True)
 
     with ThreadPoolExecutor(max_workers=2) as pool:

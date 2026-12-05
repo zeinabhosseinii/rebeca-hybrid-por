@@ -1,12 +1,11 @@
-// Distributed data aggregation with concurrent collectors.
-// Correctness property: all collected data is successfully stored at the central aggregator.
-
+// Distributed data aggregation with active concurrent collectors.
 reactiveclass DataCollector(5) {
     knownrebecs { CentralRepository Repository; }
-    statevars { int Phase; }
+    statevars { int Phase; boolean Active; }
 
-    DataCollector() {
+    DataCollector(boolean activeFlag) {
         Phase = 0;
+        Active = activeFlag;
         self.Collect();
     }
 
@@ -16,12 +15,18 @@ reactiveclass DataCollector(5) {
             self.Collect();
         }
         else if (Phase == 5) {
+            self.submit();
+        }
+    }
+
+    msgsrv submit() {
+        if (Active) {
             Repository.Store();
         }
     }
 }
 
-reactiveclass CentralRepository(3) {
+reactiveclass CentralRepository(1) {
     statevars { int TotalStored; }
 
     CentralRepository() {
@@ -36,8 +41,8 @@ reactiveclass CentralRepository(3) {
 main {
     CentralRepository Repository():();
 
-    DataCollector Collector1(Repository):();
-    DataCollector Collector2(Repository):();
-    DataCollector Collector3(Repository):();
-    DataCollector Collector4(Repository):();
+    DataCollector Collector1(Repository):(true);
+    DataCollector Collector2(Repository):(true);
+    DataCollector Collector3(Repository):(true);
+    DataCollector Collector4(Repository):(true);
 }

@@ -1,15 +1,15 @@
 # DataAggregation with all collectors active
 
-This variant is based on `DataAggregationNever.rebeca`, but sets all four
-collectors' immutable `Active` constructor value to `true`. No send is
-NEVER-pruned. The original DataAggregation and the one-NEVER variant remain
-available separately.
+This is now the canonical `ARIA/benchmarks/DataAggregation.rebeca` benchmark.
+All four collectors have immutable `Active=true`, so no send is NEVER-pruned.
+The one-NEVER comparison variant remains separately available as
+`DataAggregationNever.rebeca`.
 
 ## Compared implementations
 
 | Path | Implementation and settings |
 |---|---|
-| Full | Unannotated variant, without reduction flags |
+| Full | Canonical `DataAggregation.rebeca`, without reduction flags |
 | Static | `zeinabhosseinii/aria-model-checker` `main` at `2adde82ec4d3b62685789c2b2af2dbbd65e77c46`; default unpruned priorities, run without `--aria` |
 | Journal | Hybrid JSON export with `ARIA_PRUNE=1 ARIA_EXPORT=1`, run with `--aria --aria-json`; no send was pruned |
 
@@ -58,5 +58,5 @@ active confirms that the extra send dependencies reduce fewer interleavings.
 The original capacity-one experiment hides that increase because the first
 overflow is reached at the same point in the reduced search.
 
-The generated checkers and first-error traces are in
+The generated checkers and first-error traces for these measurements are in
 `/tmp/DataAggregationAllActive_run`.

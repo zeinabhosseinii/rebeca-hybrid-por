@@ -1,6 +1,6 @@
 # DataAggregation with one NEVER-pruned send
 
-This separate variant leaves the original `DataAggregation.rebeca` unchanged.
+This separate variant is based on the current all-active `DataAggregation.rebeca`.
 Only `Collector3` receives the immutable constructor value `Active=false`. Its
 `submit` handler contains a send guarded by `Active`; the journal analyzer proves
 that single send NEVER. Collectors 1, 2 and 4 remain active. The repository has
