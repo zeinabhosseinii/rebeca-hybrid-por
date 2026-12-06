@@ -269,3 +269,28 @@ and `PorSafety.olean` built in the same cache as above, check the module:
 ```sh
 LEAN_PATH="$proof_cache" lean LocalSvi.lean
 ```
+
+### Admission gate and error reachability
+
+`LocalSviGate.lean` connects the scanner's normalized local-program
+fragment and the native snapshot gate to `LocalSvi.lean`. It proves
+total store execution, full coverage of a packed queue when the
+ready prefix ends at an empty slot, and that every admitted snapshot
+provides the inert occurrence and queue bound needed by the POR theorem.
+`admitted_policy_preserves_errors` combines these results for arbitrary
+store error predicates.
+
+The proof takes the normalized program, the packed queue, the immutable
+frame identity, and the payload correspondence at the translation
+boundary. A mechanized proof that the actual Java AST and generated C++
+satisfy that boundary remains open. In particular, a native trace is a
+regression check of the boundary on the fixture it exercises.
+
+The Java SVI scanner omits handlers with unchecked signed arithmetic.
+Such arithmetic is emitted directly as C++ and is outside the total
+store fragment. Other reduction candidates use their existing checks.
+`python3 tests/validate_local_svi_gate.py --output /path/to/new-audit` from
+the model-checker root checks that the original fixture can still use the
+rule and that adding unchecked arithmetic prevents its use in the
+initial state. A later state can use the rule after that handler leaves
+the queue.

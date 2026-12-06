@@ -390,7 +390,10 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     // A false guard is stable because it reads the selected message's own
     // immutable argument. Only consider an isolated queue of local handlers
     // so omitted steps can neither enqueue work nor change its readiness.
-    if (execTime == current.currentTime && rebecs[r]->getNow() == execTime &&
+    const bool signedInt32 = INT_SIZE == 4 && std::numeric_limits<unsigned char>::digits == 8 &&
+        std::numeric_limits<int>::digits == 31 &&
+        std::numeric_limits<int>::min() == (-2147483647 - 1);
+    if (signedInt32 && execTime == current.currentTime && rebecs[r]->getNow() == execTime &&
         rebecs[r]->maxParamLength == INT_SIZE) {
         bool isolated = true;
         for (int j = 0; j < REBEC_COUNT; ++j)

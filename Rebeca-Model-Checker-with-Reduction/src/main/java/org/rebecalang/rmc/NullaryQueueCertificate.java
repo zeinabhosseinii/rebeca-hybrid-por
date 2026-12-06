@@ -182,6 +182,27 @@ public final class NullaryQueueCertificate {
  }
 
  /**
+  * The local SVI proof needs every admitted peer to have a defined execution.
+  * The native translator emits signed C++ arithmetic directly, so unbounded
+  * addition, subtraction and unary negation have no totality certificate here.
+  */
+ private static final class TotalLocalEffects extends PropertyObservationMetadata.Effects {
+  TotalLocalEffects(PropertyObservationMetadata.Index index, String instance, MsgsrvDeclaration method) {
+   super(index, instance, method);
+  }
+
+  @Override
+  void expr(Expression expression, int depth) {
+   if (expression instanceof BinaryExpression binary &&
+       Set.of("+", "-").contains(binary.getOperator()))
+    throw new PropertyObservationMetadata.Reject("unchecked signed arithmetic in local SVI");
+   if (expression instanceof UnaryExpression unary && "-".equals(unary.getOperator()))
+    throw new PropertyObservationMetadata.Reject("unchecked signed negation in local SVI");
+   super.expr(expression, depth);
+  }
+ }
+
+ /**
   * Rows identify scalar local handlers that may read or write a variable also
   * accessed by another handler. A false parameter guard makes the selected
   * occurrence inert. Runtime must prove that the queued work is isolated.
@@ -198,7 +219,7 @@ public final class NullaryQueueCertificate {
     for (int i = 0; i < methods.size(); i++) {
      var method = methods.get(i);
      try {
-      var access = new PropertyObservationMetadata.Effects(index, instance.getKey(), method);
+      var access = new TotalLocalEffects(index, instance.getKey(), method);
       access.walk(method.getBlock(), 0);
       if (access.sends.isEmpty() && !access.hasAssertions) {
        effects.put(i + 1, access);
