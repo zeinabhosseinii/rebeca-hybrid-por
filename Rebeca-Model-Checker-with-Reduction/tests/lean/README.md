@@ -365,3 +365,35 @@ The proof is for the normalized fragment under the stated scalar
 representation. It does not mechanize Java AST name/type resolution,
 host C++ conversions outside the representable range, or the remaining
 journal candidates.
+
+### Certificates over completed native graph exports
+
+`NativeGraphCertificate.lean` checks a discovery order, closure under
+exported edges, legal labeled edges of the journal graph, and equal sets
+of reachable observation labels. A proved theorem turns a successful
+check into reachability equivalence for every predicate on those
+observations. The observation key includes actor store fields, atomic
+propositions, and deadlock status. The state identity key also includes
+the complete exported queues.
+
+`tests/certify_native_svi_graph.py` generates two native executables per
+case and instruments generated copies to record deadlocks and drain
+the worklist. Each export must match the completed expansion log.
+A run that stops on an assertion, overflow, or other error is rejected.
+The witness concerns the finite exported graphs. It assumes correctness
+of state export and completeness of the unreduced generator, and does
+not verify the Java/C++ implementation for other models.
+
+From the model-checker root, generate a witness and a label legend:
+
+```sh
+python3 tests/certify_native_svi_graph.py --output /path/to/new-audit
+```
+
+With `CondFragment.olean` already in the proof cache, from `tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/NativeGraphCertificate.olean" NativeGraphCertificate.lean
+LEAN_PATH="$proof_cache" lean /path/to/new-audit/localCertificate.lean
+LEAN_PATH="$proof_cache" lean /path/to/new-audit/scalarsCertificate.lean
+```
