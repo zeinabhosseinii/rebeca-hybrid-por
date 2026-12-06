@@ -462,3 +462,36 @@ LEAN_PATH="$proof_cache" lean -o "$proof_cache/FinitePorPolicy.olean" FinitePorP
 LEAN_PATH="$proof_cache" lean /path/to/new-audit/localPolicy.lean
 LEAN_PATH="$proof_cache" lean /path/to/new-audit/scalarsPolicy.lean
 ```
+
+### Independent expansion semantics for the 7/9 fixture
+
+`ExpansionReference.lean` defines a separate untimed step relation for
+`ExpansionCoverage.rebeca`: each indexed Worker dispatch removes
+exactly that frame, uses the selected payload, and returns both offsets
+0 and 1; Spinner toggles while replacing its tick. Lean proves the
+reference enumerator equivalent to this relation. The generated witness
+checks exact sets of outcomes per exported full state and that the
+exported full states are exactly the reachable reference states. For
+each committed journal decision it checks all reference outcomes of
+its selected frame keys. The full graph distinguishes queue slots;
+the journal keys identify identical promoted frames with identical
+remainder queues. The native report counts 99 full and 64 journal
+transitions, including trial work on the journal side.
+
+Generate the execution witness from the model-checker root:
+
+```sh
+python3 tests/compare_expansion_reference.py --output /path/to/new-audit
+```
+
+With `CondFragment.olean` and `ExpansionCoverage.olean` in the proof cache,
+from `tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ExpansionReference.olean" ExpansionReference.lean
+LEAN_PATH="$proof_cache" lean /path/to/new-audit/ExpansionExecution.lean
+```
+
+The semantics is independent of native graph export and specific to
+the fixture. It does not establish semantic completeness for other
+Rebeca programs.
