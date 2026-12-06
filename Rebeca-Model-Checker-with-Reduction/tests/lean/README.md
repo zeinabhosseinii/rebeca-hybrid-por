@@ -236,3 +236,36 @@ Generate and verify a certificate from a completed
 python3 ../make_rank_certificate.py /path/to/worklist.log --output "$proof_cache/RankCertificate.lean"
 LEAN_PATH="$proof_cache" lean "$proof_cache/RankCertificate.lean"
 ```
+
+## Conditional interference in an isolated queue
+
+`LocalSvi.lean` applies the reference POR theorem to
+`cond_inactive_local_svi`. Occurrence tags identify entire frames.
+Promoting and consuming a distinct tag preserves the relative order of
+all remaining tags. The byte-mask lemma uses the immutable argument of
+that occurrence and the semantics of a single guard covering the whole
+body. Once the selected handler is inert, it commutes backwards across
+each concrete outcome of a different queued handler.
+
+The reference rule assumes that all queued messages are equally ready,
+that handlers neither enqueue messages nor run another actor, and that
+their effects depend only on the frame and store. It preserves any store
+error predicate. It also preserves deadlock reachability when each
+handler has an outcome. The Java scanner and C++ queue gate still have to
+be proved to establish these assumptions on all accepted inputs.
+
+The native control `tests/fixtures/ConditionalLocalSvi.rebeca` exercised
+both payloads of the same handler. On the tested host both runs reported
+deadlock, after 19 states in the full run and 11 in the journal. Only
+`copy(0)` was selected by the local SVI rule. Changing that message to
+`copy(2)` prevented the rule from selecting either occurrence. Inserting a
+failing assertion in the active branch prevented the rule and both runs
+reported the failure. These are execution checks with generated C++,
+separate from the Lean reference proof.
+
+With `ClosedRegion.olean`, `SendAnalysis.olean`, `ArgumentBridge.olean`,
+and `PorSafety.olean` built in the same cache as above, check the module:
+
+```sh
+LEAN_PATH="$proof_cache" lean LocalSvi.lean
+```
