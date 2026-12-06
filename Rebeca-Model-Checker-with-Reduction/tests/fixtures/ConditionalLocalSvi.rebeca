@@ -1,0 +1,17 @@
+reactiveclass Cell(8) {
+    statevars { int x; int y; }
+    Cell() {
+        x = 0;
+        y = 0;
+        self.copy(0);
+        self.copy(1);
+        self.writeX();
+        self.writeY();
+    }
+    msgsrv copy(int requested) {
+        if (requested > 0) { x = y; }
+    }
+    msgsrv writeX() { x = 3; }
+    msgsrv writeY() { y = 7; }
+}
+main { Cell cell():(); }

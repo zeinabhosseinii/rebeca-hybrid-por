@@ -138,8 +138,6 @@ public final class NullaryQueueCertificate {
   if (closedReceivers.isEmpty()) return List.of();
 
   var index = new PropertyObservationMetadata.Index(model);
-  // Bit masks encode which of the less/equal/greater comparisons satisfy the guard.
-  Map<String, Integer> comparisons = Map.of("<", 1, "<=", 3, "==", 2, "!=", 5, ">=", 6, ">", 4);
   List<List<Integer>> rows = new ArrayList<>();
   int actorId = 0;
   for (var entry : index.instances.entrySet()) {
@@ -147,33 +145,86 @@ public final class NullaryQueueCertificate {
    int messageId = 0;
    for (var method : entry.getValue().getMsgsrvs()) {
     messageId++;
-    if (!closedReceivers.contains(actor) || !conditionalActions.contains(actor + "." + method.getName())
-        || method.getFormalParameters().size() != 1) continue;
-    var parameter = method.getFormalParameters().get(0);
-    if (!"int".equals(parameter.getType().getTypeName())) continue;
-    var statements = method.getBlock().getStatements();
-    if (statements.size() != 1 || !(statements.get(0) instanceof ConditionalStatement branch)
-        || branch.getElseStatement() != null
-        || !(branch.getCondition() instanceof BinaryExpression condition)
-        || !(condition.getLeft() instanceof TermPrimary term)
-        || !parameter.getName().equals(term.getName())
-        || term.getParentSuffixPrimary() != null || !term.getIndices().isEmpty()
-        || org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaLabelUtility.STATE_VARIABLE.equals(term.getLabel())
-        || !(condition.getRight() instanceof Literal literal)
-        || !Set.of("int", "short", "byte").contains(literal.getType().getTypeName())) continue;
-    Integer mask = comparisons.get(condition.getOperator());
-    if (mask == null) continue;
-    try {
-     int bound = Integer.parseInt(literal.getLiteralValue());
-     if (Integer.toString(bound).equals(literal.getLiteralValue()))
-      rows.add(List.of(actorId, messageId, mask, bound));
-    } catch (NumberFormatException ignored) {
-     // Unsupported literals leave the dependency intact.
-    }
+    if (!closedReceivers.contains(actor) || !conditionalActions.contains(actor + "." + method.getName())) continue;
+    ParameterGuard guard = parameterGuard(method);
+    if (guard != null) rows.add(List.of(actorId, messageId, guard.mask(), guard.bound()));
    }
    actorId++;
   }
   return rows;
+ }
+
+ /** A comparison of the sole int argument, with no executable false branch. */
+ record ParameterGuard(int mask, int bound) {}
+ private static ParameterGuard parameterGuard(MsgsrvDeclaration method) {
+  if (method.getFormalParameters().size() != 1 || method.getBlock() == null) return null;
+  var parameter = method.getFormalParameters().get(0);
+  var statements = method.getBlock().getStatements();
+  if (!"int".equals(parameter.getType().getTypeName()) ||
+      statements.size() != 1 || !(statements.get(0) instanceof ConditionalStatement branch) ||
+      branch.getElseStatement() != null || !(branch.getCondition() instanceof BinaryExpression condition) ||
+      !(condition.getLeft() instanceof TermPrimary term) || !parameter.getName().equals(term.getName()) ||
+      term.getParentSuffixPrimary() != null || !term.getIndices().isEmpty() ||
+      org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaLabelUtility.STATE_VARIABLE.equals(term.getLabel()) ||
+      !(condition.getRight() instanceof Literal literal) ||
+      !Set.of("int", "short", "byte").contains(literal.getType().getTypeName())) return null;
+  // Bit positions represent less than, equal to, and greater than the bound.
+  Integer mask = Map.of("<", 1, "<=", 3, "==", 2, "!=", 5, ">=", 6, ">", 4)
+      .get(condition.getOperator());
+  if (mask == null) return null;
+  try {
+   int bound = Integer.parseInt(literal.getLiteralValue());
+   return Integer.toString(bound).equals(literal.getLiteralValue())
+       ? new ParameterGuard(mask, bound) : null;
+  } catch (NumberFormatException ignored) {
+   return null;
+  }
+ }
+
+ /**
+  * Rows identify scalar local handlers that may read or write a variable also
+  * accessed by another handler. A false parameter guard makes the selected
+  * occurrence inert. Runtime must prove that the queued work is isolated.
+  * Message ID zero in the peer column marks a supported local handler.
+  */
+ public static List<List<Integer>> conditionalLocalSvi(RebecaModel model) {
+  List<List<Integer>> rows = new ArrayList<>();
+  try {
+   var index = new PropertyObservationMetadata.Index(model);
+   int actor = 0;
+   for (var instance : index.instances.entrySet()) {
+    var methods = instance.getValue().getMsgsrvs();
+    Map<Integer, PropertyObservationMetadata.Effects> effects = new LinkedHashMap<>();
+    for (int i = 0; i < methods.size(); i++) {
+     var method = methods.get(i);
+     try {
+      var access = new PropertyObservationMetadata.Effects(index, instance.getKey(), method);
+      access.walk(method.getBlock(), 0);
+      if (access.sends.isEmpty() && !access.hasAssertions) {
+       effects.put(i + 1, access);
+       rows.add(List.of(actor, i + 1, 0, 0, 0));
+      }
+     } catch (PropertyObservationMetadata.Reject unsupported) {
+      // The runtime will decline a queue containing this handler.
+     }
+    }
+    for (var selected : effects.entrySet()) {
+     var guard = parameterGuard(methods.get(selected.getKey() - 1));
+     if (guard == null) continue;
+     var a = selected.getValue();
+     for (var peer : effects.entrySet()) {
+      var b = peer.getValue();
+      if (!Collections.disjoint(a.writes, b.writes) || !Collections.disjoint(a.writes, b.reads) ||
+          !Collections.disjoint(a.reads, b.writes))
+       rows.add(List.of(actor, selected.getKey(), peer.getKey(), guard.mask(), guard.bound()));
+     }
+    }
+    actor++;
+   }
+  } catch (PropertyObservationMetadata.Reject unsupported) {
+   return List.of();
+  }
+  return rows.stream().anyMatch(row -> row.get(2) != 0) ? rows : List.of();
  }
 
  private static Result analyzeChecked(RebecaModel model,PropertyModel property,int width){

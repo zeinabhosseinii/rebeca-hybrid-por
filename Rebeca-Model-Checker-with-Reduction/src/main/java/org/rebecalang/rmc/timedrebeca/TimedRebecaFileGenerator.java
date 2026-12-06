@@ -252,6 +252,11 @@ public class TimedRebecaFileGenerator extends CoreRebecaFileGenerator {
         if (cycleBarriersAllowed && !porResult.dynamicCondGuards.isEmpty())
             context.put("dynamicCondGuards", porResult.dynamicCondGuards);
 
+        if (cycleBarriersAllowed && fileGeneratorProperties.getAriaJsonPath() != null) {
+            var localSvi = org.rebecalang.rmc.NullaryQueueCertificate.conditionalLocalSvi(rebecaModel);
+            if (!localSvi.isEmpty()) context.put("conditionalLocalSvi", localSvi);
+        }
+
 		if (porResult.sdiMatrix != null)
 			context.put("sdiMatrix", porResult.sdiMatrix);
 		if (porResult.ampSetOrder != null)

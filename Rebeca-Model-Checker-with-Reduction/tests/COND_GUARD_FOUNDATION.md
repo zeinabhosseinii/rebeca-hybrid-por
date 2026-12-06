@@ -84,3 +84,25 @@ and handlers with an effect outside the guard use the existing selection.
 
 Run `python3 tests/validate_dynamic_cond_por.py --output tmp/DynamicCondRegression`
 to check positive and negative controls and audit the finite full graph.
+
+## Conditional variable accesses in the journal
+
+The exporter classifies READ and WRITE accesses with the same guard analysis
+as SEND: NEVER accesses are omitted, ALWAYS accesses remain, and COND accesses
+carry their guard. Shared destination SVI reasons include the guards of both
+sends and both destination accesses. The runtime keeps such cross-actor
+dependencies unless an existing certificate can justify a partial expansion.
+
+The journal also checks conditional local SVI on a queue containing only
+supported scalar handlers and no other pending actor work. If the sole integer
+argument makes the selected handler's entire body inactive, it can commute
+with the queued read/write conflict. The alternatives must be ready at the
+same time and priority, with no deadlines. The proviso still applies. If the
+guard is true or the queue/AST checks fail, the normal selection is used.
+This rule does not evaluate arbitrary state-variable guards or predict the
+state at a future message's destination.
+
+The fixture `fixtures/ConditionalLocalSvi.rebeca` exercises both results of
+the same parameter guard plus read/write and write/write conflicts. With
+`POR_DIAGNOSTICS`, look for `POR_COND_SVI` and an accepted
+`cond_inactive_local_svi` trial for the false argument only.

@@ -381,6 +381,58 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
 #end
         return choices;
     }
+#if($conditionalLocalSvi)
+    static const int localSvi[][5] = {
+#foreach($row in $conditionalLocalSvi)
+        {#foreach($value in $row)$value#if(!$foreach.last), #end#end},
+#end
+    };
+    // A false guard is stable because it reads the selected message's own
+    // immutable argument. Only consider an isolated queue of local handlers
+    // so omitted steps can neither enqueue work nor change its readiness.
+    if (execTime == current.currentTime && rebecs[r]->getNow() == execTime &&
+        rebecs[r]->maxParamLength == INT_SIZE) {
+        bool isolated = true;
+        for (int j = 0; j < REBEC_COUNT; ++j)
+            if (j != r && rebecs[j]->messageQueue[0]) isolated = false;
+        int count = getNumberOfAlternatives(r, execTime);
+        if (count < 2 || count >= rebecs[r]->maxQueueLength || rebecs[r]->messageQueue[count])
+            isolated = false;
+        for (int k = 0; isolated && k < count; ++k) {
+            int message = (unsigned char)rebecs[r]->messageQueue[k];
+            bool known = false;
+            for (const auto& row : localSvi)
+                if (row[0] == r && row[1] == message && row[2] == 0) known = true;
+            if (!known || rebecs[r]->executionTime[k] != execTime ||
+                rebecs[r]->deadline[k] != MAX_TIME) isolated = false;
+        }
+        for (int k = 0; isolated && k < count; ++k) {
+            int message = (unsigned char)rebecs[r]->messageQueue[k];
+            for (const auto& row : localSvi) {
+                if (row[0] != r || row[1] != message || row[2] == 0) continue;
+                bool conflictingPeer = false;
+                for (int other = 0; other < count; ++other)
+                    if (other != k && (unsigned char)rebecs[r]->messageQueue[other] == row[2])
+                        conflictingPeer = true;
+                if (!conflictingPeer) continue;
+                int argument;
+                memcpy(&argument, rebecs[r]->paramQueue[k], sizeof(argument));
+                int comparison = argument < row[4] ? 1 : (argument == row[4] ? 2 : 4);
+                bool active = (row[3] & comparison) != 0;
+#ifdef POR_DIAGNOSTICS
+                cerr << "POR_COND_SVI state=" << current.state->stateID
+                     << " actor=" << rebecs[r]->getName() << " msg=" << message
+                     << " peer=" << row[2] << " argument=" << argument
+                     << " truth=" << (active ? "true" : "false") << endl;
+#endif
+                if (!active) {
+                    choices.push_back({r, message, "cond_inactive_local_svi", {k}});
+                    return choices;
+                }
+            }
+        }
+    }
+#end
 #if($dynamicCondGuards)
     static const int condGuards[][4] = {
 #foreach($row in $dynamicCondGuards)
