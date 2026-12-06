@@ -495,3 +495,32 @@ LEAN_PATH="$proof_cache" lean /path/to/new-audit/ExpansionExecution.lean
 The semantics is independent of native graph export and specific to
 the fixture. It does not establish semantic completeness for other
 Rebeca programs.
+
+### General untimed full expansion
+
+`UntimedFullExpansion.lean` proves that its enumerator returns exactly
+every semantic outcome of every enabled dispatch. The bounded set of
+actors, actor priorities, the equal-priority prefix of each queue, and
+the atomic, finite command tree are explicit. The command semantics
+includes assignments, sends, assertions, sequencing, conditionals and
+nondeterministic choice. A dispatch promotes its selected frame,
+retains it while the handler runs, and removes it after successful
+execution. Thus overflow is checked before removing that frame.
+`completed_full_exact` proves reachability and fault completeness when
+the full worklist is closed and all visited states and fault reports
+are witnessed by legal transitions.
+
+`UntimedExpansionFixture.lean` also applies that general semantics to
+the 7/9 fixture. When building the witness described above, compile
+`UntimedFullExpansion.olean` and `UntimedExpansionFixture.olean` in the
+same proof cache after `ExpansionReference.olean`. The witness compares
+the general model to every exported full-state row. Run the same audit
+with `--choices duplicates` to replace `?(0, 1)` with `?(0, 0, 1)`.
+The native translator now advances an indexed choice instead of
+advancing by value. Both variants have the same outcome sets although
+the duplicate variant enumerates additional branches.
+
+The theorem is about the modeled finite untimed fragment and completed
+reference exploration. An arbitrary native program still needs a
+translation and worklist correspondence proof. The reference leaves
+pure scalar evaluation and the precise queue insertion order to the model.

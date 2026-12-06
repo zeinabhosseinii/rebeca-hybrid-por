@@ -48,7 +48,7 @@ public class ProbabilisticExpressionTranslator extends AbstractStatementTranslat
 		CoreRebecaNondetExpressionTranslator nondetExpressionTranslator = (CoreRebecaNondetExpressionTranslator) statementTranslatorContainer.getTranslator(NonDetExpression.class);
 		String tailString = nondetExpressionTranslator.getNonDetTailString();
 		nondetExpressionTranslator.setNonDetTailString("");
-		String retValue = statementTranslatorContainer.translate(ndExpression, tab);
+		String retValue = nondetExpressionTranslator.translateWeightedChoices(ndExpression, tab);
 		nondetExpressionTranslator.setNonDetTailString(nondetExpressionTranslator.getNonDetTailString() + tailString);
 		retValue = "(" + assignProbabilities + ", " + retValue.substring(1);
 		return retValue;

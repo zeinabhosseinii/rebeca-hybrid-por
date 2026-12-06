@@ -21,11 +21,13 @@ public class CoreRebecaNondetExpressionTranslator extends AbstractStatementTrans
 	}
 
 	protected int nonDetCounter;
+	private boolean legacyCounterDeclared;
 	protected String nonDetTailString;
 	protected String nonDetHeadString;
 	
 	public void initialize() {
 		nonDetCounter = 0;
+		legacyCounterDeclared = false;
 		nonDetTailString = "";
 		nonDetHeadString = "";
 	}
@@ -52,21 +54,55 @@ public class CoreRebecaNondetExpressionTranslator extends AbstractStatementTrans
 	public String translate(Statement statement, String tab)
 			throws StatementTranslationException {
 		NonDetExpression ndExpression = (NonDetExpression) statement;
-		String retValue = tab;
-		String nonDetVariableName = getNondetVariableName();
 		if (statementTranslatorContainer.getFileGenerationProperties().isTraceGenerator()) {
-			retValue = nondetResolverForTraceGenerator(ndExpression, nonDetVariableName);
-		} else {
-			int nondetId = ((int)Math.pow(2, nonDetCounter));
-			retValue = "(__tNumber|=" + nondetId + ", " + nonDetVariableName + ")";
-
-			prepareCodeForHeaader(ndExpression, nonDetVariableName);
-
-			prepareCodeForTail(ndExpression, nonDetVariableName);
-
+			String result = nondetResolverForTraceGenerator(ndExpression, getNondetVariableName());
+			nonDetCounter++;
+			return result;
 		}
+		return tab + translateIndexedChoice(ndExpression);
+	}
+
+	private String translateIndexedChoice(NonDetExpression expression) throws StatementTranslationException {
+		int site = nonDetCounter++;
+		String cursor = "nonDetIndex" + site;
+		String used = "nonDetUsed" + site;
+		int alternatives = expression.getChoices().size();
+		nonDetHeadString += TAB + TAB + "static int " + cursor + " = 0;" + NEW_LINE
+				+ TAB + TAB + "bool " + used + " = false;" + NEW_LINE;
+
+		// Nested choices advance before their enclosing choice. Each
+		// alternative is evaluated in the current dispatch environment.
+		String previousTail = nonDetTailString;
+		nonDetTailString = "";
+		StringBuilder value = new StringBuilder("(").append(used).append(" = true, static_cast<")
+				.append(expression.getType().getTypeName()).append(">(");
+		for (int index = 0; index < alternatives; index++) {
+			if (index + 1 < alternatives)
+				value.append(cursor).append(" == ").append(index).append(" ? ");
+			value.append('(').append(statementTranslatorContainer.translate(
+					expression.getChoices().get(index), "")).append(')');
+			if (index + 1 < alternatives) value.append(" : ");
+		}
+		value.append("))");
+
+		nonDetTailString += TAB + TAB + "if (" + used + ") {" + NEW_LINE
+				+ TAB + TAB + TAB + "if (++" + cursor + " < " + alternatives + ") return 1;" + NEW_LINE
+				+ TAB + TAB + TAB + cursor + " = 0;" + NEW_LINE
+				+ TAB + TAB + "}" + NEW_LINE + previousTail;
+		return value.toString();
+	}
+
+	/** Weighted expressions still use the probability translator's value protocol. */
+	public String translateWeightedChoices(NonDetExpression ndExpression, String tab)
+			throws StatementTranslationException {
+		if (statementTranslatorContainer.getFileGenerationProperties().isTraceGenerator())
+			return translate(ndExpression, tab);
+		String variable = getNondetVariableName();
+		int id = (int) Math.pow(2, nonDetCounter);
+		prepareCodeForHeaader(ndExpression, variable);
+		prepareCodeForTail(ndExpression, variable);
 		nonDetCounter++;
-		return retValue;
+		return "(__tNumber|=" + id + ", " + variable + ")";
 	}
 
 	protected String getNondetVariableName() {
@@ -112,8 +148,9 @@ public class CoreRebecaNondetExpressionTranslator extends AbstractStatementTrans
 	}
 
 	protected String nondetResolverForTraceGenerator(NonDetExpression ndExpression, String nonDetVariableName) throws StatementTranslationException {
-		if (nonDetHeadString.isEmpty()) {
-			nonDetHeadString = TAB + TAB + "long __tNumber = 0;" + NEW_LINE;
+		if (!legacyCounterDeclared) {
+			nonDetHeadString += TAB + TAB + "long __tNumber = 0;" + NEW_LINE;
+			legacyCounterDeclared = true;
 		}
 		String retValue = "(__tNumber = randint(" + ndExpression.getChoices().size() + "), ";
 		for (int cnt = 0; cnt < ndExpression.getChoices().size() - 1; cnt++) {
@@ -125,8 +162,9 @@ public class CoreRebecaNondetExpressionTranslator extends AbstractStatementTrans
 	}
 	
 	protected void prepareCodeForHeaader(NonDetExpression ndExpression, String nonDetVariableName) throws StatementTranslationException {
-		if (nonDetHeadString.isEmpty()) {
-			nonDetHeadString = TAB + TAB + "long __tNumber = 0;" + NEW_LINE;
+		if (!legacyCounterDeclared) {
+			nonDetHeadString += TAB + TAB + "long __tNumber = 0;" + NEW_LINE;
+			legacyCounterDeclared = true;
 		}
 		nonDetHeadString += TAB + TAB + "static " + ndExpression.getType().getTypeName() + 
 				" " + nonDetVariableName + " = " + 

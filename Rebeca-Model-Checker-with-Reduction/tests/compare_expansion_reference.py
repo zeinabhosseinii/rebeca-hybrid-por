@@ -106,6 +106,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rmc-jar", type=Path, default=ROOT / "target/rmc-2.14.jar")
+    parser.add_argument("--choices", choices=("standard", "duplicates"), default="standard")
     parser.add_argument("--module", choices=("ExpansionReference", "AriaProofs.ExpansionReference"),
                         default="ExpansionReference")
     args = parser.parse_args()
@@ -113,13 +114,21 @@ def main():
     output.mkdir()
     os.environ.update(ARIA_PRUNE="1", ARIA_EXPORT="1")
     fixture = ROOT / "tests/fixtures/ExpansionCoverage.rebeca"
-    journal, full = prepare_case(output / "fixture", fixture.read_text(), args.rmc_jar.resolve())
+    source = fixture.read_text()
+    if args.choices != "standard":
+        old = "payload + ?(0, 1)"
+        if source.count(old) != 1:
+            raise ValueError("Expected the reference choice expression")
+        source = source.replace(old, "payload + ?(0, 0, 1)")
+    journal, full = prepare_case(output / "fixture", source, args.rmc_jar.resolve())
     with ThreadPoolExecutor(max_workers=2) as pool:
         full_report, journal_report = pool.map(native_run, (full, journal))
     full_data = ",\n  ".join(full_rows(full))
     selected, skipped = chosen_rows(journal)
     chosen_data = ",\n  ".join(selected)
+    fixture_module = args.module.replace("ExpansionReference", "UntimedExpansionFixture")
     (output / "ExpansionExecution.lean").write_text(f"""import {args.module}
+import {fixture_module}
 
 open AriaExpansionReference
 
@@ -134,6 +143,11 @@ def journalChoices : List ChosenRow := [
 theorem completeNativeOutcomes : fullChecked nativeFull = true := by decide
 theorem completeSelectedOutcomes : choicesChecked journalChoices = true := by decide
 
+theorem generalizedModelMatchesNative :
+    nativeFull.all (fun row => AriaExpansion.sameOutcomeSet
+      (AriaUntimedFixture.expected row.state) (row.observed.map some)) = true := by decide
+
+
 theorem nativeStateSpaceExact (s : State) :
     s ∈ nativeFull.map FullRow.state ↔ AriaCond.Path referenceEdge initial s := by
   have discovery : connected [initial] (nativeFull.map FullRow.state) = true := by decide
@@ -142,6 +156,7 @@ theorem nativeStateSpaceExact (s : State) :
 #print axioms completeNativeOutcomes
 #print axioms completeSelectedOutcomes
 #print axioms nativeStateSpaceExact
+#print axioms generalizedModelMatchesNative
 """)
     print("full", full_report, "journal", journal_report, "duplicate skips", skipped, flush=True)
 
