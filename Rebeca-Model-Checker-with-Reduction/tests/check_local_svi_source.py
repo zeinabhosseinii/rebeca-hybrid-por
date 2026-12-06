@@ -70,7 +70,17 @@ def extract(root):
     require(r'int AbstractActor::readMessageInt\(const byte\* payload\) \{\s*int value;\s*'
             r'memcpy\(&value, payload, sizeof\(value\)\);\s*return value;\s*\}',
             shared, "shared decoder")
-    return masks, bit.groups()
+    coefficients = require(
+        r'const byte AbstractActor::coeff\[\] = \{([^{}]*)\};',
+        shared, "C++ Boolean coefficients",
+    )[1]
+    boolean_masks = [int(value, 16) for value in re.findall(r'0x[0-9A-Fa-f]+', coefficients)]
+    if len(boolean_masks) != 8:
+        raise ValueError("Expected eight Boolean coefficients")
+    macros = (resources / "common/Macros.vm").read_text()
+    require(r'\(bool\) \(\$arrayName \[\$indexName\] & AbstractActor::coeff\[\$booleanCounter\]\)',
+            macros, "C++ Boolean reader")
+    return masks, bit.groups(), boolean_masks
 
 
 def main():
@@ -80,7 +90,7 @@ def main():
     parser.add_argument("--module", choices=("LocalSviNative", "AriaProofs.LocalSviNative"),
                         default="LocalSviNative")
     args = parser.parse_args()
-    masks, (less, equal, greater) = extract(args.root)
+    masks, (less, equal, greater), boolean_masks = extract(args.root)
     cases = "\n".join(f"  | .{name} => {masks[op]}" for op, name in COMPARISONS)
     args.output.write_text(f"""import {args.module}
 
@@ -103,6 +113,16 @@ theorem implementationComparison (op : Comparison) (a b : Int) :
 def implementationInactiveAtDispatch :=
   inactive_at_dispatch implementationMask implementationBit implementationComparison
 
+def implementationBooleanMasks : List Nat := {boolean_masks}
+
+theorem implementationBooleanCoefficient (slot : Nat) (valid : slot < 8) :
+    implementationBooleanMasks[slot]? = some (2 ^ slot) := by
+  have all : (List.range 8).all
+      (fun i => decide (implementationBooleanMasks[i]? = some (2 ^ i))) = true := by
+    decide
+  exact of_decide_eq_true (List.all_eq_true.mp all slot (List.mem_range.mpr valid))
+
+#print axioms implementationBooleanCoefficient
 #print axioms implementationComparison
 #print axioms implementationInactiveAtDispatch
 """)

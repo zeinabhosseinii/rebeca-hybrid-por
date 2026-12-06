@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import subprocess
+import xml.etree.ElementTree as ET
 
 from run_cycle_barriers import ROOT, compile_run, prepare_full_control
 
@@ -88,6 +89,48 @@ def svi_choices(log):
     return selected
 
 
+def scalar_expression_variant(source):
+    fields = ("int x;", "int x; byte small; short wide; int boundary;\n"
+              "        boolean first; boolean second; boolean third; boolean fourth; boolean fifth;\n"
+              "        boolean sixth; boolean seventh; boolean eighth; boolean ninth;")
+    seed = ("x = 0;", """x = 0;
+        small = 127;
+        wide = 32767;
+        boundary = -2147483647 - 1;
+        first = true; second = false; third = true; fourth = false;
+        fifth = true; sixth = false; seventh = true; eighth = false; ninth = true;""")
+    body = ("x = y;", """if (first && !second && (small < wide) && (boundary < wide) && ninth) {
+                x = y;
+            } else {
+                x = boundary;
+            }""")
+    result = source
+    for old, new in (fields, seed, body):
+        if result.count(old) != 1:
+            raise ValueError(f"Expected single replacement for {old!r}")
+        result = result.replace(old, new)
+    return result
+
+
+def check_scalar_values(graph):
+    expected = {"small": "127", "wide": "32767", "boundary": "-2147483648"}
+    expected.update(dict(zip(
+        ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"),
+        ("true", "false") * 4 + ("true",),
+    )))
+    states = ET.parse(graph).getroot().findall("state")
+    saw_active_result = False
+    for state in states:
+        fields = {v.attrib["name"].split(".")[-1]: v.text for v in state.findall(".//variable")}
+        if any(fields.get(key) != value for key, value in expected.items()):
+            raise ValueError(("scalar data changed across state storage", state.attrib, fields))
+        if fields.get("x") == expected["boundary"]:
+            raise ValueError(("active handler took the wrong scalar branch", state.attrib))
+        saw_active_result |= fields.get("x") == "7"
+    if not saw_active_result:
+        raise ValueError("The active scalar handler's result was not observed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -99,6 +142,7 @@ def main():
     source = (ROOT / "tests/fixtures/ConditionalLocalSvi.rebeca").read_text()
     variants = {
         "certified": source,
+        "scalar_expressions": scalar_expression_variant(source),
         # Here the first queued copy is active and only the later one
         # can be selected. This exercises the promoted payload.
         "late_inactive": source.replace("requested > 0", "requested < 1"),
@@ -114,6 +158,9 @@ def main():
         instrument_svi_restore(journal)
         with ThreadPoolExecutor(max_workers=2) as pool:
             reduced, complete = pool.map(lambda path: compile_run(path, flags), (journal, full))
+        if name == "scalar_expressions":
+            for run in (journal, full):
+                check_scalar_values(run / "statespace.xml")
         log = journal / "errors.log"
         choices = svi_choices(log)
         restores = log.read_text().splitlines().count("SVI_RESTORE_OK")
@@ -122,7 +169,7 @@ def main():
         if reduced["result"] != "deadlock" or complete["result"] != "deadlock":
             raise ValueError((name, reduced, complete))
         initial_choices = [(arg, slot) for state, arg, _, slot in choices if state == "1"]
-        if name == "certified" and ("0", 0) not in initial_choices:
+        if name in {"certified", "scalar_expressions"} and ("0", 0) not in initial_choices:
             raise ValueError(("inactive head was not exercised", choices))
         if name == "late_inactive" and ("1", 1) not in initial_choices:
             raise ValueError(("inactive frame after the head was not exercised", choices))

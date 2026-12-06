@@ -348,3 +348,20 @@ buffers touching a protected page:
 python3 tests/validate_short_state_hash.py
 python3 tests/validate_local_svi_gate.py --output /path/to/new-audit
 ```
+
+### Scalar operands and typed stores
+
+`LocalSviScalars.lean` proves agreement for the normalized scalar
+operand grammar, including comparisons, reads, and short-circuit
+Boolean operators. It proves round trips for representable signed
+8-, 16-, and 32-bit values and for Boolean bit groups, and connects those
+results to the compiled local-body theorem. The source witness additionally
+checks the eight Boolean coefficients extracted from the C++ template.
+The native SVI test exercises a local handler with signed boundary values
+and nine Boolean fields spanning two bytes, and checks both the saved data
+and the result of the active branch.
+
+The proof is for the normalized fragment under the stated scalar
+representation. It does not mechanize Java AST name/type resolution,
+host C++ conversions outside the representable range, or the remaining
+journal candidates.
