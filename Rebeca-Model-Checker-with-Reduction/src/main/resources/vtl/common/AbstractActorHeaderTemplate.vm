@@ -68,6 +68,8 @@ public:
     char ** messageNames;
     int *messagePriorities;
 
+    static int readMessageInt(const byte* payload);
+
     byte** paramQueue;
     int maxParamLength;
     int maxQueueLength;

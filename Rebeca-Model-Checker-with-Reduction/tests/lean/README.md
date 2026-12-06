@@ -280,11 +280,12 @@ provides the inert occurrence and queue bound needed by the POR theorem.
 `admitted_policy_preserves_errors` combines these results for arbitrary
 store error predicates.
 
-The proof takes the normalized program, the packed queue, the immutable
-frame identity, and the payload correspondence at the translation
-boundary. A mechanized proof that the actual Java AST and generated C++
-satisfy that boundary remains open. In particular, a native trace is a
-regression check of the boundary on the fixture it exercises.
+The proof takes the normalized program, the packed queue, and the
+immutable frame identity at the translation boundary. It uses one
+decoder for both admission and dispatch. A mechanized correspondence
+proof for the entire translated handler body and state serialization
+remains open. A native trace checks the boundary on the fixture it
+exercises.
 
 The Java SVI scanner omits handlers with unchecked signed arithmetic.
 Such arithmetic is emitted directly as C++ and is outside the total
@@ -294,3 +295,27 @@ the model-checker root checks that the original fixture can still use the
 rule and that adding unchecked arithmetic prevents its use in the
 initial state. A later state can use the rule after that handler leaves
 the queue.
+
+### Native guard and queue promotion
+
+`LocalSviNative.lean` proves that reverse adjacent swaps of the five
+native queue columns promote the same complete occurrence, including
+its payload and sender. The gate and dispatcher call the same decoder.
+The proof that the promoted read agrees with the selected read applies
+to any decoder. The shared helper is also used by the closed-region
+guard and by ordinary single-int handler dispatch.
+
+Build `LocalSviGate.olean` and `LocalSviNative.olean` into the same
+`proof_cache` using `LEAN_PATH="$proof_cache" lean -o`, after building the
+other modules described above. Then from this directory run:
+
+```sh
+python3 ../check_local_svi_source.py --output "$proof_cache/NativeWitness.lean"
+LEAN_PATH="$proof_cache" lean "$proof_cache/NativeWitness.lean"
+```
+
+The script verifies the shapes of the native code relevant to this
+argument and extracts the Java masks and C++ comparison bits. Lean
+checks the generated witness for every argument and bound. The native
+local SVI regression also checks a selected occurrence after the head
+of the queue, where dispatch must read the promoted frame.

@@ -39,14 +39,20 @@ def prepare_case(case, program, rmc):
 def svi_choices(log):
     guard = {}
     selected = []
+    slots = {}
     for line in log.read_text().splitlines():
         if line.startswith("POR_COND_SVI "):
             row = dict(field.split("=", 1) for field in line.split()[1:])
             guard[row["state"], row["actor"]] = row["argument"], row["truth"]
+        elif line.startswith("POR_ALTERNATIVE "):
+            row = dict(field.split("=", 1) for field in line.split()[1:])
+            if row["phase"] == "trial":
+                slots[row["state"], row["actor"]] = int(row["alternative"])
         elif line.startswith("POR_TRIAL ") and "proof=cond_inactive_local_svi" in line:
             row = dict(field.split("=", 1) for field in line.split()[1:])
             if row["accepted"] == "1":
-                selected.append((row["state"], *guard[row["state"], row["actor"]]))
+                key = row["state"], row["actor"]
+                selected.append((row["state"], *guard[key], slots[key]))
     return selected
 
 
@@ -61,12 +67,15 @@ def main():
     source = (ROOT / "tests/fixtures/ConditionalLocalSvi.rebeca").read_text()
     variants = {
         "certified": source,
+        # Here the first queued copy is active and only the later one
+        # can be selected. This exercises the promoted payload.
+        "late_inactive": source.replace("requested > 0", "requested < 1"),
         # No overflow is needed for this control. The scanner must reject
         # an operation whose result is unchecked for arbitrary input.
         "unchecked_arithmetic": source.replace("x = 3;", "x = x + 1;"),
     }
-    if variants["unchecked_arithmetic"] == source:
-        raise ValueError("Arithmetic control did not modify the fixture")
+    if any(variants[name] == source for name in ("unchecked_arithmetic", "late_inactive")):
+        raise ValueError("A control did not modify the fixture")
     flags = ["-DEXPORT_STATE_SPACE", "-DPOR_DIAGNOSTICS"]
     for name, program in variants.items():
         journal, full = prepare_case(output / name, program, args.rmc_jar.resolve())
@@ -75,11 +84,15 @@ def main():
         choices = svi_choices(journal / "errors.log")
         if reduced["result"] != "deadlock" or complete["result"] != "deadlock":
             raise ValueError((name, reduced, complete))
-        if name == "certified" and ("1", "0", "false") not in choices:
-            raise ValueError(("inactive candidate was not exercised", choices))
-        if any((arg, truth) != ("0", "false") for _, arg, truth in choices):
+        initial_choices = [(arg, slot) for state, arg, _, slot in choices if state == "1"]
+        if name == "certified" and ("0", 0) not in initial_choices:
+            raise ValueError(("inactive head was not exercised", choices))
+        if name == "late_inactive" and ("1", 1) not in initial_choices:
+            raise ValueError(("inactive frame after the head was not exercised", choices))
+        inactive_arg = "1" if name == "late_inactive" else "0"
+        if any((arg, truth) != (inactive_arg, "false") for _, arg, truth, _ in choices):
             raise ValueError(("active frame admitted", choices))
-        if name == "unchecked_arithmetic" and any(state == "1" for state, _, _ in choices):
+        if name == "unchecked_arithmetic" and initial_choices:
             raise ValueError(("queue with unchecked arithmetic admitted", choices))
         print(name, "journal", reduced, "full", complete, "SVI choices", choices)
 

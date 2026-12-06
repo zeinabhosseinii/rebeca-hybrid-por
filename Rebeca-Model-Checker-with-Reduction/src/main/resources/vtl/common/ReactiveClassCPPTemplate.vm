@@ -332,11 +332,17 @@ long ${reactiveClassName}Actor::methodSelectorAndExecutor() {
         #foreach ($methodDeclaration in $reactiveClassDeclaration.getMsgsrvs())
             case $methodDeclaration.getName().toUpperCase():
                 {
+                    #set($parameters = $methodDeclaration.getFormalParameters())
+                    #if($parameters.size() == 1 && $parameters.get(0).getType().getTypeName() == "int" &&
+                        !$ArrayType.getClass().isAssignableFrom($parameters.get(0).getType().getClass()))
+                    return msgsrv${methodDeclaration.getName()}(readMessageInt(paramQueue[0]));
+                    #else
                     int i = 0;
-                    #retrieveListFromArray("paramQueue[0]" "i" $methodDeclaration.getFormalParameters() true "_ref_")
+                    #retrieveListFromArray("paramQueue[0]" "i" $parameters true "_ref_")
                     return msgsrv${methodDeclaration.getName()}(
-                        #putParametersValues($methodDeclaration.getFormalParameters() false)
+                        #putParametersValues($parameters false)
                     );
+                    #end
                 }
         #end
     }

@@ -5,6 +5,12 @@
 \#include <string.h>
 \#include <limits>
 
+int AbstractActor::readMessageInt(const byte* payload) {
+    int value;
+    memcpy(&value, payload, sizeof(value));
+    return value;
+}
+
 string to_string(int number){
     string number_string = "";
     char ones_char;

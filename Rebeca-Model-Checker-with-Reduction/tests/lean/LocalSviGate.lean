@@ -65,20 +65,20 @@ theorem local_total {p : Program Store} (accepted : p.localOnly = true)
 
 structure Frame (Store : Type) where
   message : Nat
-  argument : Int
   payload : Bytes
   arrival : Nat
   priority : Nat
   noDeadline : Bool
   program : Program Store
 
-def Frame.inactive (frame : Frame Store) : Bool :=
+def Frame.inactive (frame : Frame Store) (decode : Bytes → Int) : Bool :=
   match frame.program with
-  | .parameterBranch op bound _ => !runMask op (signed frame.payload) bound
+  | .parameterBranch op bound _ => !runMask op (decode frame.payload) bound
   | _ => false
 
 structure Snapshot (Store : Type) where
   frames : Nat → Frame Store
+  decode : Bytes → Int
   queue : List Nat
   others : List (List Nat)
   capacity : Nat
@@ -120,33 +120,28 @@ def Snapshot.admits (snap : Snapshot Store) (selected peer peerMessage : Nat) : 
     snap.queue.all snap.ready &&
     decide (selected ∈ snap.queue) && decide (peer ∈ snap.queue) &&
     (selected != peer) && ((snap.frames peer).message == peerMessage) &&
-    (snap.frames selected).inactive
+    (snap.frames selected).inactive snap.decode
 
 def Snapshot.handler (snap : Snapshot Store) (tag : Nat) (s t : Store) : Prop :=
   let frame := snap.frames tag
-  frame.program.execute frame.argument s = some t
+  frame.program.execute (snap.decode frame.payload) s = some t
 
+/-- The gate and dispatcher read the same frame through the same decoder.
+    The proof does not constrain the byte order or require a separate
+    mathematical argument to agree with the decoded one. -/
 theorem inactive_is_inert {snap : Snapshot Store} {tag : Nat}
-    (payload : (snap.frames tag).payload = encode (snap.frames tag).argument)
-    (lower : -2147483648 ≤ (snap.frames tag).argument)
-    (upper : (snap.frames tag).argument < 2147483648)
-    (inactive : (snap.frames tag).inactive = true) :
+    (inactive : (snap.frames tag).inactive snap.decode = true) :
     Inert snap.handler tag := by
   intro s t
   unfold Snapshot.handler
   cases shape : (snap.frames tag).program <;> simp [Frame.inactive, shape] at inactive
   case parameterBranch op bound body =>
-    rw [payload, signed_encode _ lower upper] at inactive
     simp [shape, Program.execute, inactive, eq_comm]
 
 /-- Admission supplies all queue-side conditions and a total execution
-    for each queued frame. Payload agreement is the code-generation
-    interface, used only for the selected frame. -/
+    for each queued frame. -/
 theorem admission_sound {snap : Snapshot Store} {selected peer peerMessage : Nat}
-    (accepted : snap.admits selected peer peerMessage = true)
-    (payload : (snap.frames selected).payload = encode (snap.frames selected).argument)
-    (lower : -2147483648 ≤ (snap.frames selected).argument)
-    (upper : (snap.frames selected).argument < 2147483648) :
+    (accepted : snap.admits selected peer peerMessage = true) :
     (∀ q ∈ snap.others, q = []) ∧
     snap.executionTime = snap.time ∧ snap.actorTime = snap.executionTime ∧
     2 ≤ snap.queue.length ∧ snap.queue.length < snap.capacity ∧
@@ -160,7 +155,7 @@ theorem admission_sound {snap : Snapshot Store} {selected peer peerMessage : Nat
   obtain ⟨_, _, atTime, actorTime, isolated, enough, within, ready, selectedIn, _, _, _, inactive⟩ :=
     accepted
   refine ⟨isolated, atTime, actorTime, enough, within, ?_, selectedIn,
-    inactive_is_inert payload lower upper inactive⟩
+    inactive_is_inert inactive⟩
   intro tag present
   have checks := ready tag present
   simp only [Snapshot.ready, Bool.and_eq_true, beq_iff_eq, and_assoc] at checks
@@ -170,14 +165,11 @@ theorem admission_sound {snap : Snapshot Store} {selected peer peerMessage : Nat
 /-- An admitted native-style gate produces the queue, inertness and
     capacity certificate consumed by the local SVI POR theorem. -/
 theorem admission_supplies_choice {snap : Snapshot Store} {selected peer peerMessage : Nat}
-    (accepted : snap.admits selected peer peerMessage = true)
-    (payload : (snap.frames selected).payload = encode (snap.frames selected).argument)
-    (lower : -2147483648 ≤ (snap.frames selected).argument)
-    (upper : (snap.frames selected).argument < 2147483648) (store : Store) :
+    (accepted : snap.admits selected peer peerMessage = true) (store : Store) :
     let source : AriaLocalSvi.State Store := ⟨store, snap.queue⟩
     selected ∈ source.queue ∧ Inert snap.handler selected ∧ source.queue.length ≤ snap.capacity := by
   obtain ⟨_, _, _, _, capacity, _, inQueue, inert⟩ :=
-    admission_sound accepted payload lower upper
+    admission_sound accepted
   exact ⟨inQueue, inert, Nat.le_of_lt capacity⟩
 
 /-- Close the reference proof chain for any policy whose successful
@@ -189,18 +181,15 @@ theorem admitted_policy_preserves_errors
     (witness : ∀ s selected, pick s = some selected →
       ∃ (snap : Snapshot Store) (peer peerMessage : Nat),
         snap.queue = s.queue ∧ snap.capacity = capacity ∧ snap.handler = handler ∧
-        snap.admits selected peer peerMessage = true ∧
-        (snap.frames selected).payload = encode (snap.frames selected).argument ∧
-        -2147483648 ≤ (snap.frames selected).argument ∧
-        (snap.frames selected).argument < 2147483648) :
+        snap.admits selected peer peerMessage = true) :
     (∃ t, Path (Erase (Step handler)) start t ∧ badStore t.store) ↔
     (∃ t, Path (Erase (SelectedStep handler pick)) start t ∧ badStore t.store) := by
   have soundPick : ∀ s selected, pick s = some selected →
       selected ∈ s.queue ∧ Inert handler selected ∧ s.queue.length ≤ capacity := by
     intro s selected picked
-    obtain ⟨snap, peer, peerMessage, queue, size, dispatch, admitted, bytes, lower, upper⟩ :=
+    obtain ⟨snap, peer, peerMessage, queue, size, dispatch, admitted⟩ :=
       witness s selected picked
-    simpa [queue, size, dispatch] using admission_supplies_choice admitted bytes lower upper s.store
+    simpa [queue, size, dispatch] using admission_supplies_choice admitted s.store
   simpa using isolated_svi_preserves_observations handler pick capacity badStore soundPick false start
 
 #print axioms local_total

@@ -418,8 +418,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
                     if (other != k && (unsigned char)rebecs[r]->messageQueue[other] == row[2])
                         conflictingPeer = true;
                 if (!conflictingPeer) continue;
-                int argument;
-                memcpy(&argument, rebecs[r]->paramQueue[k], sizeof(argument));
+                const int argument = AbstractActor::readMessageInt(rebecs[r]->paramQueue[k]);
                 int comparison = argument < row[4] ? 1 : (argument == row[4] ? 2 : 4);
                 bool active = (row[3] & comparison) != 0;
 #ifdef POR_DIAGNOSTICS
@@ -449,8 +448,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
         int message = (unsigned char)rebecs[r]->messageQueue[0];
         for (const auto& guard : condGuards) {
             if (r != guard[0] || message != guard[1]) continue;
-            int argument;
-            memcpy(&argument, rebecs[r]->paramQueue[0], sizeof(argument));
+            const int argument = AbstractActor::readMessageInt(rebecs[r]->paramQueue[0]);
             int comparison = argument < guard[3] ? 1 : (argument == guard[3] ? 2 : 4);
             bool active = (guard[2] & comparison) != 0;
 #ifdef POR_DIAGNOSTICS
