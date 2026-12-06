@@ -263,8 +263,6 @@ public class TimedRebecaFileGenerator extends CoreRebecaFileGenerator {
 			context.put("ampSetOrder", porResult.ampSetOrder);
         if (porResult.ariaActionPriorities != null)
             context.put("ariaActionPriorities", porResult.ariaActionPriorities);
-        if (porResult.ariaActorPriorities != null)
-            context.put("ariaActorPriorities", porResult.ariaActorPriorities);
 		context.put("fileGeneratorProperties", fileGeneratorProperties);
 
 		org.rebecalang.rmc.SymmetryAnalyzer.Result symmResult =

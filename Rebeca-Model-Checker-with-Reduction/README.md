@@ -114,8 +114,9 @@ g++ -std=c++11 -pthread -O2 *.cpp -o execute
 Schema v3 includes the base static actor and message-server priority ranks.
 Journal exports keep these ranks based on the base static analysis (guards
 treated as true), even when `ARIA_PRUNE=1` is used for the dynamic dependency
-table. RMC applies actor ranks to scheduling and method ranks to queue ordering;
-the journal POR checks still govern partial expansion within that schedule.
+table. RMC uses these ranks to order actor and action candidate attempts.
+Imported ranks do not change enabled actors or message queue ordering. If a
+candidate fails the POR checks, the normal complete expansion remains available.
 With an external property file, imported static ranks are ignored. Schema-v2
 inputs are still accepted and retain the prior scheduling behavior.
 

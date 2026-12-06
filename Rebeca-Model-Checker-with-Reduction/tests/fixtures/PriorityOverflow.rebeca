@@ -1,0 +1,19 @@
+reactiveclass Idle(3) {
+    Idle() { self.tick(); }
+    msgsrv tick() { self.tick(); }
+}
+
+reactiveclass Worker(2) {
+    Worker() { self.burst(); }
+    msgsrv burst() {
+        self.noop();
+        self.noop();
+        self.noop();
+    }
+    msgsrv noop() {}
+}
+
+main {
+    Idle idle():();
+    Worker worker():();
+}

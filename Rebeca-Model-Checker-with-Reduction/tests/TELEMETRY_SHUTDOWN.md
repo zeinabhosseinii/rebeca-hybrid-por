@@ -13,15 +13,16 @@ and its keep-alive message, allowing space for enqueue before dequeue.
 | Run | States | Transitions | Result |
 |---|---:|---:|---|
 | Full, original model | 2401 | 13378 | satisfied |
-| Journal, runtime COND candidate disabled | 204 | 358 | satisfied |
-| Journal, runtime COND candidate enabled | 95 | 130 | satisfied |
+| Journal, runtime COND candidate disabled | 1125 | 3626 | satisfied |
+| Journal, runtime COND candidate enabled | 297 | 514 | satisfied |
 
-The result in these runs is for deadlock and missed deadlines. The journal
-diagnostics recorded both guard outcomes and 28 accepted partial expansions
-using the false-guard rule. The two journal runs use the same JSON, imported
-static ranks, and remaining POR checks. The difference between those two
-rows isolates the runtime COND candidate. The diff against the full run
-also includes the scheduling and other POR changes.
+The result in these runs is for deadlock and missed deadlines. The two
+journal runs use the same JSON, imported preference order, and remaining
+POR checks. Their difference isolates the runtime COND candidate. Imported
+ranks are now used only to order candidate attempts. Older runs using hard
+scheduling priorities reported 204 and 95 states respectively. Those figures
+are historical because the hard priority filter could hide queue overflow.
+See [the priority counterexample](lean/README.md).
 
 ## Reproduce
 

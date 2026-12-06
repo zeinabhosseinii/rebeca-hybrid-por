@@ -10,7 +10,6 @@ public final class AriaDependencyInput {
     private AriaDependencyInput() {}
 
     public record Imported(Set<String> conditionalActions, List<Integer> actorOrder,
-                           List<Integer> actorPriorities,
                            List<List<Integer>> actionPriorities) {}
 
     public static Imported apply(String path, String sourceHash, Map<String, String> instanceTypes,
@@ -132,14 +131,8 @@ public final class AriaDependencyInput {
                 ordered.sort(Comparator.comparingInt((Integer i) -> actorPriorities[i]).thenComparingInt(i -> i));
                 actorOrder = List.copyOf(ordered);
             }
-            List<Integer> actorPriorityList = null;
-            if (hasActorPriorities) {
-                List<Integer> ranks = new ArrayList<>(actorCount);
-                for (int rank : actorPriorities) ranks.add(rank);
-                actorPriorityList = List.copyOf(ranks);
-            }
-            return new Imported(Set.copyOf(conditionalActions), actorOrder, actorPriorityList,
-                    List.copyOf(actionPriorities));
+            return new Imported(Set.copyOf(conditionalActions), actorOrder,
+                    hasMethodPriorities ? List.copyOf(actionPriorities) : null);
         } catch (Exception ex) {
             throw new IllegalArgumentException("Cannot import ARIA JSON " + path + ": " + ex.getMessage(), ex);
         }

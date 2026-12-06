@@ -847,7 +847,6 @@ public class ERDGSafetyAnalyzer {
 
         List<List<Integer>> dynamicCondGuards = List.of();
         List<List<Integer>> ariaActionPriorities = null;
-        List<Integer> ariaActorPriorities = null;
         if (jsonPath != null) {
             Map<String, int[]> actionIds = new LinkedHashMap<>();
             for (String inst : idx.instanceNames) {
@@ -874,7 +873,6 @@ public class ERDGSafetyAnalyzer {
             }
             if (allowStaticPriorities) {
                 ariaActionPriorities = imported.actionPriorities();
-                ariaActorPriorities = imported.actorPriorities();
             }
         }
         retainLocallyConflictingContinuations(g, svi, idx, sdiTable);
@@ -897,7 +895,7 @@ public class ERDGSafetyAnalyzer {
                                 action.get(receiver).set(message, false);
         }
         return new PORSafetyAnalyzer.Result(table, idx.maxMsgId, sdiTable, ampSetOrder,
-                dynamicCondGuards, ariaActionPriorities, ariaActorPriorities);
+                dynamicCondGuards, ariaActionPriorities);
     }
 
     /**
