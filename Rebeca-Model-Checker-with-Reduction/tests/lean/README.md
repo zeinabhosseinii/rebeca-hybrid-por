@@ -170,3 +170,35 @@ To check the Lean module after preparing the proof cache:
 LEAN_PATH="$proof_cache" lean -o "$proof_cache/CycleProviso.olean" CycleProviso.lean
 LEAN_PATH="$proof_cache" lean WorklistInvariant.lean
 ```
+
+## Full expansion and complete outcomes
+
+`ExpansionCoverage.lean` proves that its reference enumeration contains
+every outcome of every ready action. The executable set checker is correct
+with respect to that enumeration. It also proves that choosing either of
+two adjacent identical complete frames gives the same promoted queue, and
+that keeping representatives with equal outcomes preserves the outcome
+set. The search lemmas separate closure under chosen edges from validity
+of observed trial edges.
+
+Run the native audit with prebuilt ARIA and RMC executable JARs:
+
+```sh
+python3 tests/validate_expansion_coverage.py --output "$(mktemp -d)"
+```
+
+The audit instruments the generated journal and copies it with POR off.
+It compares each accepted trial with all outcomes of its selected frames
+and compares each full trial and fallback with all enabled outcomes. It
+keeps sender, payload, time, deadline, and queue order in the comparison.
+The fixture has adjacent identical `choose(7)` frames and a distinct
+`choose(9)` frame. Each of the two dispatch choices at the initial state
+has two nondeterministic outcomes. The tested host produces 30 states
+without POR and 23 with POR, including 11 partial trials, eight full
+trials, four fallbacks and five exact duplicate skips.
+
+The production template requires that the equivalent predecessor frame
+belong to the same candidate before suppressing an alternative in a trial.
+This avoids using an unselected predecessor as a representative. The
+reference proof and the native audit do not prove that the C++ compiler
+enumerates every nondeterministic branch for every supported AST.

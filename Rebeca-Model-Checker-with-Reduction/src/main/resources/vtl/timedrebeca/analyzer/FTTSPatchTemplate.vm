@@ -731,7 +731,10 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #end
                 for (size_t ai = 0; ai < candidate.alternatives.size(); ai++) {
                     int alternativesCounter = candidate.alternatives[ai];
-                    if (isEquivalentQueueAlternative(r, alternativesCounter)) continue;
+                    // The preceding equivalent frame must also belong to this candidate.
+                    // If that frame was skipped, its selected predecessor represents both.
+                    if (ai > 0 && candidate.alternatives[ai - 1] + 1 == alternativesCounter &&
+                        isEquivalentQueueAlternative(r, alternativesCounter)) continue;
                     do {
                         changeOrder(r, alternativesCounter);
                         if (rebecs[r]->deadline[0] < currentTime) {

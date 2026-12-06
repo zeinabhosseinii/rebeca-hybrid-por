@@ -1,0 +1,21 @@
+reactiveclass Worker(6) {
+    statevars { int value; }
+    Worker() {
+        value = 0;
+        self.choose(7);
+        self.choose(7);
+        self.choose(9);
+    }
+    msgsrv choose(int payload) { value = payload + ?(0, 1); }
+}
+
+reactiveclass Spinner(3) {
+    statevars { int bit; }
+    Spinner() { bit = 0; self.tick(); }
+    msgsrv tick() { bit = 1 - bit; self.tick(); }
+}
+
+main {
+    Worker worker():();
+    Spinner spinner():();
+}
