@@ -36,6 +36,38 @@ def prepare_case(case, program, rmc):
     return journal, full
 
 
+def instrument_svi_restore(journal):
+    template = journal / "TimedModelChecker.cpp"
+    source = template.read_text()
+    start = "                    do {\n                        changeOrder(r, alternativesCounter);"
+    restore = (
+        "                        nonDetTrans = executeRebec(r);\n"
+        "                        unmarshalRebecs(current.state->rebsIndex, "
+        "current.state->shiftTimes[current.stateActiveBundleNumber].shift);"
+    )
+    if source.count(start) != 1 or source.count(restore) != 1:
+        raise ValueError("Expected one generated trial and restore path")
+    source = '#include <sstream>\n#include <stdexcept>\n' + source
+    source = source.replace(start, """                    const bool auditSviRestore =
+                        std::string(candidate.proof) == "cond_inactive_local_svi";
+                    const auto captureLocalState = [&]() {
+                        std::ostringstream state;
+                        for (int i = 0; i < REBEC_COUNT; ++i)
+                            rebecs[i]->exportStateInXML(state, "");
+                        return state.str();
+                    };
+                    do {
+                        const std::string saved = auditSviRestore ? captureLocalState() : "";
+                        changeOrder(r, alternativesCounter);""")
+    source = source.replace(restore, restore + """
+                        if (auditSviRestore) {
+                            if (captureLocalState() != saved)
+                                throw std::logic_error("SVI trial failed to restore the saved state");
+                            std::cerr << "SVI_RESTORE_OK" << std::endl;
+                        }""")
+    template.write_text(source)
+
+
 def svi_choices(log):
     guard = {}
     selected = []
@@ -79,9 +111,14 @@ def main():
     flags = ["-DEXPORT_STATE_SPACE", "-DPOR_DIAGNOSTICS"]
     for name, program in variants.items():
         journal, full = prepare_case(output / name, program, args.rmc_jar.resolve())
+        instrument_svi_restore(journal)
         with ThreadPoolExecutor(max_workers=2) as pool:
             reduced, complete = pool.map(lambda path: compile_run(path, flags), (journal, full))
-        choices = svi_choices(journal / "errors.log")
+        log = journal / "errors.log"
+        choices = svi_choices(log)
+        restores = log.read_text().splitlines().count("SVI_RESTORE_OK")
+        if restores < len(choices):
+            raise ValueError(("restore checks missing", choices, restores))
         if reduced["result"] != "deadlock" or complete["result"] != "deadlock":
             raise ValueError((name, reduced, complete))
         initial_choices = [(arg, slot) for state, arg, _, slot in choices if state == "1"]
@@ -94,7 +131,7 @@ def main():
             raise ValueError(("active frame admitted", choices))
         if name == "unchecked_arithmetic" and initial_choices:
             raise ValueError(("queue with unchecked arithmetic admitted", choices))
-        print(name, "journal", reduced, "full", complete, "SVI choices", choices)
+        print(name, "journal", reduced, "full", complete, "SVI choices", choices, "restores", restores)
 
 
 if __name__ == "__main__":

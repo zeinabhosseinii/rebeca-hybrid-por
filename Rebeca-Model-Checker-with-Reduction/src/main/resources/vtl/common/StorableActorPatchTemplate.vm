@@ -44,8 +44,11 @@
 	
 	unsigned int AbstractActor::hashCode (byte *v) {
 		unsigned long c;
-	    if (stateSize < 8) { // 8 is sizeof(c)=sizeof(long)
-		    c = * (unsigned long*) v;
+	    if (stateSize < 8) {
+	        // The serialized state can be shorter than a machine word.
+	        c = 0;
+	        const size_t size = static_cast<size_t>(stateSize);
+	        memcpy(&c, v, size < sizeof(c) ? size : sizeof(c));
 	    }
 	    else {
 	        unsigned long a, b, len, length;

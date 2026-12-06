@@ -319,3 +319,32 @@ argument and extracts the Java masks and C++ comparison bits. Lean
 checks the generated witness for every argument and bound. The native
 local SVI regression also checks a selected occurrence after the head
 of the queue, where dispatch must read the promoted frame.
+
+### Local state storage and handler control flow
+
+`LocalSviStorage.lean` proves that the fixed-width local state layout
+restores message IDs, senders, payloads and store bytes, including the
+post-dispatch head removal and tail padding. It also proves exact byte
+retrieval for a successful empty-slot insertion or byte-equal reuse.
+Its time bundle lemma covers the non-symmetry zero-time fragment with
+infinite deadlines. The byte layout theorem treats the serialized
+representation as input and does not establish when payload
+canonicalization or primitive representation conversion is valid.
+
+`LocalSviBody.lean` proves that translating the normalized local
+program's assignment, sequencing and branch constructs into executable
+control flow preserves store results. A false outer parameter guard
+leaves the store intact. This proof assumes the typed scalar expression
+denotations and the mapping of actual compiler AST nodes to the
+normalized program. A complete formalization of those implementation
+interfaces remains open.
+
+The local SVI native regression snapshots all actor state exports before
+promotion and compares them with the same exports after trial rollback.
+The short-state hash regression runs the actual hash fragment on
+buffers touching a protected page:
+
+```sh
+python3 tests/validate_short_state_hash.py
+python3 tests/validate_local_svi_gate.py --output /path/to/new-audit
+```
