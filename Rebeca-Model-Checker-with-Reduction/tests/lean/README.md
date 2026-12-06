@@ -98,3 +98,36 @@ To check the Lean module after the previous commands:
 LEAN_PATH="$proof_cache" lean -o "$proof_cache/SendAnalysis.olean" SendAnalysis.lean
 LEAN_PATH="$proof_cache" lean ArgumentBridge.lean
 ```
+
+## Candidate selection, deadlock, and cycle checking
+
+- `CondSelection.lean` checks the modeled queue head, readiness, ABI
+  size, handler identity, and false mask result. It applies the previous
+  preservation theorem given the static region certificate, guard/row
+  agreement, and proof that the queue payload belongs to the selected frame.
+- `CondDeadlock.lean` proves that initially consuming a false frame
+  preserves reachable **global deadlock** in the closed fragment. An empty
+  region is deadlocked exactly when its outside is stuck. A reachable
+  pending false frame can be consumed, so it is not itself a deadlock.
+- `CycleProviso.lean` proves preservation of acyclicity when all new
+  partial edges leave one source and none of their targets can reach it.
+  New/open and fully expanded target states can use the sink lemma only
+  if they are distinct from the current source and have no outgoing
+  partial edges. If every reduced edge between non-full states is recorded
+  in this graph, every reduced cycle hits a full expansion.
+
+These are theorems about the reference relations. Remaining implementation
+obligations include showing that C++ state identities and queue handling
+realize the premises, that rejected trials and full expansions do not add
+outgoing partial edges, and that every committed partial successor is
+covered. The proofs do not establish correctness for all POR candidate
+types or queue overflow in the general generator.
+
+After the previous Lean checks, check these files in `tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ArgumentBridge.olean" ArgumentBridge.lean
+LEAN_PATH="$proof_cache" lean CondSelection.lean
+LEAN_PATH="$proof_cache" lean CondDeadlock.lean
+LEAN_PATH="$proof_cache" lean CycleProviso.lean
+```
