@@ -131,3 +131,42 @@ LEAN_PATH="$proof_cache" lean CondSelection.lean
 LEAN_PATH="$proof_cache" lean CondDeadlock.lean
 LEAN_PATH="$proof_cache" lean CycleProviso.lean
 ```
+
+## Single-bundle worklist and rejected trials
+
+`WorklistInvariant.lean` models unseen, queued, in-progress, partial
+and full state phases. Recording an outcome may discover a new state
+without committing a partial edge. A rejected trial leaves the previously
+recorded observations intact. The proof shows that committed edges
+were observed and originate only at partially expanded states, that
+the committed graph stays acyclic, and that completed states cannot be
+put back in the queue by these operations.
+
+Run the native audit with prebuilt ARIA and RMC executable JARs:
+
+```sh
+python3 tests/validate_worklist_invariant.py --output "$(mktemp -d)"
+```
+
+The audit instruments copies of generated C++. It checks the identities,
+open counts and committed batches in `PartialLoop` and
+`TelemetryShutdown`. On the tested host, the former has four states,
+three committed partial expansions and three rejected trials. The latter
+has 297 states and 216 partial expansions. `PartialLoop` exhibits a
+cycle between partially expanded vertices in the exported XML: the XML
+includes an attempted transition from a rejected trial. That cycle is
+absent from the committed partial graph. Both are graphs of observed
+execution steps, with different edge selection rules. The cycle proof
+uses the committed graph.
+
+The model assumes a single bundle per state identity. The two native
+runs check this assumption on those runs. A general refinement proof
+for state storage, time bundles, and completeness of all selected
+expansions is still separate.
+
+To check the Lean module after preparing the proof cache:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/CycleProviso.olean" CycleProviso.lean
+LEAN_PATH="$proof_cache" lean WorklistInvariant.lean
+```
