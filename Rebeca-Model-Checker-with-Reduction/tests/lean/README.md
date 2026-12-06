@@ -202,3 +202,37 @@ belong to the same candidate before suppressing an alternative in a trial.
 This avoids using an unselected predecessor as a representative. The
 reference proof and the native audit do not prove that the C++ compiler
 enumerates every nondeterministic branch for every supported AST.
+
+## Error reachability for certified POR
+
+`PorSafety.lean` proves that the reduced and full relations agree on
+reachability of a given error predicate. A partial expansion must include
+all outcomes of a certified action. The action stays enabled while
+postponed, commutes backwards across postponed transitions, and preserves
+the error predicate once observed. A bounded rank decreases on the
+chosen outcomes. `completed_search_detects_full_errors` lifts this result
+to a completed exploration closed under chosen successors, with every
+visited state witnessed by a legal execution.
+
+`CondPolicy.lean` proves the policy assumptions for the closed one-frame
+reference model. The observed error depends only on the outside state.
+The native worklist trace can independently certify its partial-edge rank.
+The trace is an input to that certificate. Correspondence with the full
+Java/C++ implementation and other reduction candidates remains open.
+
+From this directory, compile the reference modules:
+
+```sh
+proof_cache="$(mktemp -d)"
+lean -o "$proof_cache/CondFragment.olean" CondFragment.lean
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/PorSafety.olean" PorSafety.lean
+LEAN_PATH="$proof_cache" lean CondPolicy.lean
+```
+
+Generate and verify a certificate from a completed
+`validate_worklist_invariant.py` trace:
+
+```sh
+python3 ../make_rank_certificate.py /path/to/worklist.log --output "$proof_cache/RankCertificate.lean"
+LEAN_PATH="$proof_cache" lean "$proof_cache/RankCertificate.lean"
+```
