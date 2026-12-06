@@ -70,3 +70,31 @@ After the two checking commands above, run:
 LEAN_PATH="$proof_cache" lean -o "$proof_cache/ClosedRegion.olean" ClosedRegion.lean
 LEAN_PATH="$proof_cache" lean SendAnalysis.lean
 ```
+
+## Signed COND arguments
+
+`ArgumentBridge.lean` proves that the four-byte little-endian reference
+format round-trips every signed 32-bit value. It combines that result with
+the mask theorem to verify the comparison on the decoded value. The
+correspondence between the reference format and the native payload layout
+is checked on the current host with an integration test:
+
+```sh
+python3 tests/validate_cond_argument_bridge.py --output "$(mktemp -d)"
+```
+
+Run it from the RMC directory with both executable JARs built. The test
+checks all six emitted mask rows and the queue arguments read by C++ for
+each operator, including negative values and values using multiple bytes.
+It requires both true and false outcomes for both actors and verifies
+that accepted partial COND trials use false guards. The existing
+certificate accepts primitive literal main arguments; negative message
+arguments are formed inside the constructor in the test. The scope is the
+closed-region COND rule. Full Java/C++ refinement still remains open.
+
+To check the Lean module after the previous commands:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/SendAnalysis.olean" SendAnalysis.lean
+LEAN_PATH="$proof_cache" lean ArgumentBridge.lean
+```
