@@ -49,3 +49,24 @@ proof_cache=$(mktemp -d)
 lean -o "$proof_cache/CondFragment.olean" CondFragment.lean
 LEAN_PATH="$proof_cache" lean ClosedRegion.lean
 ```
+
+## Send analysis and guard masks
+
+`SendAnalysis.lean` defines a reference AST with pure local updates and
+expressions, resolved sends, sequencing, and conditionals. Its dynamic send
+targets form a sublist of the conservative scan, including multiplicity.
+The resulting bound supplies the one-frame invariant for scanned
+initialization and handlers. The file also proves that the six mask
+constants used by the runtime agree with the signed integer comparisons,
+assuming that the argument and bound have been decoded correctly.
+
+Assertions, dynamic target resolution, and the Java/C++ translation are
+outside this AST model. Its unbounded proof integers are used only for the
+comparison agreement on already-decoded values.
+
+After the two checking commands above, run:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ClosedRegion.olean" ClosedRegion.lean
+LEAN_PATH="$proof_cache" lean SendAnalysis.lean
+```
