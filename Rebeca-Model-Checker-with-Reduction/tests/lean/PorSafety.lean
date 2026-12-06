@@ -85,10 +85,40 @@ theorem path_has_trace {step : Transition State Action} {s t}
     obtain ⟨n, rest⟩ := ih
     exact ⟨n + 1, Trace.cons first rest⟩
 
+/-- A partial expansion can replay any error witness after one
+    retained step, with no increase of trace length. This formulation
+    works for singleton choices and for sets of chosen actions. -/
+structure ReplayPolicy (full reduced : Transition State Action) (bad : State → Prop) where
+  legal : ∀ {s t a}, reduced s a t → full s a t
+  rank : State → Nat
+  ceiling : Nat
+  rank_le : ∀ s, rank s ≤ ceiling
+  choose : ∀ s,
+    (∀ a t, full s a t → reduced s a t) ∨
+    (∀ {n finish}, Trace full n s finish → bad finish →
+      ∃ action successor, reduced s action successor ∧ rank successor < rank s ∧
+        ∃ m ≤ n, ∃ target, Trace full m successor target ∧ bad target)
+
+def Policy.asReplay {full reduced : Transition State Action} {bad : State → Prop}
+    (policy : Policy full reduced bad) : ReplayPolicy full reduced bad where
+  legal := policy.legal
+  rank := policy.rank
+  ceiling := policy.ceiling
+  rank_le := policy.rank_le
+  choose source := by
+    rcases policy.choose source with expand | ⟨chosen, cert, cover⟩
+    · exact Or.inl expand
+    · apply Or.inr
+      intro _ _ trace error
+      obtain ⟨successor, actual, m, bounded, target, replay, reached⟩ :=
+        replay_after_choice cert trace error (Avoids.refl source)
+      obtain ⟨take, lowers⟩ := cover successor actual
+      exact ⟨chosen, successor, take, lowers, m, bounded, target, replay, reached⟩
+
 /-- Least error-trace length decreases at a full expansion. At a partial
     expansion, the replayed trace can be just as long, but the rank drops. -/
-theorem full_error_has_reduced_trace {full reduced : Transition State Action} {bad : State → Prop}
-    (policy : Policy full reduced bad) {s t : State} {n : Nat}
+theorem replay_policy_reaches_error {full reduced : Transition State Action} {bad : State → Prop}
+    (policy : ReplayPolicy full reduced bad) {s t : State} {n : Nat}
     (trace : Trace full n s t) (error : bad t) :
     ∃ target, Path (Erase reduced) s target ∧ bad target := by
   let fuel (length : Nat) (state : State) := length * (policy.ceiling + 1) + policy.rank state
@@ -102,16 +132,15 @@ theorem full_error_has_reduced_trace {full reduced : Transition State Action} {b
       cases run with
       | refl => exact ⟨_, Path.refl _, badFinish⟩
       | @cons n s next u action first rest =>
-        rcases policy.choose source with expand | ⟨chosen, cert, cover⟩
+        rcases policy.choose source with expand | replayStep
         · have nextFuel : fuel n next < k := by
             have bound := policy.rank_le next
             simp only [fuel, Nat.add_mul, Nat.one_mul] at measured ⊢
             omega
           obtain ⟨target, path, found⟩ := ih _ nextFuel rest badFinish rfl
           exact ⟨target, Path.cons ⟨action, expand action next first⟩ path, found⟩
-        · obtain ⟨successor, actual, m, bounded, replayTarget, replay, reachesError⟩ :=
-            replay_after_choice cert (Trace.cons first rest) badFinish (Avoids.refl _)
-          obtain ⟨take, lowerRank⟩ := cover successor actual
+        · obtain ⟨chosen, successor, take, lowerRank, m, bounded, replayTarget, replay, reachesError⟩ :=
+            replayStep (Trace.cons first rest) badFinish
           have nextFuel : fuel m successor < k := by
             have lengths := Nat.mul_le_mul_right (policy.ceiling + 1) bounded
             simp only [fuel] at measured ⊢
@@ -119,6 +148,12 @@ theorem full_error_has_reduced_trace {full reduced : Transition State Action} {b
           obtain ⟨target, path, found⟩ := ih _ nextFuel replay reachesError rfl
           exact ⟨target, Path.cons ⟨chosen, take⟩ path, found⟩
   exact solve _ trace error rfl
+
+theorem full_error_has_reduced_trace {full reduced : Transition State Action} {bad : State → Prop}
+    (policy : Policy full reduced bad) {s t : State} {n : Nat}
+    (trace : Trace full n s t) (error : bad t) :
+    ∃ target, Path (Erase reduced) s target ∧ bad target :=
+  replay_policy_reaches_error policy.asReplay trace error
 
 theorem certified_por_preserves_errors {full reduced : Transition State Action} {bad : State → Prop}
     (policy : Policy full reduced bad) (start : State) :

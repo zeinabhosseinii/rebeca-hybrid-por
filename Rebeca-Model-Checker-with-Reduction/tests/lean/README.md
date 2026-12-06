@@ -397,3 +397,32 @@ LEAN_PATH="$proof_cache" lean -o "$proof_cache/NativeGraphCertificate.olean" Nat
 LEAN_PATH="$proof_cache" lean /path/to/new-audit/localCertificate.lean
 LEAN_PATH="$proof_cache" lean /path/to/new-audit/scalarsCertificate.lean
 ```
+
+### Action sets and explicit fault outcomes
+
+`PorActionSets.lean` proves that choosing a persistent set of actions
+preserves reachability of a fixed error predicate. Retaining every
+outcome of a selected action matters. The first chosen member of an
+error trace can vary by trace. The proof uses the same bounded-rank
+argument as the singleton policy.
+
+The separate `--errors` audit mode uses fixed deterministic, untimed
+fixtures with handler exceptions. It checks the uninstrumented verdicts
+first. Generated audit copies record the action and each thrown
+`AssertionFailedException` or `QueueOverflowException` as a terminal
+outcome. If a partial trial throws, the audit restores the source,
+rejects the trial and fully expands that state. It records fault edges
+during full expansion and restores the source to explore other outcomes.
+The combined fixture checks that a failed trial cannot suppress another
+fault at the same state. The
+`recorded_assertion` and `recorded_overflow` theorems check reachability
+of those explicit observations in both exported graphs. This mode does
+not certify arbitrary native code, nondeterministic exception recovery,
+or the completeness of the unreduced generator.
+
+```sh
+python3 tests/certify_native_svi_graph.py --errors --output /path/to/new-audit
+```
+
+Check the generated `assertionCertificate.lean`, `overflowCertificate.lean`,
+and `bothCertificate.lean` using the proof cache from above.
