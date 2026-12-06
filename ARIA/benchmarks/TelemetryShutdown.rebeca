@@ -1,0 +1,41 @@
+// Each sensor reports once, then handles a queued request to stop reporting.
+reactiveclass Sensor(4) {
+    knownrebecs { Monitor monitor; }
+
+    Sensor() { self.sample(1); }
+
+    msgsrv sample(int enabled) {
+        if (enabled > 0) {
+            monitor.acceptReport();
+            self.shutdown();
+        }
+    }
+
+    msgsrv shutdown() {
+        // Reserved retry path, disabled in this configuration.
+        if (false) { monitor.acceptReport(); }
+        self.sample(0);
+    }
+}
+
+reactiveclass Monitor(8) {
+    statevars { int reports; }
+
+    Monitor() {
+        reports = 0;
+        self.keepAlive();
+    }
+
+    msgsrv acceptReport() { reports = reports + 1; }
+
+    // An idle monitor repeats a step without creating new data or advancing time.
+    msgsrv keepAlive() { self.keepAlive(); }
+}
+
+main {
+    Monitor monitor():();
+    Sensor sensor1(monitor):();
+    Sensor sensor2(monitor):();
+    Sensor sensor3(monitor):();
+    Sensor sensor4(monitor):();
+}
