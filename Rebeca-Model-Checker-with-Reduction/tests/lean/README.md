@@ -426,3 +426,39 @@ python3 tests/certify_native_svi_graph.py --errors --output /path/to/new-audit
 
 Check the generated `assertionCertificate.lean`, `overflowCertificate.lean`,
 and `bothCertificate.lean` using the proof cache from above.
+
+### Decision certificates for native POR
+
+`FinitePorPolicy.lean` checks, for each partial choice, the closure of
+its avoidance region, continued enablement, backward commutation,
+unchanged observations, coverage of every selected outcome, and a
+decreasing rank. It checks full expansion at each full decision.
+Successful checking produces the hypotheses of the general action-set
+POR theorem. Unvisited vertices get full expansion solely to define
+the policy on the whole finite graph. Closure of the native searched
+graph proves that those added edges cannot affect the result.
+
+The extraction script compares committed native trial/fallback edges
+with an exhausted PO-off graph and groups identical enabled frames by
+actor, sender, payload and exported metadata. For its unprioritized
+untimed fixtures the generated witness checks that each distinct ready
+frame has an exported outcome. It proves preservation for predicates on
+the exported store and state propositions. These checks do not prove
+that export or the unreduced generator implements every Rebeca handler
+outcome on arbitrary inputs. The fault and deadlock audits remain
+separate certificates.
+
+From the model-checker root:
+
+```sh
+python3 tests/certify_native_por_policy.py --output /path/to/new-audit
+```
+
+With `CondFragment.olean`, `PorSafety.olean`, and `PorActionSets.olean`
+already built, from `tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/FinitePorPolicy.olean" FinitePorPolicy.lean
+LEAN_PATH="$proof_cache" lean /path/to/new-audit/localPolicy.lean
+LEAN_PATH="$proof_cache" lean /path/to/new-audit/scalarsPolicy.lean
+```
