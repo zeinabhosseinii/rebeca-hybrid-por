@@ -558,3 +558,39 @@ With `CondFragment.olean`, `ExpansionCoverage.olean`, and
 LEAN_PATH="$proof_cache" lean -o "$proof_cache/UntimedNativeBridge.olean" UntimedNativeBridge.lean
 LEAN_PATH="$proof_cache" lean /path/to/NativeLoopWitness.lean
 ```
+
+### Handler choice trees and replay
+
+`UntimedHandlerReplay.lean` proves that replay of a finite choice tree
+produces exactly its relational outcomes. Sequencing can graft a
+continuation that depends on a previous choice and can have a different
+set of active sites. The carry lemma models the generated reverse
+sweep, and the handler theorem connects the model to the untimed
+command semantics, including faults. The saved-word theorem reuses the
+fixed-width byte layout round trip.
+
+`compare_handler_replay.py` compares a generated untimed conditional
+handler with the Lean reference. It checks all five index combinations
+of its nested choices, checks a saved state export before and after each
+dispatch, and emits exact outcome-set checks for the full execution and
+for the journal's selected frame groups. The fixture makes a branch
+depend on the previous store, so a replay from a mutated source can
+change the result. The sample contains successful dispatches. Native
+first-error behavior remains separate from an exhaustive all-fault audit.
+
+```sh
+python3 tests/compare_handler_replay.py --output /path/to/new-audit
+```
+
+With the previously documented dependencies in the proof cache, from
+`tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/UntimedHandlerReplay.olean" UntimedHandlerReplay.lean
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/UntimedReplayFixture.olean" UntimedReplayFixture.lean
+LEAN_PATH="$proof_cache" lean /path/to/new-audit/NestedReplayExecution.lean
+```
+
+The formal command compiler begins at the normalized untimed AST. Its
+agreement with parsing, type conversion, and the native heap for every
+accepted Java/C++ input is not proved by the fixture witness.
