@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Compare actual nested-choice dispatch and rollback with the Lean replay model."""
+"""Compare native replay and rollback with Lean and the typed Java handler AST."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import re
 
 from compare_expansion_reference import chosen_rows, full_rows, native_run
-from validate_local_svi_gate import ROOT, prepare_case
+from validate_local_svi_gate import ROOT, prepare_case, run_tool
 
 
 BODY = """value = value + payload;
@@ -33,7 +34,10 @@ def observe_rollback(directory):
     path = directory / "TimedModelChecker.cpp"
     cpp = path.read_text()
     promote = "changeOrder(r, alternativesCounter);"
-    rollback = r"(nonDetTrans = executeRebec\(r\);\s*unmarshalRebecs\(current\.state->rebsIndex, "                r"current\.state->shiftTimes\[current\.stateActiveBundleNumber\]\.shift\);)"
+    rollback = (
+        r"(nonDetTrans = executeRebec\(r\);\s*unmarshalRebecs\(current\.state->rebsIndex, "
+        r"current\.state->shiftTimes\[current\.stateActiveBundleNumber\]\.shift\);)"
+    )
     if cpp.count(promote) != 2 or len(re.findall(rollback, cpp)) != 2:
         raise ValueError("Expected trial and full dispatch/rollback loops")
     cpp = "#include <sstream>\n#include <stdexcept>\n" + cpp
@@ -87,6 +91,72 @@ def measured_run(directory):
     return report, restores, verify_cursors(lines)
 
 
+def extract_ast(output, model, jar):
+    classes = output / "ast-classes"
+    classes.mkdir()
+    adapter = Path(__file__).with_name("HandlerAstAudit.java")
+    run_tool(["javac", "--release", "17", "-cp", jar, "-d", classes, adapter],
+             output, "ast-compile.log")
+    exported = output / "handler-ast.json"
+    classpath = os.pathsep.join(map(str, (classes, jar)))
+    run_tool(["java", "-cp", classpath, "HandlerAstAudit", model, "Worker", "choose", exported],
+             output, "ast-export.log")
+    data = json.loads(exported.read_text())
+    if data["fields"] != ["value"] or data["parameters"] != ["payload"]:
+        raise ValueError("Unexpected fixture frame or store layout")
+    return data["body"]
+
+
+def ast_term(node):
+    """Render only known constructors and integer data into Lean syntax."""
+    tag, *children = node
+    match tag, children:
+        case ("literal" | "field" | "parameter"), [value] if type(value) is int:
+            return f"(AriaScalarAst.Expr.{tag} ({value}))"
+        case "choice", [values] if values and all(type(value) is int for value in values):
+            return f"(AriaScalarAst.Expr.choice {values})"
+        case ("add" | "equal" | "less"), [left, right]:
+            return f"(AriaScalarAst.Expr.{tag} {ast_term(left)} {ast_term(right)})"
+        case "assign", [index, value] if type(index) is int:
+            return f"(AriaScalarAst.Body.assign {index} {ast_term(value)})"
+        case ("seq" | "branch" | "assert"), _ if len(children) == {"seq": 2, "branch": 3, "assert": 1}[tag]:
+            return f"(AriaScalarAst.Body.{tag} {' '.join(map(ast_term, children))})"
+        case "skip", []:
+            return "AriaScalarAst.Body.skip"
+        case _:
+            raise ValueError(f"Unknown normalized AST node: {node!r}")
+
+
+def write_ast_witness(output, module, body):
+    fixture = module.replace("UntimedReplayFixture", "ScalarAstReplayFixture")
+    (output / "TypedAstReplayExecution.lean").write_text(f"""import {fixture}
+import NestedReplayExecution
+
+open AriaExpansion AriaScalarAstReplayFixture
+
+def actualBody : AriaScalarAst.Body :=
+  {ast_term(body)}
+
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 0 in
+theorem nativeAstFullMatches :
+    nativeFull.all (fun row =>
+      sameOutcomeSet (expected actualBody row.state) (row.observed.map some)) = true := by
+  decide
+
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 0 in
+theorem nativeAstSelectedMatch :
+    journalChoices.all (fun row =>
+      sameOutcomeSet (expectedSelected actualBody row.state row.selected)
+        (row.observed.map some)) = true := by
+  decide
+
+#print axioms nativeAstFullMatches
+#print axioms nativeAstSelectedMatch
+""")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -97,7 +167,9 @@ def main():
     output = args.output.resolve()
     output.mkdir()
     os.environ.update(ARIA_PRUNE="1", ARIA_EXPORT="1")
-    journal, full = prepare_case(output / "fixture", make_model(), args.rmc_jar.resolve())
+    jar = args.rmc_jar.resolve()
+    journal, full = prepare_case(output / "fixture", make_model(), jar)
+    body = extract_ast(output, output / "fixture/ConditionalLocalSvi.rebeca", jar)
     with ThreadPoolExecutor(max_workers=2) as pool:
         full_result, journal_result = pool.map(measured_run, (full, journal))
     full_data = ",\n  ".join(full_rows(full))
@@ -131,6 +203,7 @@ theorem journalSelectedMatch :
 #print axioms nativeFullMatches
 #print axioms journalSelectedMatch
 """)
+    write_ast_witness(output, args.module, body)
     print("full", full_result, "journal", journal_result, flush=True)
 
 

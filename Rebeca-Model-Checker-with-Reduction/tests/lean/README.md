@@ -594,3 +594,33 @@ LEAN_PATH="$proof_cache" lean /path/to/new-audit/NestedReplayExecution.lean
 The formal command compiler begins at the normalized untimed AST. Its
 agreement with parsing, type conversion, and the native heap for every
 accepted Java/C++ input is not proved by the fixture witness.
+
+### Typed Java handler AST
+
+`HandlerAstAudit.java` reads the typed AST for `Worker.choose` from the
+same source file passed to the C++ generator. Its supported fragment
+covers actor-local integer fields and parameters, scalar literals and
+literal choices, addition and comparisons, assignments, conditionals,
+and single-argument assertions. Unsupported nodes cause extraction to
+fail. The reference reports signed integer overflow as a rejected
+evaluation. This report is a validation result and carries no claim
+about overflowing native C++ execution.
+
+`ScalarHandlerAst.lean` proves that the interpreters enumerate exactly
+the relational results of normalized expressions and statements. The second witness,
+`TypedAstReplayExecution.lean`, compares the outcome sets obtained from
+the compiler's exported body to those recorded by generated C++,
+both for full dispatch and for the selected journal groups. This checks
+the fixture's projected states. General correctness of Java
+normalization, native arithmetic and storage, and unhandled AST
+constructs remains open.
+
+From `tests/lean`, after generating and checking the previous witness:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ScalarHandlerAst.olean" ScalarHandlerAst.lean
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ScalarAstReplayFixture.olean" ScalarAstReplayFixture.lean
+audit=/path/to/new-audit
+LEAN_PATH="$proof_cache" lean --root="$audit" -o "$proof_cache/NestedReplayExecution.olean" "$audit/NestedReplayExecution.lean"
+LEAN_PATH="$proof_cache" lean --root="$audit" "$audit/TypedAstReplayExecution.lean"
+```
