@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 
+from check_scalar_cpp_translation import verify
 from compare_expansion_reference import chosen_rows, full_rows, native_run
 from validate_local_svi_gate import ROOT, prepare_case, run_tool
 
@@ -170,6 +171,9 @@ def main():
     jar = args.rmc_jar.resolve()
     journal, full = prepare_case(output / "fixture", make_model(), jar)
     body = extract_ast(output, output / "fixture/ConditionalLocalSvi.rebeca", jar)
+    ast = json.loads((output / "handler-ast.json").read_text())
+    for directory in (full, journal):
+        verify(directory, "Worker", "choose", ast)
     with ThreadPoolExecutor(max_workers=2) as pool:
         full_result, journal_result = pool.map(measured_run, (full, journal))
     full_data = ",\n  ".join(full_rows(full))

@@ -2,10 +2,12 @@
 """Check that native first-error reporting can cut off a selected frame's siblings."""
 
 import argparse
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from check_scalar_cpp_translation import verify
 from compare_handler_replay import ast_term, extract_ast
 from run_cycle_barriers import compile_run
 from validate_local_svi_gate import ROOT, prepare_case
@@ -23,6 +25,9 @@ def generate_case(directory, jar, choices):
         }}"""
     journal, full = prepare_case(directory, source.replace(old, body), jar)
     handler = extract_ast(directory, directory / "ConditionalLocalSvi.rebeca", jar)
+    ast = json.loads((directory / "handler-ast.json").read_text())
+    for generated in (full, journal):
+        verify(generated, "Worker", "choose", ast)
     return journal, full, handler
 
 

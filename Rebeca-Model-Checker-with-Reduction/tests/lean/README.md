@@ -657,3 +657,33 @@ LEAN_PATH="$proof_cache" lean /path/to/first-error-audit/ScalarFirstErrorExecuti
 The general theorems use the normalized AST and the reference snapshot
 format. Correspondence of the Java emitter, native operand evaluation,
 and runtime layout to those definitions for every input remains open.
+
+### Checking generated scalar code and restoring a selected slot
+
+`check_scalar_cpp_translation.py` compares a typed handler AST with
+the actual generated atomic FTTS C++ before instrumentation. It checks
+field and parameter references, literal alternatives and value-preserving
+casts, choice cursor order and widths, both integer argument readers,
+field and queue copy layouts, and message promotion. The nested-replay
+and first-error audits run this validation for the full and journal
+generators before compiling the native witnesses. To validate a generated
+handler separately:
+
+```sh
+python3 tests/check_scalar_cpp_translation.py generated-directory handler-ast.json Worker choose
+```
+
+`ScalarSnapshot.lean` proves that lookup of a saved state, parsing of
+separate fixed-width columns, promotion at an arbitrary valid index, and
+decoding successive signed integers recover the original fields and
+arguments for replay. The statement covers any number of integer fields
+and parameters, including zero, and allows payload padding. It assumes
+the queue row and store use the reference four-byte little-endian layout
+and a successful immutable table access. The handler replay semantics
+require that signed arithmetic stays in range.
+
+The Python source check accepts the audited, non-symmetry atomic code
+shape and rejects unexpected syntax. It compares specific generated
+outputs. A universal proof that every supported source is emitted in
+that shape, and that C++ compilation and native storage implement the
+reference for every build, remains separate.
