@@ -524,3 +524,37 @@ The theorem is about the modeled finite untimed fragment and completed
 reference exploration. An arbitrary native program still needs a
 translation and worklist correspondence proof. The reference leaves
 pure scalar evaluation and the precise queue insertion order to the model.
+
+### Native scheduler and indexed replay boundary
+
+`UntimedNativeBridge.lean` proves that the two-pass actor selection and
+bounded prefix scan match `readySlots` when pending frames have the same
+arrival time, queues are packed within capacity, and the initial priority
+sentinel bounds the actor priorities. It also proves exact enumeration
+for one indexed nondeterministic site and models the untimed insertion
+swaps, including preserving the running head on a self-send.
+
+The source witness checks specific Java/C++ template shapes and extracts
+the three counter initial values. It is not a verifier for arbitrary
+Java or C++. The theorem `native_expansion_exact` additionally requires
+the native replay for each slot to produce the semantic outcome set.
+Multi-site replay, whole-handler compilation, and native state
+restoration for arbitrary inputs remain implementation obligations.
+The completed-without-fault theorem describes a fault-free completed
+worklist. A native first-error report does not imply enumeration of
+other reachable faults.
+
+From the model-checker root:
+
+```sh
+python3 tests/check_untimed_native_source.py --output /path/to/NativeLoopWitness.lean
+```
+
+With `CondFragment.olean`, `ExpansionCoverage.olean`, and
+`UntimedFullExpansion.olean` already built in the same cache, from
+`tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/UntimedNativeBridge.olean" UntimedNativeBridge.lean
+LEAN_PATH="$proof_cache" lean /path/to/NativeLoopWitness.lean
+```

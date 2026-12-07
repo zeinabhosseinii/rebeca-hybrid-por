@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Check the native loop shapes and extract their counter constants for Lean."""
+
+import argparse
+from pathlib import Path
+import re
+
+
+def compact(text):
+    return re.sub(r"\s+", "", text)
+
+
+def after(source, marker):
+    before, found, suffix = source.partition(marker)
+    if not found:
+        raise ValueError(f"Native source no longer contains {marker}")
+    return suffix
+
+
+def check_sequence(source, items):
+    for item in items:
+        source = after(source, compact(item))
+
+
+def extract(root):
+    analyzer_folder = root / "src/main/resources/vtl/timedrebeca/analyzer"
+    analyzer = compact((analyzer_folder / "AbstractTimedRebecaAnalyzerCPPTemplate.vm").read_text())
+    prefix = after(analyzer, "AbstractTimedRebecaAnalyzer::getNumberOfAlternatives(")
+    prefix = prefix.split("returnnumberOfAlternatives;")[0]
+    initial = re.search(r"intnumberOfAlternatives=(\d+);", prefix)
+    if initial is None:
+        raise ValueError("Unrecognised native prefix index")
+    check_sequence(prefix, [
+        "long baseTime = rebecs[rebecId]->executionTime[0];",
+        "int basePriority = rebecs[rebecId]->messagePriorities[rebecs[rebecId]->messageQueue[0]];",
+        "while ((numberOfAlternatives < rebecs[rebecId]->maxQueueLength) &&",
+        "(rebecs[rebecId]->messageQueue[numberOfAlternatives]) &&",
+        "(rebecs[rebecId]->executionTime[numberOfAlternatives] == baseTime) &&",
+        "(rebecs[rebecId]->messagePriorities[rebecs[rebecId]->messageQueue[numberOfAlternatives]] == basePriority)) {",
+        "numberOfAlternatives++;",
+    ])
+
+    checker = compact((analyzer_folder / "FTTSPatchTemplate.vm").read_text())
+    checker = after(checker, "voidTimedModelChecker::doTimedModelChecking(")
+    check_sequence(checker, [
+        "int highestPriority = std::numeric_limits<int>::max();",
+        "for (int r = 0; r < REBEC_COUNT; r++) {",
+        "if (!rebecs[r]->messageQueue[0]) continue;",
+        "TIME_TYPE execTime = (max(rebecs[r]->getNow(), rebecs[r]->executionTime[0]));",
+        "if (execTime > currentTime) { continue; }",
+        "highestPriority = min(rebecs[r]->getPriority(), highestPriority);",
+    ])
+    full = after(checker, 'cerr<<"POR_FULLstate="')
+    slot = re.search(r"for\(intalternativesCounter=(\d+);alternativesCounter"
+                     r"<numberOfAlternatives;alternativesCounter\+\+\)", full)
+    if slot is None:
+        raise ValueError("Unrecognised native outer slot loop")
+    check_sequence(full, [
+        "for (int r = 0; r < REBEC_COUNT; r++) {",
+        "if (rebecs[r]->getPriority() != highestPriority) continue;",
+        "if (!rebecs[r]->messageQueue[0]) continue;",
+        "TIME_TYPE execTime = (max(rebecs[r]->getNow(), rebecs[r]->executionTime[0]));",
+        "if (execTime > currentTime) { continue; }",
+        "int numberOfAlternatives = getNumberOfAlternatives(r, execTime);",
+        slot[0],
+        "#ifdef PO if (isEquivalentQueueAlternative(r, alternativesCounter)) continue; #endif",
+        "do { changeOrder(r, alternativesCounter);",
+        "nonDetTrans = executeRebec(r);",
+        "unmarshalRebecs(current.state->rebsIndex, current.state->shiftTimes[current.stateActiveBundleNumber].shift);",
+        "} while (nonDetTrans > 0);",
+    ])
+    actor = compact((analyzer_folder.parent / "actor/AbstractTimedActorCPPTemplate.vm").read_text())
+    policy = after(actor, "voidAbstractTimedActor::applyPolicy(")
+    check_sequence(policy, [
+        "while ((cnt > 0) && (executionTime[cnt] == executionTime[cnt - 1]) && !(cnt == 1 && (isSendToSelf",
+        "if (messagePriorities[messageQueue[cnt]] > messagePriorities[messageQueue[cnt - 1]]) break;",
+        "if (messageQueue[cnt] > messageQueue[cnt - 1]) break;",
+        "if (senderQueue[cnt] > senderQueue[cnt - 1]) break;",
+        "if (deadline[cnt] > deadline[cnt - 1]) break;",
+        "int memcmpResult = memcmp(paramQueue[cnt], paramQueue[cnt - 1], maxParamLength);",
+        "if (memcmpResult >= 0) break;",
+        "typedSwap(messageQueue[cnt], messageQueue[cnt - 1], byte)",
+        "cnt--;",
+    ])
+    translator = (root / "src/main/java/org/rebecalang/rmc/corerebeca/translator/"
+                  "CoreRebecaNondetExpressionTranslator.java").read_text()
+    indexed = after(compact(translator), "privateStringtranslateIndexedChoice(")
+    indexed = indexed.split("publicStringtranslateWeightedChoices(", 1)[0]
+    cursor = re.search(r'"staticint"\+cursor\+"=(\d+);"', indexed)
+    if cursor is None:
+        raise ValueError("Unrecognised C++ cursor start")
+    check_sequence(indexed, [
+        '"bool " + used + " = false;"',
+        'for (int index = 0; index < alternatives; index++)',
+        'value.append(cursor).append(" == ").append(index)',
+        '"if (++" + cursor + " < " + alternatives + ") return 1;"',
+        'cursor + " = 0;"',
+    ])
+    return tuple(int(match[1]) for match in (initial, slot, cursor))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--module", choices=("UntimedNativeBridge", "AriaProofs.UntimedNativeBridge"),
+                        default="UntimedNativeBridge")
+    args = parser.parse_args()
+    prefix, slot, cursor = extract(args.root)
+    args.output.write_text(f"""import {args.module}
+
+open AriaUntimedNative
+
+def implementationPrefixStart : Nat := {prefix}
+def implementationSlotStart : Nat := {slot}
+def implementationCursorStart : Nat := {cursor}
+
+theorem checkedStarts :
+    implementationPrefixStart = 1 ∧ implementationSlotStart = 0 ∧ implementationCursorStart = 0 := by
+  decide
+
+theorem implementationChoiceExact (options : List α) (value : α) :
+    value ∈ (cursorPositions options.length implementationCursorStart options.length).filterMap
+      (fun i => options[i]?) ↔ value ∈ options := by
+  rw [checkedStarts.2.2]
+  exact native_single_choice_exact options value
+
+#print axioms checkedStarts
+#print axioms implementationChoiceExact
+""")
+
+
+if __name__ == "__main__":
+    main()
