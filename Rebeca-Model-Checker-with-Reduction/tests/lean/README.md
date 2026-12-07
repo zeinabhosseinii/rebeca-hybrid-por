@@ -624,3 +624,36 @@ audit=/path/to/new-audit
 LEAN_PATH="$proof_cache" lean --root="$audit" -o "$proof_cache/NestedReplayExecution.olean" "$audit/NestedReplayExecution.lean"
 LEAN_PATH="$proof_cache" lean --root="$audit" "$audit/TypedAstReplayExecution.lean"
 ```
+
+### Scalar replay and first-error reporting
+
+`ScalarNativeRefinement.lean` proves that replay of the compiled choice
+tree for any normalized scalar handler produces exactly its relational
+outcomes. On a fixed-width snapshot, the byte round trip preserves the
+arguments and store used for that execution. The carry theorem identifies
+the first active cursor that can advance and the exhausted cursors that
+reset before it.
+
+The generated checker stops at the first assertion. For executions in
+the defined integer domain, the first-error model reports an assertion
+exactly when the selected handler has an assertion outcome. Full outcome
+coverage holds when the handler has no assertion outcome. The audit
+checks both choice orders in full and journal execution, using the typed
+AST from the same source passed to the generator. It records cursor
+attempts, the normal result when executed, and the assertion report.
+
+```sh
+python3 tests/check_scalar_first_error.py --output /path/to/first-error-audit
+```
+
+With `ScalarHandlerAst.olean` and `UntimedHandlerReplay.olean` in the
+proof cache, from `tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ScalarNativeRefinement.olean" ScalarNativeRefinement.lean
+LEAN_PATH="$proof_cache" lean /path/to/first-error-audit/ScalarFirstErrorExecution.lean
+```
+
+The general theorems use the normalized AST and the reference snapshot
+format. Correspondence of the Java emitter, native operand evaluation,
+and runtime layout to those definitions for every input remains open.
