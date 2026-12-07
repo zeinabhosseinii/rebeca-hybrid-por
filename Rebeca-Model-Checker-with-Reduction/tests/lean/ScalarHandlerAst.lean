@@ -13,6 +13,7 @@ inductive Expr where
   | add (left right : Expr)
   | equal (left right : Expr)
   | less (left right : Expr)
+  deriving DecidableEq
 
 def checkedInt (value : Int) : Option Int :=
   if -2147483648 ≤ value ∧ value < 2147483648 then some value else none
@@ -104,6 +105,7 @@ inductive Body where
   | seq (first second : Body)
   | branch (test : Expr) (yes no : Body)
   | assert (test : Expr)
+  deriving DecidableEq
 
 inductive Result where
   | normal (store : Store)

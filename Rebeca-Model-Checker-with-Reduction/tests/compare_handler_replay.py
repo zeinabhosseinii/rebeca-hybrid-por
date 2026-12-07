@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 
-from check_scalar_cpp_translation import verify
+from check_scalar_cpp_translation import ast_term, verify, write_certificate
 from compare_expansion_reference import chosen_rows, full_rows, native_run
 from validate_local_svi_gate import ROOT, prepare_case, run_tool
 
@@ -108,26 +108,6 @@ def extract_ast(output, model, jar):
     return data["body"]
 
 
-def ast_term(node):
-    """Render only known constructors and integer data into Lean syntax."""
-    tag, *children = node
-    match tag, children:
-        case ("literal" | "field" | "parameter"), [value] if type(value) is int:
-            return f"(AriaScalarAst.Expr.{tag} ({value}))"
-        case "choice", [values] if values and all(type(value) is int for value in values):
-            return f"(AriaScalarAst.Expr.choice {values})"
-        case ("add" | "equal" | "less"), [left, right]:
-            return f"(AriaScalarAst.Expr.{tag} {ast_term(left)} {ast_term(right)})"
-        case "assign", [index, value] if type(index) is int:
-            return f"(AriaScalarAst.Body.assign {index} {ast_term(value)})"
-        case ("seq" | "branch" | "assert"), _ if len(children) == {"seq": 2, "branch": 3, "assert": 1}[tag]:
-            return f"(AriaScalarAst.Body.{tag} {' '.join(map(ast_term, children))})"
-        case "skip", []:
-            return "AriaScalarAst.Body.skip"
-        case _:
-            raise ValueError(f"Unknown normalized AST node: {node!r}")
-
-
 def write_ast_witness(output, module, body):
     fixture = module.replace("UntimedReplayFixture", "ScalarAstReplayFixture")
     (output / "TypedAstReplayExecution.lean").write_text(f"""import {fixture}
@@ -172,8 +152,10 @@ def main():
     journal, full = prepare_case(output / "fixture", make_model(), jar)
     body = extract_ast(output, output / "fixture/ConditionalLocalSvi.rebeca", jar)
     ast = json.loads((output / "handler-ast.json").read_text())
-    for directory in (full, journal):
-        verify(directory, "Worker", "choose", ast)
+    emitted = {directory.name: verify(directory, "Worker", "choose", ast).body
+               for directory in (full, journal)}
+    module = args.module.replace("UntimedReplayFixture", "ScalarTranslationCertificate")
+    write_certificate(output / "ScalarTranslationExecution.lean", module, body, emitted)
     with ThreadPoolExecutor(max_workers=2) as pool:
         full_result, journal_result = pool.map(measured_run, (full, journal))
     full_data = ",\n  ".join(full_rows(full))

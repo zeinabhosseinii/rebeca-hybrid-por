@@ -687,3 +687,31 @@ shape and rejects unexpected syntax. It compares specific generated
 outputs. A universal proof that every supported source is emitted in
 that shape, and that C++ compilation and native storage implement the
 reference for every build, remains separate.
+
+### Lean certificates for generated scalar handlers
+
+`ScalarTranslationCertificate.lean` checks the compiler's typed body
+against the body independently parsed from generated C++. Its verified
+normalization flattens sequencing and removes empty statements while
+preserving guards, branch order and nondeterministic alternatives.
+Acceptance implies equality of the ordered reference results for
+**all** initial fields and arguments. The main theorem composes this
+equality with the immutable snapshot and arbitrary-slot replay theorem.
+The first-assertion corollary assumes all attempted arithmetic is in
+the defined integer domain.
+
+The nested replay and first-error scripts now generate
+`ScalarTranslationExecution.lean` before instrumenting the C++. Each
+certificate checks both the full and journal outputs. For a separate
+native directory, add `--certificate /path/to/ScalarTranslationExecution.lean`
+to the source validation command above. With `ScalarSnapshot.olean` in
+the proof cache, from `tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ScalarTranslationCertificate.olean" ScalarTranslationCertificate.lean
+LEAN_PATH="$proof_cache" lean /path/to/ScalarTranslationExecution.lean
+```
+
+Lean checks the bodies delivered by the Java AST adapter and the Python
+C++ parser. These extraction steps and correspondence of the production
+ABI and scheduler to the reference remain outside this certificate.

@@ -7,13 +7,13 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from check_scalar_cpp_translation import verify
-from compare_handler_replay import ast_term, extract_ast
+from check_scalar_cpp_translation import ast_term, verify, write_certificate
+from compare_handler_replay import extract_ast
 from run_cycle_barriers import compile_run
 from validate_local_svi_gate import ROOT, prepare_case
 
 
-def generate_case(directory, jar, choices):
+def generate_case(directory, jar, choices, certificate_module):
     source = (ROOT / "tests/fixtures/ExpansionCoverage.rebeca").read_text()
     old = "value = payload + ?(0, 1);"
     if source.count(old) != 1:
@@ -26,8 +26,9 @@ def generate_case(directory, jar, choices):
     journal, full = prepare_case(directory, source.replace(old, body), jar)
     handler = extract_ast(directory, directory / "ConditionalLocalSvi.rebeca", jar)
     ast = json.loads((directory / "handler-ast.json").read_text())
-    for generated in (full, journal):
-        verify(generated, "Worker", "choose", ast)
+    emitted = {generated.name: verify(generated, "Worker", "choose", ast).body
+               for generated in (full, journal)}
+    write_certificate(directory / "ScalarTranslationExecution.lean", certificate_module, handler, emitted)
     return journal, full, handler
 
 
@@ -98,8 +99,9 @@ def main():
     output.mkdir()
     os.environ.update(ARIA_PRUNE="1", ARIA_EXPORT="1")
     jar = args.rmc_jar.resolve()
+    certificate_module = args.module.replace("ScalarNativeRefinement", "ScalarTranslationCertificate")
     with ThreadPoolExecutor(max_workers=2) as pool:
-        cases = [(pool.submit(generate_case, output / name, jar, choices), expected)
+        cases = [(pool.submit(generate_case, output / name, jar, choices, certificate_module), expected)
                  for name, choices, expected in (("fault-first", "true, false", ([0], [])),
                                                  ("success-first", "false, true", ([0, 1], [7])))]
         cases = [(future.result(), expected) for future, expected in cases]

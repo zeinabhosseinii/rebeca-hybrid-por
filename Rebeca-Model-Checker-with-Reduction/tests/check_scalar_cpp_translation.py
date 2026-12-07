@@ -5,6 +5,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+from typing import NamedTuple
 
 
 TOKEN = re.compile(r'\s+|//[^\n]*|/\*[\s\S]*?\*/|"(?:[^"\\]|\\.)*"|[A-Za-z_]\w*|\d+|==|\+\+|[^\s]')
@@ -199,7 +200,7 @@ def verify_handler(source, actor, handler, ast):
     parser.expect("return", "0", ";")
     if parser.next() is not None:
         raise ValueError("Unexpected trailing handler code")
-    return parser.choices
+    return parser.choices, emitted
 
 
 def verify_layout(source, actor, fields):
@@ -303,16 +304,69 @@ def verify_promotion(source):
     same_tokens(observed, "for (int shiftQueue = alternativesCounter; shiftQueue > 0; shiftQueue--) {"
                 + swaps + "}", "message promotion")
 
+
+class CheckedHandler(NamedTuple):
+    choices: list[int]
+    body: list
+
+
 def verify(directory, actor, handler, ast):
     source = (directory / f"{actor}Actor.cpp").read_text()
-    choices = verify_handler(source, actor, handler, ast)
+    choices, emitted = verify_handler(source, actor, handler, ast)
     verify_layout(source, actor, ast["fields"])
     verify_parameters(source, actor, handler, ast["parameters"])
     verify_promotion((directory / "AbstractTimedRebecaAnalyzer.cpp").read_text())
     _, direct_read = method((directory / "AbstractActor.cpp").read_text(), "AbstractActor::readMessageInt")
     same_tokens(direct_read, "int value; memcpy(&value, payload, sizeof(value)); return value;",
                 "single-int copy")
-    return choices
+    return CheckedHandler(choices, as_body(emitted))
+
+
+def ast_term(node):
+    """Render only known constructors and integer data into Lean syntax."""
+    tag, *children = node
+    match tag, children:
+        case ("literal" | "field" | "parameter"), [value] if type(value) is int:
+            return f"(AriaScalarAst.Expr.{tag} ({value}))"
+        case "choice", [values] if values and all(type(value) is int for value in values):
+            return f"(AriaScalarAst.Expr.choice {values})"
+        case ("add" | "equal" | "less"), [left, right]:
+            return f"(AriaScalarAst.Expr.{tag} {ast_term(left)} {ast_term(right)})"
+        case "assign", [index, value] if type(index) is int:
+            return f"(AriaScalarAst.Body.assign {index} {ast_term(value)})"
+        case ("seq" | "branch" | "assert"), _ if len(children) == {"seq": 2, "branch": 3, "assert": 1}[tag]:
+            return f"(AriaScalarAst.Body.{tag} {' '.join(map(ast_term, children))})"
+        case "skip", []:
+            return "AriaScalarAst.Body.skip"
+        case _:
+            raise ValueError(f"Unknown normalized AST node: {node!r}")
+
+
+def as_body(statements):
+    """Preserve the order and guards in the independently parsed C++."""
+    body = ["skip"]
+    for stmt in reversed(statements):
+        if stmt[0] == "branch":
+            _, test, yes, no = stmt
+            stmt = ["branch", test, as_body(yes), as_body(no)]
+        body = ["seq", stmt, body]
+    return body
+
+
+def write_certificate(path, module, source, emitted):
+    lines = [f"import {module}", "", "namespace ScalarTranslationExecution", "",
+             "open AriaScalarAst AriaScalarTranslationCertificate", "",
+             f"def typedSource : Body := {ast_term(source)}"]
+    for mode, body in emitted.items():
+        name = f"emitted_{mode}"
+        checked = f"{mode}_translation_checked"
+        lines.extend(["", f"def {name} : Body := {ast_term(body)}", "",
+                      f"theorem {checked} : check typedSource {name} = true := by decide", "",
+                      f"theorem {mode}_same_run (args : Arguments) (fields : Store) :",
+                      f"    run args typedSource fields = run args {name} fields :=",
+                      f"  accepted_same_run {checked} args fields"])
+    lines.extend(["", "end ScalarTranslationExecution", ""])
+    path.write_text("\n".join(lines))
 
 
 def main():
@@ -321,8 +375,15 @@ def main():
     parser.add_argument("ast", type=Path, help="HandlerAstAudit JSON for the same handler")
     parser.add_argument("actor")
     parser.add_argument("handler")
+    parser.add_argument("--certificate", type=Path, help="write the Lean certificate to this file")
+    parser.add_argument("--module", choices=("ScalarTranslationCertificate",
+                                            "AriaProofs.ScalarTranslationCertificate"),
+                        default="ScalarTranslationCertificate")
     args = parser.parse_args()
-    choices = verify(args.directory, args.actor, args.handler, json.loads(args.ast.read_text()))
+    ast = json.loads(args.ast.read_text())
+    choices, emitted = verify(args.directory, args.actor, args.handler, ast)
+    if args.certificate:
+        write_certificate(args.certificate, args.module, ast["body"], {"native": emitted})
     print(f"{args.actor}.{args.handler}: handler, carry and snapshot layout match, choices {choices}")
 
 
