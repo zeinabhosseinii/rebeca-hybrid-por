@@ -150,12 +150,14 @@ def main():
     os.environ.update(ARIA_PRUNE="1", ARIA_EXPORT="1")
     jar = args.rmc_jar.resolve()
     journal, full = prepare_case(output / "fixture", make_model(), jar)
-    body = extract_ast(output, output / "fixture/ConditionalLocalSvi.rebeca", jar)
+    source_path = output / "fixture/ConditionalLocalSvi.rebeca"
+    body = extract_ast(output, source_path, jar)
     ast = json.loads((output / "handler-ast.json").read_text())
     emitted = {directory.name: verify(directory, "Worker", "choose", ast)
                for directory in (full, journal)}
     module = args.module.replace("UntimedReplayFixture", "ScalarCppText")
-    write_certificate(output / "ScalarTranslationExecution.lean", module, ast, "Worker", "choose", emitted)
+    write_certificate(output / "ScalarTranslationExecution.lean", module, ast, "Worker", "choose", emitted,
+                      rebeca=source_path)
     with ThreadPoolExecutor(max_workers=2) as pool:
         full_result, journal_result = pool.map(measured_run, (full, journal))
     full_data = ",\n  ".join(full_rows(full))

@@ -386,11 +386,17 @@ def literal_term(literal):
     return f"(.integer ({value}))"
 
 
-def write_certificate(path, module, ast, actor, handler, emitted):
+def write_certificate(path, module, ast, actor, handler, emitted, *, rebeca=None):
+    if rebeca is not None:
+        module = module.replace("ScalarCppText", "ScalarRebecaSource")
     lines = [f"import {module}", "", "namespace ScalarTranslationExecution", "",
              "open AriaScalarAst AriaScalarCppText", "",
              f"def typedSource : Body := {ast_term(ast['body'])}",
              f"def names : Names := ⟨{json.dumps(ast['fields'])}, {json.dumps(ast['parameters'])}⟩"]
+    if rebeca is not None:
+        rebeca_input = path.with_name(f"{path.stem}.rebeca")
+        rebeca_input.write_bytes(rebeca.read_bytes())
+        lines.extend(["", f"def rebecaSource : String := include_str {json.dumps(rebeca_input.name)}"])
     for mode, artifact in emitted.items():
         name = f"emitted_{mode}"
         raw = f"raw_{mode}"
@@ -408,6 +414,16 @@ def write_certificate(path, module, ast, actor, handler, emitted):
                       f"theorem {mode}_same_run (args : Arguments) (fields : Store) :",
                       f"    run args typedSource fields = run args {name}.lower fields :=",
                       f"  accepted_same_run {checked} args fields"])
+        if rebeca is not None:
+            checked_source = f"{mode}_source_checked"
+            lines.extend(["", f"theorem {checked_source} : AriaScalarRebecaSource.check",
+                          f"    rebecaSource {raw} {identity} typedSource {name} = true := by",
+                          "  native_decide", "",
+                          f"theorem {mode}_source_run (args : Arguments) (fields : Store) :",
+                          "    ∃ parsed, AriaScalarRebecaSource.parseHandler rebecaSource",
+                          f"      {json.dumps(actor)} {json.dumps(handler)} = some (names, parsed) ∧",
+                          f"      run args parsed fields = run args {name}.lower fields :=",
+                          f"  AriaScalarRebecaSource.accepted_source_run {checked_source} args fields"])
     lines.extend(["", "end ScalarTranslationExecution", ""])
     path.write_text("\n".join(lines))
 
@@ -418,13 +434,15 @@ def main():
     parser.add_argument("actor")
     parser.add_argument("handler")
     parser.add_argument("--certificate", type=Path, help="write the Lean certificate to this file")
+    parser.add_argument("--rebeca", type=Path, help="include the original Rebeca text in the certificate")
     parser.add_argument("--module", choices=("ScalarCppText", "AriaProofs.ScalarCppText"),
                         default="ScalarCppText")
     args = parser.parse_args()
     ast = json.loads(args.ast.read_text())
     result = verify(args.directory, args.actor, args.handler, ast)
     if args.certificate:
-        write_certificate(args.certificate, args.module, ast, args.actor, args.handler, {"native": result})
+        write_certificate(args.certificate, args.module, ast, args.actor, args.handler, {"native": result},
+                          rebeca=args.rebeca)
     print(f"{args.actor}.{args.handler}: handler, carry and snapshot layout match, choices {result.choices}")
 
 

@@ -24,11 +24,13 @@ def generate_case(directory, jar, choices, certificate_module):
             value = payload;
         }}"""
     journal, full = prepare_case(directory, source.replace(old, body), jar)
-    handler = extract_ast(directory, directory / "ConditionalLocalSvi.rebeca", jar)
+    source_path = directory / "ConditionalLocalSvi.rebeca"
+    handler = extract_ast(directory, source_path, jar)
     ast = json.loads((directory / "handler-ast.json").read_text())
     emitted = {generated.name: verify(generated, "Worker", "choose", ast)
                for generated in (full, journal)}
-    write_certificate(directory / "ScalarTranslationExecution.lean", certificate_module, ast, "Worker", "choose", emitted)
+    write_certificate(directory / "ScalarTranslationExecution.lean", certificate_module, ast, "Worker", "choose", emitted,
+                      rebeca=source_path)
     return journal, full, handler
 
 

@@ -726,6 +726,35 @@ The concrete source scan uses `native_decide`, which relies on Lean's
 native compiler. The AST comparison uses kernel `decide`, and the
 general semantic theorems use neither the Python parser nor native
 evaluation. This checks a restricted generated dialect under its
-normal preprocessor configuration. The Java AST extraction, native C++
-preprocessing and compilation, queue-layout extraction, and correspondence
-of the native scheduler to the reference remain outside this certificate.
+normal preprocessor configuration. Native C++ preprocessing and compilation, queue-layout extraction, and
+correspondence of the native scheduler to the reference remain outside
+the certificate.
+
+### Checking the original Rebeca handler
+
+`ScalarRebecaSource.lean` locates the named class and handler in the
+original Rebeca text and independently parses integer field and
+parameter declarations, scalar expressions, literal choices,
+conditionals, assertions and assignments. The generated pair of
+certificates now compares this parse with the Java AST and checks the raw
+C++ as above. The theorem `accepted_restored_source_exact` relates the
+independently parsed source to replay from any selected queue slot in
+the verified snapshot model. This validates the extracted handler for
+each accepted certificate.
+
+Include the original Rebeca file with `--rebeca /path/to/Model.rebeca`
+when invoking the standalone checker. Keep the emitted `.rebeca` and
+`.cpp` files next to the certificate. With `ScalarCppText.olean` already
+built, use:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ScalarRebecaSource.olean" ScalarRebecaSource.lean
+LEAN_PATH="$proof_cache" lean /path/to/ScalarTranslationExecution.lean
+```
+
+The parser describes the supported fragment. This certificate does
+not prove the entire Java frontend or that the native checker always
+implements the snapshot and replay models. Native arithmetic must
+respect the defined integer domain. For example, an unguarded C++
+addition of one to the maximum signed 32-bit integer can have undefined
+behavior even when the source and emitted text pass validation.
