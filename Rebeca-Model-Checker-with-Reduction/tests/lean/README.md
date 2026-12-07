@@ -700,18 +700,32 @@ equality with the immutable snapshot and arbitrary-slot replay theorem.
 The first-assertion corollary assumes all attempted arithmetic is in
 the defined integer domain.
 
-The nested replay and first-error scripts now generate
-`ScalarTranslationExecution.lean` before instrumenting the C++. Each
-certificate checks both the full and journal outputs. For a separate
-native directory, add `--certificate /path/to/ScalarTranslationExecution.lean`
-to the source validation command above. With `ScalarSnapshot.olean` in
-the proof cache, from `tests/lean`:
+The nested replay and first-error scripts generate
+`ScalarTranslationExecution.lean` and the adjacent raw C++ inputs
+before instrumentation. `ScalarCppText.lean` scans the raw source,
+ignores comments and quoted literals while searching for the definition,
+and checks the exact token sequence of the selected definition against
+a rendering of the proposed witness. That rendering includes the
+signature, casts, choice indices, reverse carry and return. The theorem
+`checked_handler_segment` exposes the matched token segment. Python
+proposes the witness. Lean validates it against the raw file.
+
+For a separate native directory, add
+`--certificate /path/to/ScalarTranslationExecution.lean` to the source
+validation command above. Keep the emitted `.cpp` files next to the Lean
+certificate. With `ScalarSnapshot.olean` in the proof cache, from
+`tests/lean`:
 
 ```sh
 LEAN_PATH="$proof_cache" lean -o "$proof_cache/ScalarTranslationCertificate.olean" ScalarTranslationCertificate.lean
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ScalarCppText.olean" ScalarCppText.lean
 LEAN_PATH="$proof_cache" lean /path/to/ScalarTranslationExecution.lean
 ```
 
-Lean checks the bodies delivered by the Java AST adapter and the Python
-C++ parser. These extraction steps and correspondence of the production
-ABI and scheduler to the reference remain outside this certificate.
+The concrete source scan uses `native_decide`, which relies on Lean's
+native compiler. The AST comparison uses kernel `decide`, and the
+general semantic theorems use neither the Python parser nor native
+evaluation. This checks a restricted generated dialect under its
+normal preprocessor configuration. The Java AST extraction, native C++
+preprocessing and compilation, queue-layout extraction, and correspondence
+of the native scheduler to the reference remain outside this certificate.

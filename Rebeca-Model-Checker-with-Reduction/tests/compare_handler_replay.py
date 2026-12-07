@@ -152,10 +152,10 @@ def main():
     journal, full = prepare_case(output / "fixture", make_model(), jar)
     body = extract_ast(output, output / "fixture/ConditionalLocalSvi.rebeca", jar)
     ast = json.loads((output / "handler-ast.json").read_text())
-    emitted = {directory.name: verify(directory, "Worker", "choose", ast).body
+    emitted = {directory.name: verify(directory, "Worker", "choose", ast)
                for directory in (full, journal)}
-    module = args.module.replace("UntimedReplayFixture", "ScalarTranslationCertificate")
-    write_certificate(output / "ScalarTranslationExecution.lean", module, body, emitted)
+    module = args.module.replace("UntimedReplayFixture", "ScalarCppText")
+    write_certificate(output / "ScalarTranslationExecution.lean", module, ast, "Worker", "choose", emitted)
     with ThreadPoolExecutor(max_workers=2) as pool:
         full_result, journal_result = pool.map(measured_run, (full, journal))
     full_data = ",\n  ".join(full_rows(full))

@@ -26,9 +26,9 @@ def generate_case(directory, jar, choices, certificate_module):
     journal, full = prepare_case(directory, source.replace(old, body), jar)
     handler = extract_ast(directory, directory / "ConditionalLocalSvi.rebeca", jar)
     ast = json.loads((directory / "handler-ast.json").read_text())
-    emitted = {generated.name: verify(generated, "Worker", "choose", ast).body
+    emitted = {generated.name: verify(generated, "Worker", "choose", ast)
                for generated in (full, journal)}
-    write_certificate(directory / "ScalarTranslationExecution.lean", certificate_module, handler, emitted)
+    write_certificate(directory / "ScalarTranslationExecution.lean", certificate_module, ast, "Worker", "choose", emitted)
     return journal, full, handler
 
 
@@ -99,7 +99,7 @@ def main():
     output.mkdir()
     os.environ.update(ARIA_PRUNE="1", ARIA_EXPORT="1")
     jar = args.rmc_jar.resolve()
-    certificate_module = args.module.replace("ScalarNativeRefinement", "ScalarTranslationCertificate")
+    certificate_module = args.module.replace("ScalarNativeRefinement", "ScalarCppText")
     with ThreadPoolExecutor(max_workers=2) as pool:
         cases = [(pool.submit(generate_case, output / name, jar, choices, certificate_module), expected)
                  for name, choices, expected in (("fault-first", "true, false", ([0], [])),

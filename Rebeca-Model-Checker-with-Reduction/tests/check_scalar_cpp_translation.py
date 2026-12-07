@@ -104,7 +104,7 @@ class ScalarCpp:
                for value, typ in values):
             raise ValueError(f"Choice cast changes the source value: {kind}")
         self.choices.append(len(values))
-        return ["choice", [value for value, _ in values]]
+        return ["castChoice", kind, values]
 
     def expression(self):
         token = self.next()
@@ -126,25 +126,24 @@ class ScalarCpp:
             return [names[op], left, right]
         if token in self.reference:
             return self.reference[self.take()]
-        value, _ = self.literal()
-        return ["literal", value]
+        return ["literal", self.literal()]
 
     def block(self):
         self.expect("{")
         result = []
         while self.next() != "}":
             if self.next() == "{":
-                result.extend(self.block())
+                result.append(self.block())
             elif self.next() == "if":
                 self.expect("if", "(")
                 test = self.expression()
                 self.expect(")")
                 yes = self.block()
-                no = []
                 if self.next() == "else":
                     self.take()
-                    no = self.block()
-                result.append(["branch", test, yes, no])
+                    result.append(["ifElse", test, yes, self.block()])
+                else:
+                    result.append(["ifOnly", test, yes])
             elif self.next() == "assertion":
                 self.expect("assertion", "(")
                 result.append(["assert", self.expression()])
@@ -156,7 +155,7 @@ class ScalarCpp:
                 result.append(assignment)
                 self.expect(";")
         self.expect("}")
-        return result
+        return ["block", result]
 
 
 def same_tokens(observed, expected, what):
@@ -188,7 +187,7 @@ def verify_handler(source, actor, handler, ast):
         declared += 1
     parser.expect("#", "ifdef", "TTS", "#", "endif")
     emitted = parser.block()
-    if emitted != normalized(ast["body"]):
+    if normalized(lower_cpp(emitted)) != normalized(ast["body"]):
         raise ValueError(f"Native handler differs from typed AST: {emitted!r}")
     if declared != len(parser.choices):
         raise ValueError("Mismatch between declared and used choice sites")
@@ -308,10 +307,11 @@ def verify_promotion(source):
 class CheckedHandler(NamedTuple):
     choices: list[int]
     body: list
+    source: str
 
 
 def verify(directory, actor, handler, ast):
-    source = (directory / f"{actor}Actor.cpp").read_text()
+    source = (directory / f"{actor}Actor.cpp").read_bytes().decode("utf-8")
     choices, emitted = verify_handler(source, actor, handler, ast)
     verify_layout(source, actor, ast["fields"])
     verify_parameters(source, actor, handler, ast["parameters"])
@@ -319,7 +319,7 @@ def verify(directory, actor, handler, ast):
     _, direct_read = method((directory / "AbstractActor.cpp").read_text(), "AbstractActor::readMessageInt")
     same_tokens(direct_read, "int value; memcpy(&value, payload, sizeof(value)); return value;",
                 "single-int copy")
-    return CheckedHandler(choices, as_body(emitted))
+    return CheckedHandler(choices, emitted, source)
 
 
 def ast_term(node):
@@ -342,32 +342,74 @@ def ast_term(node):
             raise ValueError(f"Unknown normalized AST node: {node!r}")
 
 
-def as_body(statements):
-    """Preserve the order and guards in the independently parsed C++."""
-    body = ["skip"]
-    for stmt in reversed(statements):
-        if stmt[0] == "branch":
-            _, test, yes, no = stmt
-            stmt = ["branch", test, as_body(yes), as_body(no)]
-        body = ["seq", stmt, body]
-    return body
+def lower_cpp(node):
+    """Project the C++ syntax onto the reference AST for the fast check."""
+    tag, *parts = node
+    if tag == "literal":
+        return ["literal", parts[0][0]]
+    if tag == "castChoice":
+        return ["choice", [value for value, _ in parts[1]]]
+    if tag == "block":
+        result = ["skip"]
+        for stmt in reversed(parts[0]):
+            result = ["seq", lower_cpp(stmt), result]
+        return result
+    if tag in {"ifOnly", "ifElse"}:
+        true_branch = lower_cpp(parts[1])
+        false_branch = lower_cpp(parts[2]) if tag == "ifElse" else ["skip"]
+        return ["branch", lower_cpp(parts[0]), true_branch, false_branch]
+    return [tag, *(lower_cpp(part) if isinstance(part, list) else part for part in parts)]
 
 
-def write_certificate(path, module, source, emitted):
+def cpp_term(node):
+    tag, *parts = node
+    if tag == "literal":
+        return f"(.literal {literal_term(parts[0])})"
+    if tag == "castChoice":
+        kind, values = parts
+        options = ", ".join(map(literal_term, values))
+        return f"(.choice .{kind} [{options}])"
+    if tag == "block":
+        body = ".empty"
+        for stmt in reversed(parts[0]):
+            body = f"(.seq {cpp_term(stmt)} {body})"
+        return f"(.block {body})"
+    if tag in {"add", "equal", "less"}:
+        return f"(.binary .{tag} {cpp_term(parts[0])} {cpp_term(parts[1])})"
+    return f"(.{tag} {' '.join(cpp_term(p) if isinstance(p, list) else str(p) for p in parts)})"
+
+
+def literal_term(literal):
+    value, kind = literal
+    if kind == "boolean":
+        return f"(.boolean {'true' if value else 'false'})"
+    return f"(.integer ({value}))"
+
+
+def write_certificate(path, module, ast, actor, handler, emitted):
     lines = [f"import {module}", "", "namespace ScalarTranslationExecution", "",
-             "open AriaScalarAst AriaScalarTranslationCertificate", "",
-             f"def typedSource : Body := {ast_term(source)}"]
-    for mode, body in emitted.items():
+             "open AriaScalarAst AriaScalarCppText", "",
+             f"def typedSource : Body := {ast_term(ast['body'])}",
+             f"def names : Names := ⟨{json.dumps(ast['fields'])}, {json.dumps(ast['parameters'])}⟩"]
+    for mode, artifact in emitted.items():
         name = f"emitted_{mode}"
+        raw = f"raw_{mode}"
+        raw_path = path.with_name(f"{path.stem}-{mode}.cpp")
+        raw_path.write_bytes(artifact.source.encode("utf-8"))
         checked = f"{mode}_translation_checked"
-        lines.extend(["", f"def {name} : Body := {ast_term(body)}", "",
-                      f"theorem {checked} : check typedSource {name} = true := by decide", "",
+        source_checked = f"{mode}_text_checked"
+        identity = f"{json.dumps(actor)} {json.dumps(handler)} names"
+        lines.extend(["", f"def {raw} : String := include_str {json.dumps(raw_path.name)}",
+                      f"def {name} : Statement := {cpp_term(artifact.body)}", "",
+                      f"theorem {source_checked} : matchesSource {raw} {identity} {name} = true := by",
+                      "  native_decide", "",
+                      f"theorem {checked} : check {raw} {identity} typedSource {name} = true := by",
+                      f"  unfold check; rw [{source_checked}]; decide", "",
                       f"theorem {mode}_same_run (args : Arguments) (fields : Store) :",
-                      f"    run args typedSource fields = run args {name} fields :=",
+                      f"    run args typedSource fields = run args {name}.lower fields :=",
                       f"  accepted_same_run {checked} args fields"])
     lines.extend(["", "end ScalarTranslationExecution", ""])
     path.write_text("\n".join(lines))
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -376,15 +418,14 @@ def main():
     parser.add_argument("actor")
     parser.add_argument("handler")
     parser.add_argument("--certificate", type=Path, help="write the Lean certificate to this file")
-    parser.add_argument("--module", choices=("ScalarTranslationCertificate",
-                                            "AriaProofs.ScalarTranslationCertificate"),
-                        default="ScalarTranslationCertificate")
+    parser.add_argument("--module", choices=("ScalarCppText", "AriaProofs.ScalarCppText"),
+                        default="ScalarCppText")
     args = parser.parse_args()
     ast = json.loads(args.ast.read_text())
-    choices, emitted = verify(args.directory, args.actor, args.handler, ast)
+    result = verify(args.directory, args.actor, args.handler, ast)
     if args.certificate:
-        write_certificate(args.certificate, args.module, ast["body"], {"native": emitted})
-    print(f"{args.actor}.{args.handler}: handler, carry and snapshot layout match, choices {choices}")
+        write_certificate(args.certificate, args.module, ast, args.actor, args.handler, {"native": result})
+    print(f"{args.actor}.{args.handler}: handler, carry and snapshot layout match, choices {result.choices}")
 
 
 if __name__ == "__main__":
