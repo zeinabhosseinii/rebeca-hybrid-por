@@ -758,3 +758,27 @@ implements the snapshot and replay models. Native arithmetic must
 respect the defined integer domain. For example, an unguarded C++
 addition of one to the maximum signed 32-bit integer can have undefined
 behavior even when the source and emitted text pass validation.
+
+### Checking the defined integer domain
+
+`ScalarIntegerRanges.lean` checks signed 32-bit bounds for every
+intermediate expression. It propagates ranges through assignment and
+sequencing and joins both conditional branches. Choice bounds include
+every literal alternative. The analysis is conservative and may reject
+a handler whose unsafe branch is infeasible.
+
+`checked_handler_no_rejection` proves that successful inference
+rules out the reference arithmetic rejection for every input covered
+by the supplied ranges. The inferred fields also cover all normal
+outputs. `checked_add_int32` connects an accepted sum to the signed
+32-bit model, and `bounded_source_reports_assertion` combines the range
+check with the source and C++ text certificate and first-error
+semantics. The caller supplies bounds that cover actual reachable
+dispatches. Native execution, ABI, and scheduler correspondence
+remain separate obligations.
+
+With `ScalarRebecaSource.olean` already built, run from `tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/ScalarIntegerRanges.olean" ScalarIntegerRanges.lean
+```
