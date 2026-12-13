@@ -78,9 +78,8 @@
 	
 	long AbstractActor::marshalActor() {
 		byte currentValues[stateSize];
-		#ifndef __LP64__
-			memset(currentValues, 0, stateSize);
-		#[[#endif]]#
+		// Hash and compare the full buffer, including any unused bytes.
+		memset(currentValues, 0, stateSize);
 		marshalActorToArray(currentValues);
 		#ifdef DEBUG_LEVEL_2
 			analysisOutputStream << "Rebec " << myName << " is marshaled to array [";

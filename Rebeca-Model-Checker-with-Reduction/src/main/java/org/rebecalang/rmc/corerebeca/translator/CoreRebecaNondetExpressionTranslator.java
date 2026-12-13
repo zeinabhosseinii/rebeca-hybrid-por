@@ -22,16 +22,22 @@ public class CoreRebecaNondetExpressionTranslator extends AbstractStatementTrans
 
 	protected int nonDetCounter;
 	private boolean legacyCounterDeclared;
+	private boolean dynamicReplay;
 	protected String nonDetTailString;
 	protected String nonDetHeadString;
 	
 	public void initialize() {
 		nonDetCounter = 0;
 		legacyCounterDeclared = false;
+		dynamicReplay = false;
 		nonDetTailString = "";
 		nonDetHeadString = "";
 	}
 	
+	public void useDynamicReplay() {
+		dynamicReplay = true;
+	}
+
 	public boolean hasNonDetStatement() {
 		return !nonDetHeadString.equals("");
 	}
@@ -66,6 +72,8 @@ public class CoreRebecaNondetExpressionTranslator extends AbstractStatementTrans
 		int site = nonDetCounter++;
 		String cursor = "nonDetIndex" + site;
 		String used = "nonDetUsed" + site;
+		if (dynamicReplay)
+			return translateDynamicChoice(expression, site, cursor);
 		int alternatives = expression.getChoices().size();
 		nonDetHeadString += TAB + TAB + "static int " + cursor + " = 0;" + NEW_LINE
 				+ TAB + TAB + "bool " + used + " = false;" + NEW_LINE;
@@ -76,13 +84,7 @@ public class CoreRebecaNondetExpressionTranslator extends AbstractStatementTrans
 		nonDetTailString = "";
 		StringBuilder value = new StringBuilder("(").append(used).append(" = true, static_cast<")
 				.append(expression.getType().getTypeName()).append(">(");
-		for (int index = 0; index < alternatives; index++) {
-			if (index + 1 < alternatives)
-				value.append(cursor).append(" == ").append(index).append(" ? ");
-			value.append('(').append(statementTranslatorContainer.translate(
-					expression.getChoices().get(index), "")).append(')');
-			if (index + 1 < alternatives) value.append(" : ");
-		}
+		appendAlternatives(value, expression, cursor);
 		value.append("))");
 
 		nonDetTailString += TAB + TAB + "if (" + used + ") {" + NEW_LINE
@@ -90,6 +92,34 @@ public class CoreRebecaNondetExpressionTranslator extends AbstractStatementTrans
 				+ TAB + TAB + TAB + cursor + " = 0;" + NEW_LINE
 				+ TAB + TAB + "}" + NEW_LINE + previousTail;
 		return value.toString();
+	}
+
+	private String translateDynamicChoice(NonDetExpression expression, int site, String cursor)
+			throws StatementTranslationException {
+		if (site == 0) {
+			nonDetHeadString += TAB + TAB + "static std::vector<ChoiceCursor> choicePath;" + NEW_LINE
+					+ TAB + TAB + "ChoiceReplay choiceReplay(choicePath);" + NEW_LINE;
+			nonDetTailString += TAB + TAB + "if (choiceReplay.advance()) return 1;" + NEW_LINE;
+		}
+		nonDetHeadString += TAB + TAB + "size_t " + cursor + ";" + NEW_LINE;
+		int alternatives = expression.getChoices().size();
+		StringBuilder value = new StringBuilder("(").append(cursor).append(" = choiceReplay.select(")
+				.append(alternatives).append("), static_cast<").append(expression.getType().getTypeName())
+				.append(">(");
+		appendAlternatives(value, expression, cursor);
+		return value.append("))").toString();
+	}
+
+	private void appendAlternatives(StringBuilder value, NonDetExpression expression, String cursor)
+			throws StatementTranslationException {
+		int alternatives = expression.getChoices().size();
+		for (int index = 0; index < alternatives; index++) {
+			if (index + 1 < alternatives)
+				value.append(cursor).append(" == ").append(index).append(" ? ");
+			value.append('(').append(statementTranslatorContainer.translate(
+					expression.getChoices().get(index), "")).append(')');
+			if (index + 1 < alternatives) value.append(" : ");
+		}
 	}
 
 	/** Weighted expressions still use the probability translator's value protocol. */

@@ -57,6 +57,11 @@
 
 #macro (timedRebecaStorableAdditionalBodies $param)
 
+	static bool deadlineMatchesShift(TIME_TYPE current, TIME_TYPE stored, TIME_TYPE shift) {
+		if (current == MAX_TIME || stored == MAX_TIME) return current == stored;
+		return static_cast<long long>(current) - stored == shift;
+	}
+
 	TimedRebecStateIndexType AbstractTimedActor::marshalActor(TIME_TYPE& shiftTime) {
 		long stateNo = marshalActor();
 		
@@ -110,7 +115,7 @@
 			#endif
 	        for (int cnt2 = shift; cnt2 < maxQueueLength && !mismatch && messageQueue[cnt2]; cnt2++) {
 	            if ((diff != executionTime[cnt2] - (*it).executionTime[cnt2 - shift]) || 
-	            	((diff != deadline[cnt2] - (*it).deadline[cnt2 - shift]) && deadline[cnt2] != MAX_TIME)) {
+	                !deadlineMatchesShift(deadline[cnt2], (*it).deadline[cnt2 - shift], diff)) {
 	                mismatch = true;
 	                break;
 	            }
@@ -262,7 +267,7 @@
 	        #[[#endif]]#
 	        for (int cnt2 = src->shift; cnt2 < maxQueueLength && !mismatch && src->messageQueue[cnt2]; cnt2++) {
 	            if ((diff != src->executionTime[cnt2] - (*it).executionTime[cnt2 - src->shift]) ||
-	                ((diff != src->deadline[cnt2] - (*it).deadline[cnt2 - src->shift]) && src->deadline[cnt2] != MAX_TIME)) {
+	                !deadlineMatchesShift(src->deadline[cnt2], (*it).deadline[cnt2 - src->shift], diff)) {
 	                mismatch = true;
 	                break;
 	            }

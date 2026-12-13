@@ -1,9 +1,16 @@
 package org.rebecalang.rmc.corerebeca;
 
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.BlockStatement;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.ConditionalStatement;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.DotPrimary;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.ForStatement;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.MethodDeclaration;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.NonDetExpression;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.ReactiveClassDeclaration;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Statement;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.SwitchStatement;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.WhileStatement;
+import org.rebecalang.compiler.modelcompiler.probabilisticrebeca.objectmodel.ProbabilisticExpression;
 import org.rebecalang.compiler.utils.ExceptionContainer;
 import org.rebecalang.rmc.AbstractStatementTranslator;
 import org.rebecalang.rmc.FileGeneratorProperties;
@@ -11,6 +18,7 @@ import org.rebecalang.rmc.StatementTranslationException;
 import org.rebecalang.rmc.StatementTranslatorContainer;
 import org.rebecalang.rmc.corerebeca.translator.DotPrimaryExpressionTranslator;
 import org.rebecalang.rmc.corerebeca.translator.CoreRebecaNondetExpressionTranslator;
+import org.rebecalang.rmc.timedrebeca.TimedRebecaFileGeneratorProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
@@ -62,9 +70,36 @@ public class CoreRebecaMethodBodyConvertor {
 		retValue += ndExpressionTranslator.getNonDetTailString();
 		return retValue;
 	}
+	private static boolean containsLoop(Statement statement) {
+		if (statement instanceof ForStatement || statement instanceof WhileStatement)
+			return true;
+		if (statement instanceof BlockStatement)
+			return ((BlockStatement) statement).getStatements().stream()
+					.anyMatch(CoreRebecaMethodBodyConvertor::containsLoop);
+		if (statement instanceof ConditionalStatement) {
+			ConditionalStatement conditional = (ConditionalStatement) statement;
+			return containsLoop(conditional.getStatement()) || containsLoop(conditional.getElseStatement());
+		}
+		if (statement instanceof SwitchStatement)
+			return ((SwitchStatement) statement).getSwitchStatementGroups().stream()
+					.flatMap(group -> group.getStatements().stream())
+					.anyMatch(CoreRebecaMethodBodyConvertor::containsLoop);
+		return false;
+	}
+
 	public String convertMsgsrvBody(ReactiveClassDeclaration reactiveClassDeclaration, 
 			MethodDeclaration methodDeclaration) throws StatementTranslationException {
 		statementTranslatorContainer.initialize(fileGenerationProperties);
+		// A loop may visit the same syntactic site repeatedly. Use one dynamic
+		// path for the entire handler, including choices before and after the loop.
+		boolean timedResume = fileGenerationProperties instanceof TimedRebecaFileGeneratorProperties
+				&& ((TimedRebecaFileGeneratorProperties) fileGenerationProperties).isTTS();
+		if (!timedResume && statementTranslatorContainer.getTranslator(ProbabilisticExpression.class) == null
+				&& containsLoop(methodDeclaration.getBlock())) {
+			CoreRebecaNondetExpressionTranslator choiceTranslator =
+					(CoreRebecaNondetExpressionTranslator) statementTranslatorContainer.getTranslator(NonDetExpression.class);
+			choiceTranslator.useDynamicReplay();
+		}
 		String retValue = NEW_LINE + statementTranslatorContainer.translate(methodDeclaration.getBlock(), TAB + TAB);
 		retValue += TAB + "_RETURN_POINT_" + methodDeclaration.getName().toUpperCase() + ":" + NEW_LINE;
 		retValue = attachInitiativePart(reactiveClassDeclaration, methodDeclaration, retValue);

@@ -59,6 +59,12 @@ def extract(root):
         'if (nextRebecTime == MAX_TIME) { current = newState; throw DeadlockException("Deadlock"); }',
     ])
     storage = compact((root / "src/main/resources/vtl/common/StorableActorPatchTemplate.vm").read_text())
+    check_sequence(after(storage, "longAbstractActor::marshalActor()"), [
+        "byte currentValues[stateSize];",
+        "memset(currentValues, 0, stateSize);",
+        "marshalActorToArray(currentValues);",
+        "return storeLocalState(currentValues);",
+    ])
     restore = after(storage, "voidAbstractActor::unmarshalActor(")
     check_sequence(restore, [
         "byte* currentValues = getTable()[stateId];",
@@ -124,10 +130,54 @@ def extract(root):
         raise ValueError("Unrecognised C++ cursor start")
     check_sequence(indexed, [
         '"bool " + used + " = false;"',
-        'for (int index = 0; index < alternatives; index++)',
-        'value.append(cursor).append(" == ").append(index)',
+        'appendAlternatives(value, expression, cursor);',
         '"if (++" + cursor + " < " + alternatives + ") return 1;"',
         'cursor + " = 0;"',
+    ])
+    check_sequence(indexed, [
+        '"ChoiceReplay choiceReplay(choicePath);"',
+        '"if (choiceReplay.advance()) return 1;"',
+        '" = choiceReplay.select("',
+        'for (int index = 0; index < alternatives; index++)',
+        'value.append(cursor).append(" == ").append(index)',
+    ])
+    reactive = compact((root / "src/main/resources/vtl/common/ReactiveClassCPPTemplate.vm").read_text())
+    check_sequence(after(reactive, "classChoiceReplay"), [
+        "size_t depth = 0;",
+        "if (depth == path.size()) path.push_back({0, width});",
+        "return path[depth++].index;",
+        "path.resize(depth);",
+        "while (!path.empty()) {",
+        "ChoiceCursor& cursor = path.back();",
+        "if (++cursor.index < cursor.width) return true;",
+        "path.pop_back();",
+        "return false;",
+    ])
+    check_sequence(after(reactive, "Actor::marshalActorToArray("), [
+        "array[marshalIndex++] = messageQueue[i];",
+        "array[marshalIndex++] = senderQueue[i];",
+        "array[marshalIndex++] = paramQueue[i][j];",
+        "marshalVariablesToArray(&array[marshalIndex]);",
+    ])
+    check_sequence(after(reactive, "Actor::unmarshalActorFromArray("), [
+        "shift = 0;",
+        "messageQueue[i] = array[index++];",
+        "senderQueue[i] = array[index++];",
+        "paramQueue[i][j] = array[index++];",
+        "unmarshalVariablesFromArray(&array[index]);",
+    ])
+    timed_storage = compact((analyzer_folder.parent / "StorableTimedActorPatchTemplate.vm").read_text())
+    check_sequence(timed_storage, [
+        "if (current == MAX_TIME || stored == MAX_TIME) return current == stored;",
+        "return static_cast<long long>(current) - stored == shift;",
+        "unmarshalActor(stateNo);",
+        "memcpy(executionTime, frame.executionTime, maxQueueLength * sizeof(TIME_TYPE));",
+        "memcpy(deadline, frame.deadline, maxQueueLength * sizeof(TIME_TYPE));",
+        "executionTime[cnt] += shiftTime;",
+        "if (deadline[cnt] != MAX_TIME) deadline[cnt] += shiftTime;",
+        "_ref_now = frame.now + shiftTime;",
+        "!deadlineMatchesShift(deadline[cnt2], (*it).deadline[cnt2 - shift], diff)",
+        "!deadlineMatchesShift(src->deadline[cnt2], (*it).deadline[cnt2 - src->shift], diff)",
     ])
     return tuple(int(match[1]) for match in (initial, slot, cursor))
 

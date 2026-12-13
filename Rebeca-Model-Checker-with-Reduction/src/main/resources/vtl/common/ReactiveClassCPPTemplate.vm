@@ -7,12 +7,45 @@
 \#include <stdio.h>
 \#include <string.h>
 \#include <limits>
+\#include <vector>
 
 #foreach($tempReactiveClassDeclaration in $allClassDeclarations)
 #if ($tempReactiveClassDeclaration.getName() != $reactiveClassName)
 \#include "${tempReactiveClassDeclaration.getName()}Actor.h"
 #end
 #end
+
+namespace {
+struct ChoiceCursor {
+    size_t index;
+    size_t width;
+};
+
+// One path per message server is retained between attempts at that message.
+// Each attempt starts at depth zero after the analyzer restores its state.
+class ChoiceReplay {
+    std::vector<ChoiceCursor>& path;
+    size_t depth = 0;
+
+public:
+    explicit ChoiceReplay(std::vector<ChoiceCursor>& path) : path(path) {}
+
+    size_t select(size_t width) {
+        if (depth == path.size()) path.push_back({0, width});
+        return path[depth++].index;
+    }
+
+    bool advance() {
+        path.resize(depth);
+        while (!path.empty()) {
+            ChoiceCursor& cursor = path.back();
+            if (++cursor.index < cursor.width) return true;
+            path.pop_back();
+        }
+        return false;
+    }
+};
+}
 
 // location counters (values stored in messageQueue[0])
 /* There can be more than one location counter for each msgsrv when we

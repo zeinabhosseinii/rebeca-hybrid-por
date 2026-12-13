@@ -889,14 +889,38 @@ evaluate the same site twice with the same counter. The theorem
 `repeated_static_site_misses_reference_choice` proves that the mixed
 outcome is absent from this protocol and present in the reference tree.
 
-The native diagnostic compiles and runs a loop case and an equivalent
-straight-line case, both with reduction disabled. The straight-line
-control must report an assertion failure. The default diagnostic also
-requires the loop to report it. To reproduce the current known gap,
-pass `--expect-known-gap`, which requires a satisfied verdict for the
-loop and an assertion failure for the control.
+The current ordinary Core/FTTS translator emits a dynamic path for
+handlers containing a loop. It records each execution of a choice at
+its actual depth. A new depth starts at zero. On return the runtime
+advances the deepest remaining choice and drops the exhausted suffix.
+The straight-line protocol used by the scalar certificates remains in
+use for handlers without loops. The weighted, trace and TTS resume
+protocols are outside this change.
+
+`NativeDynamicReplay.lean` proves that popping and incrementing the
+recorded cursor suffix selects the next sibling in the reference
+choice tree, and that the reference replay order preserves multiplicity
+for arbitrary finite trees. The native regression checks exact outcome
+order for a repeated site and for branch-dependent depth. It also checks
+that the formerly missed assertion is reported.
+
+The memory theorems give fixed-layout buffer equality and recovery after
+arbitrary later successful interning operations, including zero-initialized
+padding. The clock bundle theorems give recovery of the active time columns
+by the stored shift, preserve earlier bundle indices on append, and prove
+that the C++ sentinel comparison distinguishes finite and infinite
+deadlines. At zero shift, equal clocks and matching active columns give
+equal time frames. The runtime source audit checks the corresponding
+buffer and time-bundle operations.
+
+The remaining native refinement obligations are to establish the emitted
+field layout, bounds and object representation for every admitted
+model, and to show that every compiled handler reaches the reference
+choice-tree leaf claimed by its dynamic path. The source audit checks
+structure and the native tests check concrete executions. Neither supplies
+a semantics for arbitrary emitted C++.
 
 ```sh
 python3 tests/check_native_repeated_choice.py --rmc-jar /path/to/rmc.jar \
-  --output /path/to/audit --expect-known-gap
+  --output /path/to/audit
 ```
