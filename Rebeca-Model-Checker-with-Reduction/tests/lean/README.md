@@ -806,3 +806,33 @@ the proof cache, from `tests/lean`:
 ```sh
 LEAN_PATH="$proof_cache" lean -o "$proof_cache/WorkerReachableRanges.olean" WorkerReachableRanges.lean
 ```
+
+### Full search worklist and the first-fault verdict
+
+`NativeFullSearch.lean` models the no-POR loop without reference to a
+benchmark. `slot_loop_exact` gives the ordered results up through the
+first fault when the per-attempt successor and continuation flag agree
+with the reference. Each attempt gets the restored source and the same
+slot promotion.
+
+`full_native_terminal` composes the existing scheduler and replay
+lemmas with an inductive worklist proof. Taking states in any order is
+permitted. An implementation may omit duplicate insertions when an
+equal state is already open or processed. The theorem shows that an
+empty worklist after successful processing excludes all reachable
+assertion and queue-overflow faults, and a reported fault is reachable.
+It applies to terminating runs. It does not assume exhaustive
+enumeration after a fault.
+
+The implementation obligations are to relate the executed C++ steps
+to this worklist, verify native state identity and snapshot restoration,
+and relate the native handler results and continuation flag to the
+reference on every reachable dispatch. The existing source audit is a
+structural check of the emitted loop. Deadlock and other native exit
+conditions are outside this verdict theorem.
+
+With `UntimedHandlerReplay.olean` already built, from `tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/NativeFullSearch.olean" NativeFullSearch.lean
+```
