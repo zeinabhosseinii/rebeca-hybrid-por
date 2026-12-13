@@ -41,6 +41,39 @@ def extract(root):
     ])
 
     checker = compact((analyzer_folder / "FTTSPatchTemplate.vm").read_text())
+    initial_state = after(checker, "voidTimedModelChecker::storeInitialState()")
+    initial_state = initial_state.split("voidTimedModelChecker::doTimedModelChecking(", 1)[0]
+    check_sequence(initial_state, [
+        "bool hasPending = false;",
+        "if (!rebecs[r]->messageQueue[0]) continue;",
+        "hasPending = true;",
+        "current = storeRecentlyCreatedState(result, shift, NULL, 0, 0);",
+        'if (!hasPending) { throw DeadlockException("Deadlock"); }',
+    ])
+    dispatch = after(checker, "longTimedModelChecker::executeRebec(")
+    check_sequence(dispatch, [
+        "int nextRebecTime = MAX_TIME;",
+        "int index = (rebecId == r2 ? 1 : 0);",
+        "if (rebecs[r2]->messageQueue[index]) {",
+        "nextRebecTime = min(rebecNextMessageTime, nextRebecTime);",
+        'if (nextRebecTime == MAX_TIME) { current = newState; throw DeadlockException("Deadlock"); }',
+    ])
+    storage = compact((root / "src/main/resources/vtl/common/StorableActorPatchTemplate.vm").read_text())
+    restore = after(storage, "voidAbstractActor::unmarshalActor(")
+    check_sequence(restore, [
+        "byte* currentValues = getTable()[stateId];",
+        "unmarshalActorFromArray(currentValues);",
+    ])
+    intern = after(storage, "longAbstractActor::storeLocalState(")
+    check_sequence(intern, [
+        "h = stateNum = hashCode(currentValues);",
+        "if (table[stateNum] == null) {",
+        "memcpy(table[stateNum], currentValues, sizeof(byte) * stateSize);",
+        "return stateNum;",
+        "if (!memcmp(table[stateNum], currentValues, sizeof(byte) * stateSize)) {",
+        "return stateNum;",
+        "stateNum = (stateNum < (1 << hashmapSize)-1)? stateNum+1 : 0;",
+    ])
     checker = after(checker, "voidTimedModelChecker::doTimedModelChecking(")
     check_sequence(checker, [
         "int highestPriority = std::numeric_limits<int>::max();",

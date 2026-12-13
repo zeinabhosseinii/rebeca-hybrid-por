@@ -600,9 +600,11 @@ void TimedModelChecker::exportModelCheckingReportExtraDetails() {
 
 void TimedModelChecker::storeInitialState() {
 	TIME_TYPE currentTime = MAX_TIME;
+	bool hasPending = false;
 	for (int r = 0; r < REBEC_COUNT; r++) {
 		if (!rebecs[r]->messageQueue[0])
 			continue;
+		hasPending = true;
 		currentTime = currentTime > rebecs[r]->executionTime[0] ? rebecs[r]->executionTime[0] : currentTime;
 	}
 	
@@ -625,6 +627,9 @@ void TimedModelChecker::storeInitialState() {
     #endif
 
     current.currentTime = currentTime;
+    if (!hasPending) {
+        throw DeadlockException("Deadlock");
+    }
 	current.state->openCount++;
 	openBorderQueue.push(current);
 }

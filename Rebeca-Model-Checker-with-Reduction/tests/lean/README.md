@@ -836,3 +836,34 @@ With `UntimedHandlerReplay.olean` already built, from `tests/lean`:
 ```sh
 LEAN_PATH="$proof_cache" lean -o "$proof_cache/NativeFullSearch.olean" NativeFullSearch.lean
 ```
+
+### Native table, cursor arithmetic and deadlock
+
+`NativeRuntimeRefinement.lean` models the C++ linear-probe branches.
+`probe_roundtrip` proves that a successful lookup and save preserve
+the packed snapshot, including through a collision. For two occupied
+references in the same table, a shared index implies equal decoded
+states. Equal bytes are reused when the matching slot is preceded only
+by occupied unequal slots on the probe path.
+
+`cpp_carry_exact` relates the reverse scan of used sites, signed
+32-bit increments, resets and continuation to the abstract carry
+operation. It assumes the active cursor indices are in range and
+their widths fit in a signed int. This is a per-iteration result.
+
+The FTTS initial search now checks queue occupancy and reports a
+deadlock for empty initial queues. The checks for initial occupancy
+and for the sentinel after dispatch are related to empty reference
+queues. The post-dispatch theorem requires real pending times below
+the sentinel. The completion theorem rules out a reachable drained
+state when the initial check and all processed successor checks pass.
+
+The structural source audit checks the relevant template fragments.
+The Lean theorems leave native buffer layout and byte equality,
+probe-path invariants for the real allocated tables and time bundles,
+and the correspondence of dynamically visited choice sites as
+implementation obligations.
+
+With a rebuilt generator, run the generated C++ regression with
+`python3 tests/check_native_initial_deadlock.py --output /path/to/audit`.
+Use `--rmc-jar` to select a particular build.
