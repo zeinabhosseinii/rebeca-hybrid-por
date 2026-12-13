@@ -867,3 +867,36 @@ implementation obligations.
 With a rebuilt generator, run the generated C++ regression with
 `python3 tests/check_native_initial_deadlock.py --output /path/to/audit`.
 Use `--rmc-jar` to select a particular build.
+
+### Local table invariants and repeated choice sites
+
+`NativeRuntimeInvariants.lean` proves the local table invariant starting
+with the empty table. Each successful store preserves old bytes and the
+probe path to every occupied cell. Consequently a saved snapshot can
+still be decoded after any later successful stores, and two indices in
+that table are equal exactly when the two fixed-layout snapshots are
+equal. The proof also covers wraparound and a full unsuccessful probe.
+The native-side obligations are that the generated serializer writes
+exactly that fixed layout and that the actual buffer, copies, comparisons
+and table accesses refine these byte sequences. This result concerns the
+local table and does not identify full FTTS states including time bundles.
+
+The cursor theorem relates signed carry to the ordered pending subtrees
+of the reference tree when each dynamically pending choice has its own
+frame. It preserves list order and duplicate outcomes. The current
+translator gives each syntactic choice site one counter. A loop can
+evaluate the same site twice with the same counter. The theorem
+`repeated_static_site_misses_reference_choice` proves that the mixed
+outcome is absent from this protocol and present in the reference tree.
+
+The native diagnostic compiles and runs a loop case and an equivalent
+straight-line case, both with reduction disabled. The straight-line
+control must report an assertion failure. The default diagnostic also
+requires the loop to report it. To reproduce the current known gap,
+pass `--expect-known-gap`, which requires a satisfied verdict for the
+loop and an assertion failure for the control.
+
+```sh
+python3 tests/check_native_repeated_choice.py --rmc-jar /path/to/rmc.jar \
+  --output /path/to/audit --expect-known-gap
+```
