@@ -782,3 +782,27 @@ With `ScalarRebecaSource.olean` already built, run from `tests/lean`:
 ```sh
 LEAN_PATH="$proof_cache" lean -o "$proof_cache/ScalarIntegerRanges.olean" ScalarIntegerRanges.lean
 ```
+
+### Reachable ranges for the two-message Worker fixture
+
+`WorkerReachableRanges.lean` connects checked handler ranges to reachability
+in the existing scalar replay fixture. From `([7, 9], 0, false)`, the
+Worker queue contains at most two messages with payloads in `[7, 9]`,
+and `value + 39 * queue.length ≤ 78`. Every Worker dispatch
+erases the chosen queue entry. Spinner dispatches preserve the Worker
+queue and field. The invariant is inductive for every successful path,
+and the separate dispatch theorem excludes arithmetic rejection before
+successors are projected.
+
+For this fixture, the two arithmetic certificates are `check body 0 39`
+and `check body 39 78`. The desktop example reads and checks the actual
+handler emitted by the nested-replay audit. This argument uses the
+fixture's initial state and dispatch relation. Native search and
+storage correspondence are separate proof obligations.
+
+With `ScalarIntegerRanges.olean` and `ScalarAstReplayFixture.olean` in
+the proof cache, from `tests/lean`:
+
+```sh
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/WorkerReachableRanges.olean" WorkerReachableRanges.lean
+```
