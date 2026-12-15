@@ -118,7 +118,7 @@ def extract(root):
         "if (deadline[cnt] > deadline[cnt - 1]) break;",
         "int memcmpResult = maxParamLength == 0 ? 0 : memcmp(paramQueue[cnt], paramQueue[cnt - 1], maxParamLength);",
         "if (memcmpResult >= 0) break;",
-        "typedSwap(messageQueue[cnt], messageQueue[cnt - 1], byte)",
+        "typedSwap(messageQueue[cnt], messageQueue[cnt - 1], MessageId)",
         "cnt--;",
     ])
     translator = (root / "src/main/java/org/rebecalang/rmc/corerebeca/translator/"
@@ -154,14 +154,14 @@ def extract(root):
         "return false;",
     ])
     check_sequence(after(reactive, "Actor::marshalActorToArray("), [
-        "array[marshalIndex++] = messageQueue[i];",
+        "writeMessageId(array + marshalIndex, messageQueue[i]);",
         "array[marshalIndex++] = senderQueue[i];",
         "array[marshalIndex++] = paramQueue[i][j];",
         "marshalVariablesToArray(&array[marshalIndex]);",
     ])
     check_sequence(after(reactive, "Actor::unmarshalActorFromArray("), [
         "shift = 0;",
-        "messageQueue[i] = array[index++];",
+        "messageQueue[i] = readMessageId(array + index);",
         "senderQueue[i] = array[index++];",
         "paramQueue[i][j] = array[index++];",
         "unmarshalVariablesFromArray(&array[index]);",

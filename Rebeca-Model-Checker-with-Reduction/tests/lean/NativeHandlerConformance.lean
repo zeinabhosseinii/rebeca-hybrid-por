@@ -178,7 +178,7 @@ structure Layout where
   stateWidth : Nat
 
 def Layout.payloadStart (l : Layout) (slot : Nat) : Nat :=
-  l.slots + l.slots + slot * l.payloadWidth
+  5 * l.slots + slot * l.payloadWidth
 
 def Layout.stateStart (l : Layout) : Nat :=
   l.payloadStart l.slots
@@ -188,7 +188,7 @@ def Layout.capacity (l : Layout) : Nat :=
 
 theorem memory_offsets {l : Layout} {slot field width : Nat}
     (active : slot < l.slots) (fits : field + width ≤ l.payloadWidth) :
-    slot < l.capacity ∧ l.slots + slot < l.capacity ∧
+    4 * slot + 4 ≤ 4 * l.slots ∧ 4 * l.slots + slot < l.capacity ∧
       l.payloadStart slot + field + width ≤ l.stateStart := by
   have rows : (slot + 1) * l.payloadWidth ≤ l.slots * l.payloadWidth :=
     Nat.mul_le_mul_right _ (by omega)
@@ -286,15 +286,14 @@ theorem signed_boundary_rejected :
     let expr : AriaScalarAst.Expr := .add (.literal 2147483647) (.literal 1)
     expr.evaluate (fun _ => 0) (fun _ => 0) = [none] := by decide
 
-/-- The low eight bits used in the current native message column. -/
+/-- The low eight bits used by the former native message column. -/
 def storedMessageId (id : Nat) : UInt8 := UInt8.ofNat id
 
 theorem bounded_message_id_preserved {id : Nat} (fits : id < 256) :
     (storedMessageId id).toNat = id := by
   simp [storedMessageId, Nat.mod_eq_of_lt fits]
 
-/-- An accepted source handler at ID 256 collides with the empty
-    marker on the tested native ABI. -/
+/-- The former one-byte column confused handler ID 256 with the empty marker. -/
 theorem message_id_256_collides_with_empty :
     storedMessageId 256 = storedMessageId 0 ∧ (256 : Nat) ≠ 0 := by
   decide

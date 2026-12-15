@@ -1015,10 +1015,29 @@ python3 tests/check_native_float_cast.py --output /path/to/cast-audit
 python3 tests/check_native_initial_deadlock.py --output /path/to/queue-audit
 ```
 
-The native proofs still need a complete link from generated handlers
-and memory buffers to the modeled operations. The one-byte native
-message column also collides with the empty marker at handler ID 256.
-A generated FTTS model that schedules this handler reports deadlock
-even though the handler's first statement is `assertion(false)`.
-`message_id_256_collides_with_empty` captures the representation
-failure on the tested ABI.
+### 32-bit message IDs
+
+The runtime queues messages as 32-bit words and stores their four
+little-endian bytes in snapshots. Zero is reserved for an empty slot.
+The sender column follows the widened message column. Both the normal
+and symmetry serializers, the selected-slot swaps, and the ARIA
+metadata lookups use the full ID. Hashing uses the new snapshot length
+computed by the generator. The queue format is internal to fresh
+checker runs.
+
+`NativeMessageIds.lean` proves the byte encoding round trip, offset
+layout and snapshot recovery, preservation of distinct IDs, and
+dispatch to the registered handler after slot promotion. The recovered
+payload theorem also composes the widened layout with checked floating
+point conversion.
+
+```sh
+python3 tests/check_native_message_ids.py --output /path/to/id-audit
+```
+
+To exercise the JSON importer on the same model, pass `--erdg-jar`.
+The complete refinement of all generated handlers and memory remains
+open. A separate test with 257 actors gives the last actor ID 256.
+The one-byte actor identity then makes its constructor resolve
+`self` to a different actor and report a null-pointer assertion
+before the scheduled handler can run.

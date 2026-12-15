@@ -34,6 +34,24 @@ using namespace std;
 
 \#define REBEC_COUNT $rebecCount
 
+// Generated message IDs use the full word. Zero denotes an empty slot.
+using MessageId = std::uint32_t;
+constexpr int MessageIdBytes = sizeof(MessageId);
+
+inline void writeMessageId(byte* destination, MessageId id) {
+    auto* bytes = reinterpret_cast<unsigned char*>(destination);
+    for (int i = 0; i < MessageIdBytes; ++i)
+        bytes[i] = static_cast<unsigned char>(id >> (8 * i));
+}
+
+inline MessageId readMessageId(const byte* source) {
+    const auto* bytes = reinterpret_cast<const unsigned char*>(source);
+    MessageId id = 0;
+    for (int i = 0; i < MessageIdBytes; ++i)
+        id |= static_cast<MessageId>(bytes[i]) << (8 * i);
+    return id;
+}
+
 class AbstractActor;
 class Exception: public exception {
 protected:

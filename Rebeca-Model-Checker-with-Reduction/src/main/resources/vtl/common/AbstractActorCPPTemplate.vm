@@ -60,7 +60,7 @@ AbstractActor::AbstractActor(byte myID, char* myName, int maxQueueLength, int ma
 	this->priority = std::numeric_limits<int>::max();
 	shift = 0;
     const int storageLength = ariaStorageLength(maxQueueLength);
-    messageQueue = new byte[storageLength]();
+    messageQueue = new MessageId[storageLength]();
     senderQueue = new byte[storageLength]();
     paramQueue = new byte*[storageLength]();
     if(maxParamLength != 0)
@@ -79,13 +79,14 @@ char* AbstractActor::activeAction() const {
 	return messageNames[messageQueue[0]];
 }
 
-void AbstractActor::enqueue(byte* queue, byte message){
+void AbstractActor::enqueueMessage(MessageId message, byte sender) {
     if (maxQueueLength > 0) {
-        while (queueTail < maxQueueLength - 1 && queue[queueTail]) {
+        while (queueTail < maxQueueLength - 1 && messageQueue[queueTail]) {
             queueTail++;
         }
-        if (!queue[queueTail]) {
-            queue[queueTail] = message;
+        if (!messageQueue[queueTail]) {
+            messageQueue[queueTail] = message;
+            senderQueue[queueTail] = sender;
             return;
         }
     }
@@ -135,7 +136,7 @@ void AbstractActor::preMessageExecutionInitialization() {
 void AbstractActor::marshalVariablesToArrayWithPerm(byte* array, byte* perm) {
     marshalVariablesToArray(array);
 }
-void AbstractActor::marshalParamsWithPerm(byte* output, byte* params, byte msgType, byte* perm) {
+void AbstractActor::marshalParamsWithPerm(byte* output, byte* params, MessageId msgType, byte* perm) {
     if (maxParamLength > 0) memcpy(output, params, maxParamLength);
 }
 #[[#endif]]#

@@ -51,7 +51,7 @@ public:
     #ifdef SYMM
     virtual void marshalVariablesToArray(byte* array) = 0;
     virtual void marshalVariablesToArrayWithPerm(byte* array, byte* perm);
-    virtual void marshalParamsWithPerm(byte* output, byte* params, byte msgType, byte* perm);
+    virtual void marshalParamsWithPerm(byte* output, byte* params, MessageId msgType, byte* perm);
     #[[#endif]]#
 
     char* getName() const;
@@ -62,7 +62,7 @@ public:
     byte *known;	// list of indexes of known rebecs
 
     // message queue is made public to be accessible by areActiveActionsSafe()
-    byte* messageQueue;
+    MessageId* messageQueue;
     byte* senderQueue;
     
     char ** messageNames;
@@ -86,7 +86,7 @@ protected:
     int queueTail;
     vector<AbstractActor*>& rebecs;
 
-    void enqueue(byte *queue, byte message);
+    void enqueueMessage(MessageId message, byte sender);
     void enqueue(byte **queue, byte *message, int size);
 
     //void _synchmethod_assertion (/*string message*/ byte id, boolean condition);

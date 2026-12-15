@@ -224,8 +224,8 @@ def verify_layout(source, actor, fields):
     same_tokens(save, """
         int i,j, marshalIndex = 0;
         for (i = (shift ? 1 : 0); i < maxQueueLength; i++)
-            {array[marshalIndex++] = messageQueue[i];}
-        if (shift) {array[marshalIndex++] = 0;}
+            {writeMessageId(array + marshalIndex, messageQueue[i]); marshalIndex += MessageIdBytes;}
+        if (shift) {writeMessageId(array + marshalIndex, 0); marshalIndex += MessageIdBytes;}
         for (i = (shift ? 1 : 0); i < maxQueueLength; i++)
             {array[marshalIndex++] = senderQueue[i];}
         if (shift) {array[marshalIndex++] = 0;}
@@ -243,7 +243,9 @@ def verify_layout(source, actor, fields):
     same_tokens(restore, """
         int index = 0, i, j;
         shift = 0;
-        for (i = 0; i < maxQueueLength; i++) {messageQueue[i] = array[index++];}
+        for (i = 0; i < maxQueueLength; i++) {
+            messageQueue[i] = readMessageId(array + index); index += MessageIdBytes;
+        }
         for (i = 0; i < maxQueueLength; i++) {senderQueue[i] = array[index++];}
         if (maxParamLength != 0) {
             for (i = 0; i < maxQueueLength; i++) {
@@ -288,8 +290,7 @@ def verify_parameters(source, actor, handler, parameters):
         for p in parameters)
     same_tokens(enqueue, f"""
         queueTail = 0;
-        enqueue(messageQueue, {handler.upper()});
-        enqueue(senderQueue, senderId);
+        enqueueMessage({handler.upper()}, senderId);
         if (maxParamLength != 0) {{
             int index = 0;
             byte paramsValues[maxParamLength];
@@ -306,7 +307,7 @@ def verify_promotion(source):
         f"typedSwap(rebecs[rebecId]->{column}[shiftQueue], "
         f"rebecs[rebecId]->{column}[shiftQueue - 1], {kind})"
         for column, kind in (("executionTime", "TIME_TYPE"), ("deadline", "TIME_TYPE"),
-                             ("messageQueue", "byte"), ("senderQueue", "byte"), ("paramQueue", "byte*")))
+                             ("messageQueue", "MessageId"), ("senderQueue", "byte"), ("paramQueue", "byte*")))
     same_tokens(observed, "for (int shiftQueue = alternativesCounter; shiftQueue > 0; shiftQueue--) {"
                 + swaps + "}", "message promotion")
 

@@ -153,7 +153,7 @@ void AbstractTimedRebecaAnalyzer::changeOrder(int rebecId, int alternativesCount
 	for(int shiftQueue = alternativesCounter; shiftQueue > 0; shiftQueue--) {
 		typedSwap(rebecs[rebecId]->executionTime[shiftQueue], rebecs[rebecId]->executionTime[shiftQueue - 1], TIME_TYPE)
 		typedSwap(rebecs[rebecId]->deadline[shiftQueue], rebecs[rebecId]->deadline[shiftQueue - 1], TIME_TYPE)
-		typedSwap(rebecs[rebecId]->messageQueue[shiftQueue], rebecs[rebecId]->messageQueue[shiftQueue - 1], byte)
+		typedSwap(rebecs[rebecId]->messageQueue[shiftQueue], rebecs[rebecId]->messageQueue[shiftQueue - 1], MessageId)
 		typedSwap(rebecs[rebecId]->senderQueue[shiftQueue], rebecs[rebecId]->senderQueue[shiftQueue - 1], byte)
 		typedSwap(rebecs[rebecId]->paramQueue[shiftQueue], rebecs[rebecId]->paramQueue[shiftQueue - 1], byte*)
 	}
@@ -303,7 +303,7 @@ void AbstractTimedRebecaAnalyzer::sort(TimedRebecStateIndexType* sys) {
             int sz = rebecs[ai]->getStateSize();
             // Original layout: [msgQ | sQ | paramQ | stateVars]
             // Compare only stateVars: skip msgQ+sQ+paramQ at start.
-            int queueBytes = rebecs[ai]->maxQueueLength * (2 + rebecs[ai]->maxParamLength);
+            int queueBytes = rebecs[ai]->maxQueueLength * (MessageIdBytes + 1 + rebecs[ai]->maxParamLength);
             int cmpSz = sz - queueBytes;
             if (cmpSz <= 0 || memcmp(a + queueBytes, b + queueBytes, cmpSz) <= 0) break;
             order[j] = order[j-1];

@@ -54,7 +54,7 @@ bool TimedModelChecker::areActiveActionsSafe(byte* state, int r, int messageId) 
 #end
     };
 #endif
-    int rMsgId = messageId > 0 ? messageId : (unsigned char)rebecs[r]->messageQueue[0];
+    int rMsgId = messageId > 0 ? messageId : rebecs[r]->messageQueue[0];
     for (int j = 0; j < REBEC_COUNT; j++) {
         if (j == r) continue;
         for (int jMsgId = 1; jMsgId < $maxMsgIdPlusOne; jMsgId++)
@@ -63,7 +63,7 @@ bool TimedModelChecker::areActiveActionsSafe(byte* state, int r, int messageId) 
                 if (${isolatedLocalAllowed} && neverSent[j][jMsgId]) {
                     bool pending = false;
                     for (int slot = 0; slot < rebecs[j]->maxQueueLength; slot++)
-                        if ((unsigned char)rebecs[j]->messageQueue[slot] == jMsgId) pending = true;
+                        if (rebecs[j]->messageQueue[slot] == jMsgId) pending = true;
                     if (!pending) {
 #ifdef POR_DIAGNOSTICS
                         cerr << "POR_QUIESCENT_SKIP state=" << current.state->stateID
@@ -78,7 +78,7 @@ bool TimedModelChecker::areActiveActionsSafe(byte* state, int r, int messageId) 
                 cerr << "POR_BLOCK state=" << current.state->stateID
                      << " actor=" << rebecs[r]->getName() << " msg=" << rMsgId
                      << " blocker=" << rebecs[j]->getName() << " blockerMsg=" << jMsgId
-                     << " blockerHead=" << (int)(unsigned char)rebecs[j]->messageQueue[0]
+                     << " blockerHead=" << (int)rebecs[j]->messageQueue[0]
                      << " scope=global_all_methods" << endl;
 #endif
                 return false;
@@ -92,7 +92,7 @@ bool TimedModelChecker::areActiveActionsSafe(byte* state, int r, int messageId) 
 
 #end
 	};
-	int msg = messageId > 0 ? messageId : (unsigned char)rebecs[r]->messageQueue[0];
+	int msg = messageId > 0 ? messageId : rebecs[r]->messageQueue[0];
     return safeActions[r][msg];
 #end
 }
@@ -119,7 +119,7 @@ int TimedModelChecker::chooseIsolatedLocalAlternative(int r, TIME_TYPE execTime,
         rebecs[r]->getNow() != execTime) return -1;
     int count = 0;
     while (count < rebecs[r]->maxQueueLength && rebecs[r]->messageQueue[count]) {
-        int id = (unsigned char)rebecs[r]->messageQueue[count];
+        int id = rebecs[r]->messageQueue[count];
         if (id <= 0 || id >= $maxMsgIdPlusOne || !localSafe[r][id] ||
             rebecs[r]->executionTime[count] != execTime ||
             rebecs[r]->deadline[count] != MAX_TIME) return -1;
@@ -128,11 +128,11 @@ int TimedModelChecker::chooseIsolatedLocalAlternative(int r, TIME_TYPE execTime,
     // Equal time/priority alternatives only; no postponed work is hidden.
     if (count < 2 || getNumberOfAlternatives(r, execTime) != count) return -1;
     for (int k = firstAlternative; k < count; k++) {
-        int chosen = (unsigned char)rebecs[r]->messageQueue[k];
+        int chosen = rebecs[r]->messageQueue[k];
         bool independent = true;
         for (int other = 0; other < count; other++) {
             if (other == k) continue;
-            int id = (unsigned char)rebecs[r]->messageQueue[other];
+            int id = rebecs[r]->messageQueue[other];
             // The chosen occurrence is unique; identical-method occurrences
             // retain the ordinary all-alternatives path.
             if (id == chosen || !localIndependent[r][chosen][id]) independent = false;
@@ -183,7 +183,7 @@ int TimedModelChecker::choosePassiveSendAlternative(int r, TIME_TYPE execTime, i
     };
     if (execTime != current.currentTime || rebecs[r]->getNow() != execTime ||
         rebecs[r]->maxParamLength != 0) return -1;
-    int head = (unsigned char)rebecs[r]->messageQueue[0];
+    int head = rebecs[r]->messageQueue[0];
     if (head <= 0 || head >= $maxMsgIdPlusOne) return -1;
     int priority = rebecs[r]->messagePriorities[head];
     int length[REBEC_COUNT] = {0};
@@ -192,7 +192,7 @@ int TimedModelChecker::choosePassiveSendAlternative(int r, TIME_TYPE execTime, i
         if (rebecs[j]->getPriority() != rebecs[r]->getPriority()) return -1;
         while (length[j] < rebecs[j]->maxQueueLength && rebecs[j]->messageQueue[length[j]]) {
             int k = length[j];
-            int id = (unsigned char)rebecs[j]->messageQueue[k];
+            int id = rebecs[j]->messageQueue[k];
             if (id <= 0 || id >= $maxMsgIdPlusOne ||
                 (j == r ? !pSafe[j][id] : !pPassive[j][id]) ||
                 rebecs[j]->maxParamLength != 0 || rebecs[j]->getNow() != execTime ||
@@ -204,7 +204,7 @@ int TimedModelChecker::choosePassiveSendAlternative(int r, TIME_TYPE execTime, i
     }
     if (length[r] < 2 || getNumberOfAlternatives(r, execTime) != length[r]) return -1;
     for (int k = 0; k < length[r]; k++) {
-        int id = (unsigned char)rebecs[r]->messageQueue[k];
+        int id = rebecs[r]->messageQueue[k];
         int target = pTarget[r][id], method = pMessage[r][id];
         if (target < 0) { if (method >= 0) return -1; continue; }
         if (target >= REBEC_COUNT || target == r || method <= 0 || method >= $maxMsgIdPlusOne ||
@@ -217,13 +217,13 @@ int TimedModelChecker::choosePassiveSendAlternative(int r, TIME_TYPE execTime, i
     for (int j = 0; j < REBEC_COUNT; j++)
         if (pendingSends[j] > 0 && length[j] + pendingSends[j] >= rebecs[j]->maxQueueLength) return -1;
     for (int k = firstAlternative; k < length[r]; k++) {
-        int id = (unsigned char)rebecs[r]->messageQueue[k];
+        int id = rebecs[r]->messageQueue[k];
         int target = pTarget[r][id];
         if (target >= 0 && length[target] != 0) continue;
         bool independent = true;
         for (int b = 0; b < length[r]; b++) {
             if (b == k) continue;
-            int other = (unsigned char)rebecs[r]->messageQueue[b];
+            int other = rebecs[r]->messageQueue[b];
             if (id == other || !pIndependent[r][id][other]) independent = false;
         }
         if (independent) {
@@ -264,7 +264,7 @@ bool TimedModelChecker::isNullaryQueueCandidateSafe(int r, TIME_TYPE execTime) {
 #end
     bool selected[$maxMsgIdPlusOne] = {};
     for (int k = 0; k < getNumberOfAlternatives(r, execTime); ++k) {
-        int id = (unsigned char)rebecs[r]->messageQueue[k];
+        int id = rebecs[r]->messageQueue[k];
         if (id <= 0 || id >= $maxMsgIdPlusOne || !known[r][id]) return false;
         selected[id] = true;
     }
@@ -272,7 +272,7 @@ bool TimedModelChecker::isNullaryQueueCandidateSafe(int r, TIME_TYPE execTime) {
     std::vector<int> pending;
     for (int j = 0; j < REBEC_COUNT; ++j)
         for (int slot = 0; slot < rebecs[j]->maxQueueLength && rebecs[j]->messageQueue[slot]; ++slot) {
-            int id = (unsigned char)rebecs[j]->messageQueue[slot];
+            int id = rebecs[j]->messageQueue[slot];
             if (id <= 0 || id >= $maxMsgIdPlusOne || !known[j][id]) return false;
 #if($tokenQueueVariablePayload)
             if (j == r && slot >= selectedCount) return false;
@@ -332,7 +332,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
         int rank = std::numeric_limits<int>::max();
         if (candidate.messageId > 0) return actionPriority[candidate.actor][candidate.messageId];
         for (size_t i = 0; i < candidate.alternatives.size(); ++i) {
-            int message = (unsigned char)rebecs[candidate.actor]->messageQueue[candidate.alternatives[i]];
+            int message = rebecs[candidate.actor]->messageQueue[candidate.alternatives[i]];
             if (message > 0 && message < $maxMsgIdPlusOne)
                 rank = min(rank, actionPriority[candidate.actor][message]);
         }
@@ -357,7 +357,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     while (true) {
         int k = chooseIsolatedLocalAlternative(r, execTime, cursor);
         if (k < 0) break;
-        PorCandidate c = {r, (unsigned char)rebecs[r]->messageQueue[k], "isolated_local", {k}};
+        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "isolated_local", {k}};
         choices.push_back(c);
         cursor = k + 1;
     }
@@ -371,7 +371,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     while (true) {
         int k = choosePassiveSendAlternative(r, execTime, cursor);
         if (k < 0) break;
-        PorCandidate c = {r, (unsigned char)rebecs[r]->messageQueue[k], "passive_send", {k}};
+        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "passive_send", {k}};
         choices.push_back(c);
         cursor = k + 1;
     }
@@ -402,7 +402,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
         if (count < 2 || count >= rebecs[r]->maxQueueLength || rebecs[r]->messageQueue[count])
             isolated = false;
         for (int k = 0; isolated && k < count; ++k) {
-            int message = (unsigned char)rebecs[r]->messageQueue[k];
+            int message = rebecs[r]->messageQueue[k];
             bool known = false;
             for (const auto& row : localSvi)
                 if (row[0] == r && row[1] == message && row[2] == 0) known = true;
@@ -410,12 +410,12 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
                 rebecs[r]->deadline[k] != MAX_TIME) isolated = false;
         }
         for (int k = 0; isolated && k < count; ++k) {
-            int message = (unsigned char)rebecs[r]->messageQueue[k];
+            int message = rebecs[r]->messageQueue[k];
             for (const auto& row : localSvi) {
                 if (row[0] != r || row[1] != message || row[2] == 0) continue;
                 bool conflictingPeer = false;
                 for (int other = 0; other < count; ++other)
-                    if (other != k && (unsigned char)rebecs[r]->messageQueue[other] == row[2])
+                    if (other != k && rebecs[r]->messageQueue[other] == row[2])
                         conflictingPeer = true;
                 if (!conflictingPeer) continue;
                 const int argument = AbstractActor::readMessageInt(rebecs[r]->paramQueue[k]);
@@ -445,7 +445,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
         rebecs[r]->executionTime[0] == execTime && rebecs[r]->deadline[0] == MAX_TIME &&
         rebecs[r]->maxParamLength == INT_SIZE && getNumberOfAlternatives(r, execTime) == 1 &&
         rebecs[r]->messageQueue[1] == 0) {
-        int message = (unsigned char)rebecs[r]->messageQueue[0];
+        int message = rebecs[r]->messageQueue[0];
         for (const auto& guard : condGuards) {
             if (r != guard[0] || message != guard[1]) continue;
             const int argument = AbstractActor::readMessageInt(rebecs[r]->paramQueue[0]);
@@ -471,7 +471,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     if (!areAllActiveAlternativesSafe(r, execTime)) return choices;
 #end
     int count = getNumberOfAlternatives(r, execTime);
-    int id = (unsigned char)rebecs[r]->messageQueue[0];
+    int id = rebecs[r]->messageQueue[0];
 #if($ariaPropertyFilterEnabled && $tokenQueueCertified)
     PorCandidate c = {r, id, "nullary_queue_closure", {}};
 #else
@@ -479,7 +479,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
 #end
     for (int k = 0; k < count; k++) {
         c.alternatives.push_back(k);
-        if ((unsigned char)rebecs[r]->messageQueue[k] != id) c.messageId = 0;
+        if (rebecs[r]->messageQueue[k] != id) c.messageId = 0;
     }
     if (c.messageId == 0) c.proof = "unsplit_actor_union";
     choices.push_back(c);
@@ -542,7 +542,7 @@ bool TimedModelChecker::isPorSuccessorAllowed(bool candidateIsFull) {
 bool TimedModelChecker::areAllActiveAlternativesSafe(int r, TIME_TYPE execTime) {
     int alternatives = getNumberOfAlternatives(r, execTime);
     for (int k = 0; k < alternatives; k++) {
-        int messageId = (unsigned char)rebecs[r]->messageQueue[k];
+        int messageId = rebecs[r]->messageQueue[k];
         if (!areActiveActionsSafe(NULL, r, messageId)) return false;
     }
     return true;
@@ -665,7 +665,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #ifdef POR_DIAGNOSTICS
         cerr << "POR_STATE state=" << current.state->stateID << endl;
         for (int d = 0; d < REBEC_COUNT; d++) {
-            int head = (unsigned char)rebecs[d]->messageQueue[0];
+            int head = rebecs[d]->messageQueue[0];
             TIME_TYPE ready = head ? max(rebecs[d]->getNow(), rebecs[d]->executionTime[0]) : currentTime;
             const char* status = !head ? "empty" : ready > currentTime ? "future"
                 : rebecs[d]->getPriority() != highestPriority ? "priority" : "eligible";
@@ -709,7 +709,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                 if (!propertyCandidateAllowed) {
                     propertyCandidateAllowed = !candidate.alternatives.empty();
                     for (size_t pi = 0; pi < candidate.alternatives.size(); ++pi) {
-                        int pm = (unsigned char)rebecs[r]->messageQueue[candidate.alternatives[pi]];
+                        int pm = rebecs[r]->messageQueue[candidate.alternatives[pi]];
                         if (pm <= 0 || pm >= $maxMsgIdPlusOne || !propertyInvisible[r][pm]) propertyCandidateAllowed = false;
                     }
                 }
@@ -750,7 +750,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                         cerr << "POR_ALTERNATIVE state=" << current.state->stateID
                              << " phase=trial actor=" << rebecs[r]->getName()
                              << " alternative=" << alternativesCounter
-                             << " msg=" << (int)(unsigned char)rebecs[r]->messageQueue[0]
+                             << " msg=" << (int)rebecs[r]->messageQueue[0]
                              << " action=" << rebecs[r]->activeAction() << endl;
 #endif
                         nonDetTrans = executeRebec(r);
@@ -842,7 +842,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                     cerr << "POR_ALTERNATIVE state=" << current.state->stateID
                          << " phase=full actor=" << rebecs[r]->getName()
                          << " alternative=" << alternativesCounter
-                         << " msg=" << (int)(unsigned char)rebecs[r]->messageQueue[0]
+                         << " msg=" << (int)rebecs[r]->messageQueue[0]
                          << " action=" << rebecs[r]->activeAction() << endl;
 #endif
 	            	nonDetTrans = executeRebec(r);

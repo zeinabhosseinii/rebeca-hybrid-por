@@ -230,11 +230,13 @@ void ${reactiveClassName}Actor::marshalActorToArray(byte* array) {
     int i,j, marshalIndex = 0;
 
 	for (i = (shift ? 1 : 0); i < maxQueueLength; i++) {
-        array[marshalIndex++] = messageQueue[i];
+        writeMessageId(array + marshalIndex, messageQueue[i]);
+        marshalIndex += MessageIdBytes;
     }
 
     if (shift) {
-        array[marshalIndex++] = 0;
+        writeMessageId(array + marshalIndex, 0);
+        marshalIndex += MessageIdBytes;
     }
     
 #if ($fileGeneratorProperties && $fileGeneratorProperties.isAriaReduction())
@@ -252,7 +254,7 @@ void ${reactiveClassName}Actor::marshalActorToArray(byte* array) {
 	if(maxParamLength != 0) {
         for (i = (shift ? 1 : 0); i < maxQueueLength; i++) {
 #if ($fileGeneratorProperties && $fileGeneratorProperties.isAriaReduction() && $_dpSet && !$_dpSet.isEmpty())
-            switch ((unsigned char)messageQueue[i]) {
+            switch (messageQueue[i]) {
     #foreach($_dpName in $_dpSet)
                 case $_dpName.toUpperCase():
                     memset(&array[marshalIndex], 0, maxParamLength);
@@ -294,7 +296,8 @@ void ${reactiveClassName}Actor::unmarshalActorFromArray(byte* array) {
     shift = 0;
 
 	for (i = 0; i < maxQueueLength; i++) {
-        messageQueue[i] = array[index++];
+        messageQueue[i] = readMessageId(array + index);
+        index += MessageIdBytes;
     }
 	
 	for (i = 0; i < maxQueueLength; i++) {
@@ -414,8 +417,7 @@ long ${reactiveClassName}Actor::methodSelectorAndExecutor() {
         #putParameters($methodDeclaration.getFormalParameters() true)
   	  ){
         queueTail = 0;
-        enqueue(messageQueue, $methodDeclaration.getName().toUpperCase());
-        enqueue(senderQueue, senderId);
+        enqueueMessage($methodDeclaration.getName().toUpperCase(), senderId);
 
         if (maxParamLength != 0) {
             int index = 0;
@@ -488,7 +490,7 @@ void ${reactiveClassName}Actor::marshalVariablesToArrayWithPerm(byte* array, byt
     #end
 }
 
-void ${reactiveClassName}Actor::marshalParamsWithPerm(byte* output, byte* params, byte msgType, byte* perm) {
+void ${reactiveClassName}Actor::marshalParamsWithPerm(byte* output, byte* params, MessageId msgType, byte* perm) {
     if (maxParamLength > 0) memcpy(output, params, maxParamLength);
     switch (msgType) {
     #foreach($methodDeclaration in $reactiveClassDeclaration.getMsgsrvs())

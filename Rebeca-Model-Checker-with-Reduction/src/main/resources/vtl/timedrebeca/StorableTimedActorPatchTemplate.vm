@@ -161,7 +161,7 @@
 	    if (maxParamLength > 0) {
 	        for (i = qStart; i < maxQueueLength; i++) {
 	            marshalParamsWithPerm(&tempParams[(i - qStart) * maxParamLength], paramQueue[i],
-	                                  (messageQueue[i] ? messageQueue[i] : (byte)0), perm);
+	                                  messageQueue[i], perm);
 	        }
 	    }
 
@@ -179,7 +179,7 @@
 	            if (!messageQueue[prev]) break;
 	            if (executionTime[prev] != executionTime[key]) break;
 	            bool prevGreater = false;
-	            if ((unsigned char)messageQueue[prev] > (unsigned char)messageQueue[key]) {
+	            if (messageQueue[prev] > messageQueue[key]) {
 	                prevGreater = true;
 	            } else if (messageQueue[prev] == messageQueue[key]) {
 	                bool paramsEqual = true;
@@ -205,8 +205,14 @@
 	    }
 
 	    // Original layout: [msgQ(sorted) | sQ(sorted,permuted) | paramQ(sorted,permuted) | stateVars(permuted)]
-	    for (i = qStart; i < maxQueueLength; i++) array[marshalIndex++] = messageQueue[sortedIdx[i]];
-	    if (shift) array[marshalIndex++] = 0;
+	    for (i = qStart; i < maxQueueLength; i++) {
+	        writeMessageId(array + marshalIndex, messageQueue[sortedIdx[i]]);
+	        marshalIndex += MessageIdBytes;
+	    }
+	    if (shift) {
+	        writeMessageId(array + marshalIndex, 0);
+	        marshalIndex += MessageIdBytes;
+	    }
 
 	    for (i = qStart; i < maxQueueLength; i++)
 	        array[marshalIndex++] = (messageQueue[sortedIdx[i]] ? perm[(unsigned char)senderQueue[sortedIdx[i]]] : (byte)0);

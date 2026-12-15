@@ -622,7 +622,7 @@ public class CoreRebecaFileGenerator extends AbstractFileGenerator {
 			}
 
 			stateSize += reactiveClassDeclaration.getQueueSize()
-					* (2 + getMaximumParametersSize(reactiveClassDeclaration));
+					* (Integer.BYTES + 1 + getMaximumParametersSize(reactiveClassDeclaration));
 
 		} catch (TypeAnalysisException e) {
 			e.printStackTrace();

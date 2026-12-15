@@ -22,7 +22,7 @@ public class TimedMethodBodyConvertor extends CoreRebecaMethodBodyConvertor {
 			MethodDeclaration methodDeclaration) throws StatementTranslationException {
 		String result = super.convertConstructorBody(reactiveClassDeclaration, methodDeclaration);
 		result = result.substring(0, result.length() - ("return 0;" + NEW_LINE).length());
-		result += "queueTail = 0;" + NEW_LINE + TAB + TAB + "while(messageQueue[queueTail]) {applyPolicy(false);queueTail++;}" + 
+		result += "queueTail = 0;" + NEW_LINE + TAB + TAB + "while(queueTail < maxQueueLength && messageQueue[queueTail]) {applyPolicy(false);queueTail++;}" +
 				NEW_LINE + TAB + TAB + "return 0;" + NEW_LINE;
 		return result;
 	}
