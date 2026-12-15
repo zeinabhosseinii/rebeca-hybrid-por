@@ -1,5 +1,7 @@
 package org.rebecalang.rmc.corerebeca.translator;
 
+import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Literal;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Statement;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.UnaryExpression;
 import org.rebecalang.rmc.AbstractStatementTranslator;
@@ -22,7 +24,19 @@ public class UnaryExpressionTranslator extends AbstractStatementTranslator {
 	public String translate(Statement statement, String tab)
 			throws StatementTranslationException {
 		UnaryExpression uExpression = (UnaryExpression) statement;
-		return "(" + uExpression.getOperator() + statementTranslatorContainer.translate(uExpression.getExpression(), "") + ")";
+		String operand = statementTranslatorContainer.translate(uExpression.getExpression(), "");
+		String operator = uExpression.getOperator();
+		if ("-".equals(operator) && uExpression.getExpression() instanceof Literal
+				&& "2147483648".equals(operand))
+			return tab + "(-2147483647 - 1)";
+		if (uExpression.getExpression().getType() == CoreRebecaTypeSystem.INT_TYPE) {
+			switch (operator) {
+			case "-": return tab + "ariaCheckedInt({0, " + operand + "}, AriaIntOp::subtract)";
+			case "++": return tab + "ariaUpdateInt({ariaIntTarget(" + operand + "), 1}, AriaIntOp::add)";
+			case "--": return tab + "ariaUpdateInt({ariaIntTarget(" + operand + "), 1}, AriaIntOp::subtract)";
+			}
+		}
+		return tab + "(" + operator + operand + ")";
 	}
 
 }

@@ -62,6 +62,9 @@ void CoreRebecaModelChecker::doModelChecking(string userSelectedPropertyName, st
     } catch (IntOverflowException &e) {
         exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
             INT_OVERFLOW, e.getMessage(), e.getCausedBy());
+    } catch (InvalidIntOperationException &e) {
+        exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
+            INVALID_INT_OPERATION, e.getMessage(), e.getCausedBy());
     } catch (AssertionFailedException &e) {
     	exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
 	    	ASSERTION_FAILED, e.getMessage(), e.getCausedBy());

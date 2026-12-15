@@ -286,6 +286,9 @@ void CoreRebecaModelChecker::doDFSModelChecking(string userSelectedPropertyName,
             } catch (IntOverflowException &e) {
                 e.setCausedBy(rebecs[r]);
                 throw;
+            } catch (InvalidIntOperationException &e) {
+                e.setCausedBy(rebecs[r]);
+                throw;
             } catch (QueueOverflowException &e) {
     			e.setCausedBy(rebecs[r]);
     			throw e;
@@ -552,6 +555,7 @@ void CoreRebecaModelChecker::printCounterExample(int result, const AbstractActor
 			case DEADLOCK: terminationStateName = "deadlock"; break; 
 			case QUEUE_OVERFLOW: terminationStateName = "queue overflow"; break; 
 			case INT_OVERFLOW: terminationStateName = "integer overflow"; break;
+			case INVALID_INT_OPERATION: terminationStateName = "invalid integer operation"; break;
 		}
 		exportTransition(to_string(localStack[parent].state->stateID), terminationStateName, sender, rebecName, action, out);
 		out << "<state id=\"" << terminationStateName << "\" atomicpropositions=\"" << terminationStateName << "\">" << endl << "</state>" << endl;

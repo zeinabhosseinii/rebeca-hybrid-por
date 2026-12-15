@@ -318,17 +318,18 @@ class CheckedHandler(NamedTuple):
 
 
 def verify_checked_int_add(directory):
-    parameters, body = method((directory / "Types.h").read_text(), "ariaCheckedIntAdd")
+    source = (directory / "Types.h").read_text()
+    parameters, body = method(source, "constexpr int ariaCheckedIntAdd")
     same_tokens(parameters, "AriaIntAddOperands operands", "checked int addition operands")
     same_tokens(body, """
-        static_assert(std::numeric_limits<int>::min() == (-2147483647 - 1) &&
-                      std::numeric_limits<int>::max() == 2147483647,
-                      "Rebeca int requires signed 32-bit int");
-        const std::int64_t sum = static_cast<std::int64_t>(operands.left) + operands.right;
-        if (sum < std::numeric_limits<int>::min() || sum > std::numeric_limits<int>::max())
-            throw IntOverflowException();
-        return static_cast<int>(sum);
+        return ariaNarrowInt(static_cast<std::int64_t>(operands.left) + operands.right,
+                             "Signed 32-bit integer addition overflow");
     """, "checked int addition")
+    _, narrow = method(source, "constexpr int ariaNarrowInt")
+    same_tokens(narrow, """
+        return value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()
+            ? throw IntOverflowException(message) : static_cast<int>(value);
+    """, "checked int narrowing")
 
 
 def verify(directory, actor, handler, ast):

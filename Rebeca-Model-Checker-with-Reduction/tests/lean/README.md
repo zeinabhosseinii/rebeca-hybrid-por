@@ -966,3 +966,29 @@ operations and end-to-end refinement of arbitrary emitted C++ open.
 ```sh
 python3 tests/check_native_int_overflow.py --output /path/to/audit
 ```
+
+### Checked integer operations
+
+The same runtime now checks subtraction, multiplication, division,
+remainder, shifts, integer negation and increment/decrement. Compound
+integer assignments save the destination and old value once and write
+the result only after the checked calculation succeeds. Prefix returns
+the new value, postfix returns the old one. Division and remainder
+truncate the quotient toward zero. Signed right shift rounds toward
+negative infinity. Left shift is checked multiplication by a power of
+two. Zero divisors and shift counts outside 0 through 31 report
+`invalid integer operation`. Bitwise operations and comparisons do
+not use an arithmetic overflow check.
+
+`NativeCheckedIntOps.lean` proves the wide results fit the 64-bit
+intermediate, the exact checked result or fault for all pairs of
+signed 32-bit operands, prefix/postfix update semantics, and
+composition for nested arithmetic expressions. The native diagnostic
+checks the emitted helper bodies and runs the generated C++ under
+UBSan. The current proof does not connect every generated C++ handler
+to that expression semantics or establish all concrete buffer bounds.
+
+For example, a model that stores `2147483648.0` in a `float` field and
+then evaluates an explicit `(int)` cast is accepted. UBSan reports
+an out-of-range conversion from the generated cast. The checked
+signed integer operator proofs do not model floating-point casts.

@@ -91,6 +91,7 @@ void TimedModelChecker::printCounterExample(int result, AbstractActor* causedBy)
 			case DEADLOCK: terminationStateName = "deadlock"; break; 
 			case QUEUE_OVERFLOW: terminationStateName = "queue overflow"; break;
 			case INT_OVERFLOW: terminationStateName = "integer overflow"; break;
+			case INVALID_INT_OPERATION: terminationStateName = "invalid integer operation"; break;
 			case DEADLINE_MISSED: terminationStateName = "deadline missed"; break; 
 		}
 		list<TimedBFSState*>::iterator last = counterExampleStates.end();
@@ -139,6 +140,9 @@ void TimedModelChecker::doModelChecking(string userSelectedPropertyName, string 
     } catch (IntOverflowException &e) {
         exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
             INT_OVERFLOW, e.getMessage(), e.getCausedBy());
+    } catch (InvalidIntOperationException &e) {
+        exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
+            INVALID_INT_OPERATION, e.getMessage(), e.getCausedBy());
     } catch (AssertionFailedException &e) {
     	exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
 	    	ASSERTION_FAILED, e.getMessage(), e.getCausedBy());

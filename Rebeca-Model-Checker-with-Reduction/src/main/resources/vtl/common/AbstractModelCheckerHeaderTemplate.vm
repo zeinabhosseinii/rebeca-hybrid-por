@@ -18,6 +18,7 @@
 \#define ASSERTION_FAILED 8
 \#define SEGMENTATION_FAULT 9
 \#define INT_OVERFLOW 11
+\#define INVALID_INT_OPERATION 12
 
 class AbstractModelChecker {
 protected:

@@ -1,6 +1,7 @@
 package org.rebecalang.rmc.corerebeca.translator;
 
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.BinaryExpression;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Expression;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Statement;
 import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
 import org.rebecalang.rmc.AbstractStatementTranslator;
@@ -27,11 +28,35 @@ public class BinaryExpressionTranslator extends AbstractStatementTranslator {
 		String left = statementTranslatorContainer.translate(bExpression.getLeft(), "");
 		String right = statementTranslatorContainer.translate(bExpression.getRight(), "");
 		String operator = bExpression.getOperator();
-		if ("+".equals(operator) && bExpression.getType() == CoreRebecaTypeSystem.INT_TYPE) {
-			// List initialization preserves the reference order of the operands.
-			return tab + "ariaCheckedIntAdd({" + left + ", " + right + "})";
+		boolean compound = operator.length() > 1 && operator.endsWith("=");
+		String operation = checkedOperation(compound ? operator.substring(0, operator.length() - 1) : operator);
+		if (operation != null && isIntegral(bExpression.getLeft()) && isIntegral(bExpression.getRight())) {
+			// Braced operands evaluate in source order under C++11.
+			if (compound && bExpression.getLeft().getType() == CoreRebecaTypeSystem.INT_TYPE)
+				return tab + "ariaUpdateInt({ariaIntTarget(" + left + "), " + right + "}, AriaIntOp::" + operation + ")";
+			if (!compound) {
+				if ("+".equals(operator))
+					return tab + "ariaCheckedIntAdd({" + left + ", " + right + "})";
+				return tab + "ariaCheckedInt({" + left + ", " + right + "}, AriaIntOp::" + operation + ")";
+			}
 		}
 		return tab + "(" + left + operator + right + ")";
 	}
 
+	private static boolean isIntegral(Expression operand) {
+		return operand.getType() != null && operand.getType().canTypeUpCastTo(CoreRebecaTypeSystem.INT_TYPE);
+	}
+
+	private static String checkedOperation(String operator) {
+		switch (operator) {
+		case "+": return "add";
+		case "-": return "subtract";
+		case "*": return "multiply";
+		case "/": return "divide";
+		case "%": return "remainder";
+		case "<<": return "leftShift";
+		case ">>": return "rightShift";
+		default: return null;
+		}
+	}
 }

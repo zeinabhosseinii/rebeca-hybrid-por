@@ -1,5 +1,6 @@
 package org.rebecalang.rmc.corerebeca.translator;
 
+import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.PlusSubExpression;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Statement;
 import org.rebecalang.rmc.AbstractStatementTranslator;
@@ -22,6 +23,11 @@ public class PlusSubExpressionTranslator extends AbstractStatementTranslator {
 	public String translate(Statement statement, String tab)
 			throws StatementTranslationException {
 		PlusSubExpression pspExpression = (PlusSubExpression) statement;
-		return tab + "(" + statementTranslatorContainer.translate(pspExpression.getValue(), "") + pspExpression.getOperator() + ")";
+		String operand = statementTranslatorContainer.translate(pspExpression.getValue(), "");
+		String operator = pspExpression.getOperator();
+		if (pspExpression.getValue().getType() == CoreRebecaTypeSystem.INT_TYPE)
+			return tab + "ariaPostUpdateInt(" + operand + ", AriaIntOp::"
+					+ ("++".equals(operator) ? "add" : "subtract") + ")";
+		return tab + "(" + operand + operator + ")";
 	}
 }
