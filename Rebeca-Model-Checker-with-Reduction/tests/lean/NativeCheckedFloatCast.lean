@@ -10,37 +10,73 @@ inductive Value where
   | infinity
   | nan
 
-def reference : Value → Option Int
-  | .finite numerator denominator _ => AriaScalarAst.checkedInt (numerator.tdiv denominator)
+/-- Signed destinations supported by the emitted floating cast. -/
+inductive Target where
+  | byte | short | int
+
+def Target.limit : Target → Int
+  | .byte => 128
+  | .short => 32768
+  | .int => 2147483648
+
+def Target.Word : Target → Type
+  | .byte => Int8
+  | .short => Int16
+  | .int => Int32
+
+def Target.encode : (target : Target) → Int → target.Word
+  | .byte => Int8.ofInt
+  | .short => Int16.ofInt
+  | .int => Int32.ofInt
+
+def Target.decode : (target : Target) → target.Word → Int
+  | .byte => Int8.toInt
+  | .short => Int16.toInt
+  | .int => Int32.toInt
+
+theorem encode_decode (target : Target) (value : Int)
+    (lo : -target.limit ≤ value) (hi : value < target.limit) :
+    target.decode (target.encode value) = value := by
+  cases target with
+  | byte => exact Int8.toInt_ofInt_of_le lo hi
+  | short => exact Int16.toInt_ofInt_of_le lo hi
+  | int => exact Int32.toInt_ofInt_of_le lo hi
+
+def referenceFor (target : Target) : Value → Option Int
+  | .finite numerator denominator _ =>
+    let result := numerator.tdiv denominator
+    if -target.limit ≤ result ∧ result < target.limit then some result else none
   | .infinity | .nan => none
 
-/-- The comparisons in the C++ helper use exactly representable double
-    constants. Cross-multiplication uses the positive denominator. -/
-def fitsBeforeTruncation : Value → Prop
+/-- Cross-multiplication of the double comparisons by a positive
+    denominator. The integer endpoints are exactly representable. -/
+def fitsBeforeTruncation (target : Target) : Value → Prop
   | .finite numerator denominator _ =>
-    (-2147483649 : Int) * denominator < numerator ∧ numerator < 2147483648 * denominator
+    -((target.limit + 1) * denominator) < numerator ∧ numerator < target.limit * denominator
   | .infinity | .nan => False
 
-instance (value : Value) : Decidable (fitsBeforeTruncation value) := by
+instance (target : Target) (value : Value) : Decidable (fitsBeforeTruncation target value) := by
   cases value <;> unfold fitsBeforeTruncation <;> infer_instance
 
-def execute (value : Value) : Except AriaNativeCheckedIntOps.Fault Int32 :=
-  if fitsBeforeTruncation value then
+def executeFor (target : Target) (value : Value) :
+    Except AriaNativeCheckedIntOps.Fault target.Word :=
+  if fitsBeforeTruncation target value then
     match value with
-    | .finite numerator denominator _ => .ok (Int32.ofInt (numerator.tdiv denominator))
+    | .finite numerator denominator _ => .ok (target.encode (numerator.tdiv denominator))
     | .infinity | .nan => .error .overflow
   else .error .overflow
 
-def observed : Except AriaNativeCheckedIntOps.Fault Int32 → Option Int
-  | .ok value => some value.toInt
+def observedFor (target : Target) : Except AriaNativeCheckedIntOps.Fault target.Word → Option Int
+  | .ok value => some (target.decode value)
   | .error _ => none
 
-/-- Both endpoints are open. In particular a finite value just below
-    the minimum int can truncate to that minimum, so checking the
-    closed int range before truncation would reject valid operations. -/
-theorem finite_guard_exact (n d : Int) (positive : 0 < d) :
-    ((-2147483649 : Int) * d < n ∧ n < 2147483648 * d) ↔
-      (-2147483648 ≤ n.tdiv d ∧ n.tdiv d < 2147483648) := by
+theorem finite_guard_exact (target : Target) (n d : Int) (positive : 0 < d) :
+    fitsBeforeTruncation target (.finite n d positive) ↔
+      (-target.limit ≤ n.tdiv d ∧ n.tdiv d < target.limit) := by
+  have limitPositive : 0 < target.limit := by cases target <;> decide
+  have upperProduct : 0 < target.limit * d := Int.mul_pos limitPositive positive
+  have lowerProduct : 0 < (target.limit + 1) * d := Int.mul_pos (by omega) positive
+  unfold fitsBeforeTruncation
   by_cases nonnegative : 0 ≤ n
   · rw [Int.tdiv_eq_ediv_of_nonneg nonnegative]
     have lower := Int.ediv_nonneg nonnegative (Int.le_of_lt positive)
@@ -52,43 +88,48 @@ theorem finite_guard_exact (n d : Int) (positive : 0 < d) :
       rw [Int.neg_neg, Int.tdiv_eq_ediv_of_nonneg negNonnegative] at negated
       exact negated
     have upper := Int.ediv_nonneg negNonnegative (Int.le_of_lt positive)
-    have threshold : (-n) / d < 2147483649 ↔ -n < 2147483649 * d :=
+    have threshold : (-n) / d < target.limit + 1 ↔ -n < (target.limit + 1) * d :=
       Int.ediv_lt_iff_lt_mul positive
     rw [trunc]
     constructor
     · intro comparisons
-      have fits : (-n) / d < 2147483649 := threshold.mpr (by omega)
+      have fits := threshold.mpr (by omega)
       omega
     · intro result
-      have fits : -n < 2147483649 * d := threshold.mp (by omega)
+      have fits := threshold.mp (by omega)
       omega
 
-theorem execute_matches_reference (value : Value) : observed (execute value) = reference value := by
+theorem execute_for_matches_reference (target : Target) (value : Value) :
+    observedFor target (executeFor target value) = referenceFor target value := by
   cases value with
   | infinity => rfl
   | nan => rfl
   | finite n d positive =>
-    have agreement := finite_guard_exact n d positive
-    by_cases before : fitsBeforeTruncation (.finite n d positive)
+    have agreement := finite_guard_exact target n d positive
+    by_cases before : fitsBeforeTruncation target (.finite n d positive)
     · have after := agreement.mp before
-      rw [execute, if_pos before]
-      simp only [observed, reference, AriaScalarAst.checkedInt, if_pos after]
-      rw [Int32.toInt_ofInt_of_le after.1 after.2]
-    · have after : ¬ (-2147483648 ≤ n.tdiv d ∧ n.tdiv d < 2147483648) :=
+      simp [executeFor, before, observedFor, referenceFor, after,
+        encode_decode target _ after.1 after.2]
+    · have after : ¬ (-target.limit ≤ n.tdiv d ∧ n.tdiv d < target.limit) :=
         fun fits => before (agreement.mpr fits)
-      simp [execute, before, observed, reference, AriaScalarAst.checkedInt, after]
+      simp [executeFor, before, observedFor, referenceFor, after]
 
-theorem reports_overflow_iff (value : Value) :
-    execute value = .error .overflow ↔ reference value = none := by
+theorem reports_overflow_iff (target : Target) (value : Value) :
+    executeFor target value = .error .overflow ↔ referenceFor target value = none := by
+  rw [← execute_for_matches_reference]
   cases value with
-  | infinity => simp [execute, fitsBeforeTruncation, reference]
-  | nan => simp [execute, fitsBeforeTruncation, reference]
+  | infinity => simp [executeFor, fitsBeforeTruncation, observedFor]
+  | nan => simp [executeFor, fitsBeforeTruncation, observedFor]
   | finite n d positive =>
-    have agreement := execute_matches_reference (.finite n d positive)
-    rw [← agreement]
-    by_cases fits : fitsBeforeTruncation (.finite n d positive)
-    · simp [execute, fits, observed]
-    · simp [execute, fits, observed]
+    by_cases fits : fitsBeforeTruncation target (.finite n d positive) <;>
+      simp [executeFor, fits, observedFor]
+
+abbrev reference := referenceFor .int
+abbrev execute := executeFor .int
+abbrev observed := observedFor .int
+
+theorem execute_matches_reference (value : Value) : observed (execute value) = reference value :=
+  execute_for_matches_reference .int value
 
 /-- Integer operations following two conversions preserve the same
     left-to-right fault propagation and the exact successful result. -/
@@ -109,7 +150,7 @@ theorem cast_operands_agree (op : AriaNativeCheckedIntOps.Op) (left right : Valu
   rw [← execute_matches_reference left, ← execute_matches_reference right]
   have onlyOverflow (value : Value) (fault : AriaNativeCheckedIntOps.Fault)
       (err : execute value = .error fault) : fault = .overflow := by
-    cases value <;> simp_all [execute]
+    cases value <;> simp_all [execute, executeFor]
     rename_i n d positive
     split at err <;> simp_all
   cases l : execute left with
@@ -130,25 +171,95 @@ theorem cast_operands_agree (op : AriaNativeCheckedIntOps.Op) (left right : Valu
     choice tree. The result (including a failed conversion) belongs
     precisely to a leaf of that tree. -/
 theorem cast_replay_outcomes_exact
-    (tree : AriaUntimedReplay.Tree Value) (result : Option Int) :
+    (target : Target) (tree : AriaUntimedReplay.Tree Value) (result : Option Int) :
     (∃ path, (AriaNativeHandlerConformance.attempt tree path).map
-        (fun value => observed (execute value)) = some result) ↔
-      ∃ value ∈ AriaUntimedReplay.replay tree, reference value = result := by
+        (fun value => observedFor target (executeFor target value)) = some result) ↔
+      ∃ value ∈ AriaUntimedReplay.replay tree, referenceFor target value = result := by
   constructor
   · rintro ⟨path, ran⟩
     cases attempt : AriaNativeHandlerConformance.attempt tree path with
     | none => simp [attempt] at ran
     | some value =>
       have leaf := (AriaNativeHandlerConformance.attempt_outcomes_exact tree value).mp ⟨path, attempt⟩
-      exact ⟨value, leaf, by simpa [attempt, execute_matches_reference] using ran⟩
+      exact ⟨value, leaf, by simpa [attempt, execute_for_matches_reference] using ran⟩
   · rintro ⟨value, leaf, rfl⟩
     obtain ⟨path, ran⟩ := (AriaNativeHandlerConformance.attempt_outcomes_exact tree value).mpr leaf
-    exact ⟨path, by simp [ran, execute_matches_reference]⟩
+    exact ⟨path, by simp [ran, execute_for_matches_reference]⟩
+
+inductive Format where
+  | binary32 | binary64
+
+def Format.byteWidth : Format → Nat
+  | .binary32 => 4
+  | .binary64 => 8
+
+def Format.fractionWidth : Format → Nat
+  | .binary32 => 23
+  | .binary64 => 52
+
+def Format.exponentWidth : Format → Nat
+  | .binary32 => 8
+  | .binary64 => 11
+
+def Format.bias : Format → Int
+  | .binary32 => 127
+  | .binary64 => 1023
+
+def readLittleEndian : List Nat → Nat
+  | [] => 0
+  | byte :: rest => byte + 256 * readLittleEndian rest
+
+def exactDyadic (significand exponent : Int) : Value :=
+  if 0 ≤ exponent then
+    .finite (significand * 2 ^ exponent.toNat) 1 (by decide)
+  else
+    .finite significand (2 ^ (-exponent).toNat) (Int.pow_pos (by decide))
+
+/-- Interpret bytes of a little-endian IEEE parameter. Subnormal
+    significands have no implicit leading bit. -/
+def decodeParameter (format : Format) (bytes : List Nat) : Value :=
+  let word := readLittleEndian (bytes.take format.byteWidth)
+  let fractionBase := 2 ^ format.fractionWidth
+  let exponentBase := 2 ^ format.exponentWidth
+  let fraction := word % fractionBase
+  let exponent := (word / fractionBase) % exponentBase
+  let negative := word / (fractionBase * exponentBase) % 2 = 1
+  if exponent = exponentBase - 1 then
+    if fraction = 0 then .infinity else .nan
+  else
+    let significand : Int := if exponent = 0 then fraction else fractionBase + fraction
+    let power := (if exponent = 0 then 1 else (exponent : Int)) -
+      format.bias - format.fractionWidth
+    exactDyadic (if negative then -significand else significand) power
+
+open AriaLocalSviStorage AriaNativeRuntimeRefinement AriaNativeRuntimeInvariants in
+/-- Connect byte-table restoration to a checked conversion of a selected
+    floating parameter. The payload offset is supplied by the layout. -/
+theorem restored_parameter_cast_exact (target : Target) (format : Format)
+    {order : List Nat → List Nat} {before after : Table}
+    {saved : Words} {slots width index slot offset : Nat} {row : List Nat}
+    (layout : WellPacked saved slots width)
+    (stored : probe before (pack saved) (order (pack saved)) = some index)
+    (later : InternRun order (writeBytes before (pack saved) index) after)
+    (selected : saved.payloads[slot]? = some row)
+    (inPayload : offset + format.byteWidth ≤ width) :
+    let restored := restore slots width ((after index).getD [])
+    ∃ bytes, restored.payloads[slot]? = some bytes ∧
+      format.byteWidth ≤ (bytes.drop offset).length ∧
+      observedFor target (executeFor target (decodeParameter format (bytes.drop offset))) =
+        referenceFor target (decodeParameter format (row.drop offset)) := by
+  dsimp only
+  rw [intern_restores_after_any_later_stores layout stored later]
+  have rowWidth := layout.2.2.2 row (List.mem_of_getElem? selected)
+  refine ⟨row, selected, ?_, execute_for_matches_reference _ _⟩
+  rw [List.length_drop, rowWidth]
+  omega
 
 #print axioms finite_guard_exact
-#print axioms execute_matches_reference
+#print axioms execute_for_matches_reference
 #print axioms reports_overflow_iff
 #print axioms cast_operands_agree
 #print axioms cast_replay_outcomes_exact
+#print axioms restored_parameter_cast_exact
 
 end AriaNativeCheckedFloatCast

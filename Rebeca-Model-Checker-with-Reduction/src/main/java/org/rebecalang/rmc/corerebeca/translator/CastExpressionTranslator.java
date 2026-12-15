@@ -25,11 +25,15 @@ public class CastExpressionTranslator extends AbstractStatementTranslator {
 	public String translate(Statement statement, String tab)
 			throws StatementTranslationException {
 		CastExpression cExpression = (CastExpression) statement;
-		Type operandType = cExpression.getExpression().getType();
-		if (cExpression.getType() == CoreRebecaTypeSystem.INT_TYPE
-				&& (operandType == CoreRebecaTypeSystem.FLOAT_TYPE || operandType == CoreRebecaTypeSystem.DOUBLE_TYPE)) {
-			return tab + "ariaCheckedFloatingToInt("
-					+ statementTranslatorContainer.translate(cExpression.getExpression(), "") + ")";
+		Type source = cExpression.getExpression().getType();
+		Type target = cExpression.getType();
+		if (source == CoreRebecaTypeSystem.FLOAT_TYPE || source == CoreRebecaTypeSystem.DOUBLE_TYPE) {
+			if (target == CoreRebecaTypeSystem.INT_TYPE)
+				return checkedFloatingCast(cExpression, tab, "Int");
+			if (target == CoreRebecaTypeSystem.SHORT_TYPE)
+				return checkedFloatingCast(cExpression, tab, "Short");
+			if (target == CoreRebecaTypeSystem.BYTE_TYPE)
+				return checkedFloatingCast(cExpression, tab, "Byte");
 		}
 		if (cExpression.getType().canTypeUpCastTo(CoreRebecaTypeSystem.REACTIVE_CLASS_TYPE)) {
 			return tab + "(dynamic_cast<" + TypesAnalysisUtilities.getTypeName(cExpression.getType()) + ">("
@@ -39,4 +43,9 @@ public class CastExpressionTranslator extends AbstractStatementTranslator {
 				+ statementTranslatorContainer.translate(cExpression.getExpression(), "") + ")";
 	}
 
+	private String checkedFloatingCast(CastExpression expression, String tab, String destination)
+			throws StatementTranslationException {
+		return tab + "ariaCheckedFloatingTo" + destination + "("
+				+ statementTranslatorContainer.translate(expression.getExpression(), "") + ")";
+	}
 }

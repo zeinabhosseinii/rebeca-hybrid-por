@@ -988,19 +988,21 @@ checks the emitted helper bodies and runs the generated C++ under
 UBSan. The current proof does not connect every generated C++ handler
 to that expression semantics or establish all concrete buffer bounds.
 
-### Checked floating-to-int conversion and empty storage
+### Checked floating-to-integer conversion and empty storage
 
-The generator uses the checked helper for explicit casts from
-`float` or `double` to `int`. It compares against the open interval
-(-2147483649, 2147483648) before the C++ conversion. This accepts every
-value whose truncation toward zero fits, while rejecting NaN and both
-infinities. The generated ABI requires IEEE binary32 and binary64.
+The generator checks explicit casts from `float` or `double` to
+`byte`, `short`, or `int`. The helper compares against the
+destination's minimum minus one and maximum plus one using open
+bounds. This admits finite values whose truncation toward zero fits.
+NaN, both infinities, and finite results outside the destination range
+raise the integer overflow report. The generated ABI uses signed
+8-bit byte, signed 16-bit short, signed 32-bit int, and IEEE binary32
+and binary64.
 
-`NativeCheckedFloatCast.lean` proves the guard is equivalent to
-representability after truncation, for every finite value represented
-as an exact quotient. It also proves fault agreement for nonfinite
-values, composition with checked integer operations, and exact results
-when a modeled choice tree supplies the cast operand.
+`NativeCheckedFloatCast.lean` proves exact truncation and fault
+agreement for all three widths. It also composes the conversion with
+choice replay and an IEEE little-endian parameter decoded from a
+restored queue row, given the saved row and an in-bounds field offset.
 
 `NativeEmptyStorage.lean` proves usable address bounds for the physical
 sentinel of an empty logical range. A zero-capacity queue is still
@@ -1014,7 +1016,9 @@ python3 tests/check_native_initial_deadlock.py --output /path/to/queue-audit
 ```
 
 The native proofs still need a complete link from generated handlers
-and buffers to the modeled operations. For example, the current
-translator accepts a float-to-short cast of 32768.0, and UBSan reports
-the out-of-range conversion. The int cast check covers a different
-destination type.
+and memory buffers to the modeled operations. The one-byte native
+message column also collides with the empty marker at handler ID 256.
+A generated FTTS model that schedules this handler reports deadlock
+even though the handler's first statement is `assertion(false)`.
+`message_id_256_collides_with_empty` captures the representation
+failure on the tested ABI.

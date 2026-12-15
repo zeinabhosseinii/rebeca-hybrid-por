@@ -86,15 +86,36 @@ constexpr int ariaCheckedIntAdd(AriaIntAddOperands operands) {
 }
 
 // Float-to-double promotion is exact. The open bounds accept a
-// fractional part precisely when truncation toward zero fits in int.
+// fractional part precisely when truncation toward zero fits.
 static_assert(std::numeric_limits<float>::is_iec559 && std::numeric_limits<float>::digits == 24 &&
               std::numeric_limits<double>::is_iec559 && std::numeric_limits<double>::digits == 53,
               "Rebeca floating casts require IEEE binary32 and binary64");
 
+static_assert(std::numeric_limits<short>::min() == -32768 &&
+              std::numeric_limits<short>::max() == 32767,
+              "Rebeca short requires signed 16-bit short");
+static_assert(std::numeric_limits<byte>::min() == -128 &&
+              std::numeric_limits<byte>::max() == 127,
+              "Rebeca byte requires signed 8-bit char");
+
+template <typename Target>
+constexpr Target ariaCheckedFloatingTo(double value, const char* message) {
+    return value > static_cast<double>(std::numeric_limits<Target>::min()) - 1.0 &&
+           value < static_cast<double>(std::numeric_limits<Target>::max()) + 1.0
+        ? static_cast<Target>(value)
+        : throw IntOverflowException(message);
+}
+
 constexpr int ariaCheckedFloatingToInt(double value) {
-    return value > -2147483649.0 && value < 2147483648.0
-        ? static_cast<int>(value)
-        : throw IntOverflowException("Floating-point to int conversion out of range");
+    return ariaCheckedFloatingTo<int>(value, "Floating-point to int conversion out of range");
+}
+
+constexpr short ariaCheckedFloatingToShort(double value) {
+    return ariaCheckedFloatingTo<short>(value, "Floating-point to short conversion out of range");
+}
+
+constexpr byte ariaCheckedFloatingToByte(double value) {
+    return ariaCheckedFloatingTo<byte>(value, "Floating-point to byte conversion out of range");
 }
 
 class InvalidIntOperationException : public Exception {

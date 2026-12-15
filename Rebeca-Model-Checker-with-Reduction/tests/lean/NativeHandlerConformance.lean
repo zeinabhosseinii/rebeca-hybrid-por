@@ -286,6 +286,19 @@ theorem signed_boundary_rejected :
     let expr : AriaScalarAst.Expr := .add (.literal 2147483647) (.literal 1)
     expr.evaluate (fun _ => 0) (fun _ => 0) = [none] := by decide
 
+/-- The low eight bits used in the current native message column. -/
+def storedMessageId (id : Nat) : UInt8 := UInt8.ofNat id
+
+theorem bounded_message_id_preserved {id : Nat} (fits : id < 256) :
+    (storedMessageId id).toNat = id := by
+  simp [storedMessageId, Nat.mod_eq_of_lt fits]
+
+/-- An accepted source handler at ID 256 collides with the empty
+    marker on the tested native ABI. -/
+theorem message_id_256_collides_with_empty :
+    storedMessageId 256 = storedMessageId 0 ∧ (256 : Nat) ≠ 0 := by
+  decide
+
 #print axioms inherited_payload_access
 #print axioms checked_field_codec_segments
 #print axioms AriaNativeHandlerConformance.attempt_follows_visit
