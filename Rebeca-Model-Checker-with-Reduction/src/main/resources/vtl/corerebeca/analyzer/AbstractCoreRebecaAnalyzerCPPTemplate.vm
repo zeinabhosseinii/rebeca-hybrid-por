@@ -22,7 +22,7 @@ void AbstractCoreRebecaAnalyzer::marshalRebecs(long* node) {
 	}
 }
 
-State* AbstractCoreRebecaAnalyzer::storeRecentlyCreatedState (byte &result, short int claim, short int fairnessCounter) {
+State* AbstractCoreRebecaAnalyzer::storeRecentlyCreatedState (byte &result, short int claim, int fairnessCounter) {
 
     numberOfTransitions++;
     State *st;
@@ -117,7 +117,7 @@ State* AbstractCoreRebecaAnalyzer::storeRecentlyCreatedState (byte &result, shor
 
 void AbstractCoreRebecaAnalyzer::instantiationPart() {
 	vector<AbstractActor*>* referenceToRebecs = new vector<AbstractActor*>();
-	byte maxRebecID = 0;
+	ActorId maxRebecID = 0;
     #foreach($instance in $mainDefinition.getMainRebecDefinition())
     	#set($type = $instance.getType().getTypeName())
     	#set($maxQueueLength = $sizes.get($type).first)
@@ -139,7 +139,7 @@ void AbstractCoreRebecaAnalyzer::instantiationPart() {
 	#set($counter = 0)
     #foreach($instance in $mainDefinition.getMainRebecDefinition())
     	#set($type = $instance.getType().getTypeName())
-    	_ref_${instance.getName()}->known = new byte[MAX_KNOWN];
+    _ref_${instance.getName()}->known = new ActorId[MAX_KNOWN];
     	#set($counter2 = 1)
     	_ref_${instance.getName()}->known[0] = _ref_${instance.getName()}->myID;
     	#foreach($expression in $instance.getBindings()) _ref_${instance.getName()}->known[$counter2] = $translator.translate($expression, "")->myID;

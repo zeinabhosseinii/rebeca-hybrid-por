@@ -155,14 +155,14 @@ def extract(root):
     ])
     check_sequence(after(reactive, "Actor::marshalActorToArray("), [
         "writeMessageId(array + marshalIndex, messageQueue[i]);",
-        "array[marshalIndex++] = senderQueue[i];",
+        "writeActorId(array + marshalIndex, senderQueue[i]);",
         "array[marshalIndex++] = paramQueue[i][j];",
         "marshalVariablesToArray(&array[marshalIndex]);",
     ])
     check_sequence(after(reactive, "Actor::unmarshalActorFromArray("), [
         "shift = 0;",
         "messageQueue[i] = readMessageId(array + index);",
-        "senderQueue[i] = array[index++];",
+        "senderQueue[i] = readActorId(array + index);",
         "paramQueue[i][j] = array[index++];",
         "unmarshalVariablesFromArray(&array[index]);",
     ])

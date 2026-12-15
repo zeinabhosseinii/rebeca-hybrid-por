@@ -301,10 +301,12 @@ public class TimedRebecaFileGenerator extends CoreRebecaFileGenerator {
 	protected int getStateSize(BaseClassDeclaration baseClassDeclaration) {
 		try {
 			//In case of TTS four extra bytes are required to store program-counter of msgsrv
-			return super.getStateSize(baseClassDeclaration) + 
-					(((TimedRebecaFileGeneratorProperties)fileGeneratorProperties).isTTS() ? 
-					TypesAnalysisUtilities.getInstance().getTypeSize(CoreRebecaTypeSystem.INT_TYPE) : 
-					0);
+			int programCounterBytes = ((TimedRebecaFileGeneratorProperties) fileGeneratorProperties).isTTS()
+					? TypesAnalysisUtilities.getInstance().getTypeSize(CoreRebecaTypeSystem.INT_TYPE) : 0;
+			return Math.addExact(super.getStateSize(baseClassDeclaration), programCounterBytes);
+		} catch (ArithmeticException e) {
+			throw new IllegalArgumentException("State snapshot exceeds the integer byte range for "
+					+ baseClassDeclaration.getName(), e);
 		} catch (TypeAnalysisException e) {
 			e.printStackTrace();
 		}

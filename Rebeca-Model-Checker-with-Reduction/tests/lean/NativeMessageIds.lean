@@ -60,44 +60,55 @@ theorem message_column_roundtrip (messages : List Nat)
     rw [decode_encode id (fits id List.mem_cons_self), ih (fun x member =>
       fits x (List.mem_cons_of_mem _ member))]
 
-/-- Replace the former one-byte message column. Sender, payload and
-    state columns keep their reference order. -/
+/-- Both ID columns precede the payload rows and actor-local fields. -/
 def widePack (w : Words) : List Nat :=
-  messageBytes w.messages ++ (pack w).drop w.messages.length
+  messageBytes w.messages ++ (messageBytes w.senders ++ (encodeRows w.payloads ++ w.store))
 
 def wideRestore (slots width : Nat) (bytes : List Nat) : Words :=
   let messageColumn := bytes.take (slots * 4)
-  let rest := bytes.drop (slots * 4)
-  let words := restore slots width (List.replicate slots 0 ++ rest)
-  { words with messages := messageIds slots messageColumn }
+  let afterMessages := bytes.drop (slots * 4)
+  let senderColumn := afterMessages.take (slots * 4)
+  let rest := afterMessages.drop (slots * 4)
+  let padding := List.replicate slots 0
+  let words := restore slots width (padding ++ padding ++ rest)
+  { words with messages := messageIds slots messageColumn, senders := messageIds slots senderColumn }
 
 theorem wide_snapshot_roundtrip (w : Words) {slots width : Nat}
-    (layout : WellPacked w slots width) (fits : ∀ id ∈ w.messages, id < 4294967296) :
+    (layout : WellPacked w slots width)
+    (fits : ∀ id ∈ w.messages, id < 4294967296)
+    (senderFits : ∀ id ∈ w.senders, id < 4294967296) :
     wideRestore slots width (widePack w) = w := by
-  have columnLength : (messageBytes w.messages).length = slots * 4 :=
-    (message_bytes_length w.messages).trans (congrArg (· * 4) layout.1)
-  have row := message_column_roundtrip w.messages fits
-  rw [layout.1] at row
-  let withoutIds : Words := {w with messages := List.replicate slots 0}
-  have payload := stored_words_roundtrip withoutIds slots width (by simp [withoutIds])
-    layout.2.1 layout.2.2.1 layout.2.2.2
-  have combined : List.replicate slots 0 ++ (pack w).drop w.messages.length = pack withoutIds := by
-    simp [pack, List.append_assoc, withoutIds]
-  simp only [wideRestore, widePack]
-  rw [← columnLength, List.take_left, List.drop_left, combined, payload, row]
+  have messageLength := (message_bytes_length w.messages).trans (congrArg (· * 4) layout.1)
+  have senderLength := (message_bytes_length w.senders).trans (congrArg (· * 4) layout.2.1)
+  have messages := message_column_roundtrip w.messages fits
+  have senders := message_column_roundtrip w.senders senderFits
+  rw [layout.1] at messages
+  rw [layout.2.1] at senders
+  let padding := List.replicate slots 0
+  let withoutIds : Words := {w with messages := padding, senders := padding}
+  have payload := stored_words_roundtrip withoutIds slots width (by simp [withoutIds, padding])
+    (by simp [withoutIds, padding]) layout.2.2.1 layout.2.2.2
+  unfold wideRestore widePack
+  simp only [← messageLength, List.take_left, List.drop_left]
+  rw [messageLength, ← senderLength, List.take_left, List.drop_left]
+  have combined : List.replicate slots 0 ++ List.replicate slots 0 ++
+      (encodeRows w.payloads ++ w.store) = pack withoutIds := by
+    simp [pack, withoutIds, padding, List.append_assoc]
+  rw [combined, payload, messages, senders]
 
 theorem restored_dispatch_id
     {order : List Nat → List Nat} {before after : Table}
     {w : Words} {slots width index slot id : Nat}
     (layout : WellPacked w slots width)
     (fits : ∀ msg ∈ w.messages, msg < 4294967296)
+    (senderFits : ∀ id ∈ w.senders, id < 4294967296)
     (interned : probe before (widePack w) (order (widePack w)) = some index)
     (later : InternRun order (writeBytes before (widePack w) index) after)
     (selected : w.messages[slot]? = some id) :
     (AriaScalarSnapshot.promote slot
       (wideRestore slots width ((after index).getD [])).messages).head? = some id := by
   have saved := (save_reads_exact_bytes (probe_hit interned)).1
-  rw [run_preserves_bytes later saved, Option.getD_some, wide_snapshot_roundtrip w layout fits]
+  rw [run_preserves_bytes later saved, Option.getD_some, wide_snapshot_roundtrip w layout fits senderFits]
   exact AriaScalarSnapshot.promoted_head slot w.messages id selected
 
 /-- The generated switch tests the restored head. The sentinel cannot
@@ -108,6 +119,7 @@ theorem restored_dispatch_uses_same_handler
     {w : Words} {slots width index slot id : Nat} {handler : Handler}
     (layout : WellPacked w slots width)
     (fits : ∀ msg ∈ w.messages, msg < 4294967296)
+    (senderFits : ∀ id ∈ w.senders, id < 4294967296)
     (interned : probe before (widePack w) (order (widePack w)) = some index)
     (later : InternRun order (writeBytes before (widePack w) index) after)
     (selected : w.messages[slot]? = some id) (nonempty : id ≠ 0)
@@ -116,7 +128,7 @@ theorem restored_dispatch_uses_same_handler
       (wideRestore slots width ((after index).getD [])).messages).headD 0
     (if queued = 0 then none else handlers queued) = some handler := by
   dsimp only
-  have head := restored_dispatch_id layout fits interned later selected
+  have head := restored_dispatch_id layout fits senderFits interned later selected
   cases queue : AriaScalarSnapshot.promote slot
     (wideRestore slots width ((after index).getD [])).messages with
   | nil => simp [queue] at head
@@ -126,15 +138,52 @@ theorem restored_dispatch_uses_same_handler
 
 theorem wide_snapshot_size (w : Words) {slots width : Nat}
     (layout : WellPacked w slots width) :
-    (widePack w).length = slots * (5 + width) + w.store.length := by
+    (widePack w).length = slots * (8 + width) + w.store.length := by
   have payloadLength := rows_encoded_length width w.payloads layout.2.2.2
-  have dropIds : (pack w).drop w.messages.length = w.senders ++ encodeRows w.payloads ++ w.store := by
-    simp [pack, List.append_assoc]
-  have columnLength := message_bytes_length w.messages
-  rw [widePack, dropIds]
-  simp only [List.length_append, columnLength, payloadLength,
+  simp only [widePack, List.length_append, message_bytes_length, payloadLength,
     layout.1, layout.2.1, layout.2.2.1, Nat.mul_add]
   omega
+
+/-- No actor owns this sender ID. It denotes a model-supplied message. -/
+def initialSender : Nat := 4294967295
+
+def resolveSender {Actor : Type} (registry : List Actor) (id : Nat) : Option Actor :=
+  if id = initialSender then none else registry[id]?
+
+theorem self_and_known_lookup {Actor : Type} (registry : List Actor)
+    (id : Fin registry.length) (registryFits : registry.length ≤ initialSender) :
+    let recovered := decode (encode id.val)
+    recovered = id.val ∧ resolveSender registry recovered = some registry[id.val] := by
+  dsimp only
+  have below : id.val < initialSender := Nat.lt_of_lt_of_le id.isLt registryFits
+  have fits : id.val < 4294967296 := Nat.lt_trans below (by decide)
+  rw [decode_encode id.val fits]
+  simp [resolveSender, Nat.ne_of_lt below, List.getElem?_eq_getElem id.isLt]
+
+theorem initial_sender_roundtrip {Actor : Type} (registry : List Actor) :
+    resolveSender registry (decode (encode initialSender)) = none := by
+  rw [decode_encode initialSender (by decide)]
+  simp [resolveSender]
+
+/-- The selected sender survives the physical snapshot, table interning and
+    promotion to the head of the dispatch queue. -/
+theorem restored_dispatch_resolves_sender
+    {Actor : Type} (registry : List Actor)
+    {order : List Nat → List Nat} {before after : Table}
+    {w : Words} {slots width index slot senderId : Nat}
+    (layout : WellPacked w slots width)
+    (fits : ∀ msg ∈ w.messages, msg < 4294967296)
+    (senderFits : ∀ id ∈ w.senders, id < 4294967296)
+    (interned : probe before (widePack w) (order (widePack w)) = some index)
+    (later : InternRun order (writeBytes before (widePack w) index) after)
+    (selected : w.senders[slot]? = some senderId) :
+    ((AriaScalarSnapshot.promote slot
+      (wideRestore slots width ((after index).getD [])).senders).head?).bind
+        (resolveSender registry) = resolveSender registry senderId := by
+  have saved := (save_reads_exact_bytes (probe_hit interned)).1
+  rw [run_preserves_bytes later saved, Option.getD_some, wide_snapshot_roundtrip w layout fits senderFits]
+  rw [AriaScalarSnapshot.promoted_head slot w.senders senderId selected]
+  rfl
 
 open AriaNativeCheckedFloatCast in
 /-- Start with the widened physical snapshot, then recover an IEEE
@@ -144,6 +193,7 @@ theorem wide_restored_parameter_cast (target : Target) (format : Format)
     {w : Words} {slots width index slot offset : Nat} {row : List Nat}
     (layout : WellPacked w slots width)
     (fits : ∀ msg ∈ w.messages, msg < 4294967296)
+    (senderFits : ∀ id ∈ w.senders, id < 4294967296)
     (interned : probe before (widePack w) (order (widePack w)) = some index)
     (later : InternRun order (writeBytes before (widePack w) index) after)
     (selected : w.payloads[slot]? = some row)
@@ -155,7 +205,7 @@ theorem wide_restored_parameter_cast (target : Target) (format : Format)
         referenceFor target (decodeParameter format (row.drop offset)) := by
   dsimp only
   have saved := (save_reads_exact_bytes (probe_hit interned)).1
-  rw [run_preserves_bytes later saved, Option.getD_some, wide_snapshot_roundtrip w layout fits]
+  rw [run_preserves_bytes later saved, Option.getD_some, wide_snapshot_roundtrip w layout fits senderFits]
   have rowWidth := layout.2.2.2 row (List.mem_of_getElem? selected)
   refine ⟨row, selected, ?_, execute_for_matches_reference _ _⟩
   rw [List.length_drop, rowWidth]
@@ -166,5 +216,8 @@ theorem wide_restored_parameter_cast (target : Target) (format : Format)
 #print axioms wide_snapshot_size
 #print axioms wide_restored_parameter_cast
 #print axioms restored_dispatch_uses_same_handler
+#print axioms self_and_known_lookup
+#print axioms initial_sender_roundtrip
+#print axioms restored_dispatch_resolves_sender
 
 end AriaNativeMessageIds

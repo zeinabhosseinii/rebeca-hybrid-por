@@ -4,7 +4,7 @@
 \#include <stdio.h>
 \#include <string.h>
 
-AbstractTimedActor::AbstractTimedActor(byte myID, char* myName, int maxQueueLength, int maxParamLength, vector<AbstractActor*>& rebecsRef
+AbstractTimedActor::AbstractTimedActor(ActorId myID, char* myName, int maxQueueLength, int maxParamLength, vector<AbstractActor*>& rebecsRef
 		#ifdef DEBUG_LEVEL_2 
 			, ostream &out
 		#endif
@@ -54,7 +54,7 @@ TIME_TYPE AbstractTimedActor::getNow() {
     return this->_ref_now;
 }
 
-void AbstractTimedActor::addTimedBundles(byte senderId, TIME_TYPE executionTime, TIME_TYPE deadline) {
+void AbstractTimedActor::addTimedBundles(ActorId senderId, TIME_TYPE executionTime, TIME_TYPE deadline) {
     timeEnqueue(this->executionTime, executionTime);
     timeEnqueue(this->deadline, deadline);
     applyPolicy(senderId == myID);
@@ -71,7 +71,7 @@ void AbstractTimedActor::applyPolicy(boolean isSendToSelf) {
 			typedSwap(executionTime[cnt], executionTime[cnt - 1], TIME_TYPE)
 			typedSwap(deadline[cnt], deadline[cnt - 1], TIME_TYPE)
 			typedSwap(messageQueue[cnt], messageQueue[cnt - 1], MessageId)
-			typedSwap(senderQueue[cnt], senderQueue[cnt - 1], byte)
+			typedSwap(senderQueue[cnt], senderQueue[cnt - 1], ActorId)
 			typedSwap(paramQueue[cnt], paramQueue[cnt - 1], byte*)
 		} else {
 			break;
@@ -102,7 +102,7 @@ void AbstractTimedActor::applyPolicy(boolean isSendToSelf) {
 			typedSwap(executionTime[cnt], executionTime[cnt - 1], TIME_TYPE)
 			typedSwap(deadline[cnt], deadline[cnt - 1], TIME_TYPE)
 			typedSwap(messageQueue[cnt], messageQueue[cnt - 1], MessageId)
-			typedSwap(senderQueue[cnt], senderQueue[cnt - 1], byte)
+			typedSwap(senderQueue[cnt], senderQueue[cnt - 1], ActorId)
 			typedSwap(paramQueue[cnt], paramQueue[cnt - 1], byte*)
 			cnt--;
 		}
@@ -133,7 +133,7 @@ void AbstractTimedActor::exportQueueContentInXML(ostream &out, string tab) {
         	out << "infinity";
         else
         	out << (int) deadline[cnt];
-        out << "\" sender=\"" << rebecs[senderQueue[cnt]]->getName()<< "\">";
+        out << "\" sender=\"" << senderNameAt(cnt)<< "\">";
         exportAMessageInXML(out, tab, cnt);
         out << "</message>" << endl;
 

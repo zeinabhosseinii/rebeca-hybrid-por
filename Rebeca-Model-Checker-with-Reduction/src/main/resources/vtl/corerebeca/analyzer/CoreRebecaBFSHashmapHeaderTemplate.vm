@@ -16,7 +16,7 @@ class CoreRebecaBFSState : public BFSState<long, CoreRebecaParentReference> {
 class CoreRebecaParentReference {
 public:
 	CoreRebecaBFSState* parent;
-	byte executedRebecIndex;
+	int executedRebecIndex;
 };
 
 class CoreRebecaBFSHashmap : public BFSHashmapTemplate<CoreRebecaBFSState, CoreRebecaParentReference> {

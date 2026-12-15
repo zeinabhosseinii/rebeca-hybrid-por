@@ -44,8 +44,8 @@
 	    void unmarshalActor(TimedRebecStateIndexType state, TIME_TYPE shiftTime);
 		TimedRebecStateIndexType storeLocalState(long stateNum, TIME_TYPE& shiftTime);
 		#ifdef SYMM
-		void marshalRebecVarsToArray(byte* array, byte* perm);
-		TimedRebecStateIndexType marshalRebecVars(byte* perm, TIME_TYPE& shiftTime);
+		void marshalRebecVarsToArray(byte* array, ActorId* perm);
+		TimedRebecStateIndexType marshalRebecVars(ActorId* perm, TIME_TYPE& shiftTime);
 		TimedRebecStateIndexType storeLocalState(long stateNum, TIME_TYPE& shiftTime, AbstractTimedActor* src);
 		#[[#endif]]#
 		
@@ -152,7 +152,12 @@
 	}
 
 	#ifdef SYMM
-	void AbstractTimedActor::marshalRebecVarsToArray(byte* array, byte* perm) {
+	void AbstractTimedActor::marshalRebecVarsToArray(byte* array, ActorId* perm) {
+        const auto remapSender = [this, perm](int slot) -> ActorId {
+            if (!messageQueue[slot]) return 0;
+            ActorId sender = senderQueue[slot];
+            return sender == INITIAL_SENDER ? INITIAL_SENDER : perm[sender];
+        };
 	    int i, j, marshalIndex = 0;
 	    int qStart = (shift ? 1 : 0);
 
@@ -192,8 +197,8 @@
 	                    }
 	                }
 	                if (paramsEqual) {
-	                    byte permPrev = (messageQueue[prev] ? perm[(unsigned char)senderQueue[prev]] : (byte)0);
-	                    byte permKey  = (messageQueue[key]  ? perm[(unsigned char)senderQueue[key]]  : (byte)0);
+	                    ActorId permPrev = remapSender(prev);
+	                    ActorId permKey = remapSender(key);
 	                    if (permPrev > permKey) prevGreater = true;
 	                }
 	            }
@@ -214,9 +219,14 @@
 	        marshalIndex += MessageIdBytes;
 	    }
 
-	    for (i = qStart; i < maxQueueLength; i++)
-	        array[marshalIndex++] = (messageQueue[sortedIdx[i]] ? perm[(unsigned char)senderQueue[sortedIdx[i]]] : (byte)0);
-	    if (shift) array[marshalIndex++] = 0;
+	    for (i = qStart; i < maxQueueLength; i++) {
+	        writeActorId(array + marshalIndex, remapSender(sortedIdx[i]));
+	        marshalIndex += ActorIdBytes;
+	    }
+	    if (shift) {
+	        writeActorId(array + marshalIndex, 0);
+	        marshalIndex += ActorIdBytes;
+	    }
 
 	    if (maxParamLength != 0) {
 	        for (i = qStart; i < maxQueueLength; i++) {
@@ -235,7 +245,7 @@
 	    marshalVariablesToArrayWithPerm(&array[marshalIndex], perm);
 	}
 
-	TimedRebecStateIndexType AbstractTimedActor::marshalRebecVars(byte* perm, TIME_TYPE& shiftTime) {
+	TimedRebecStateIndexType AbstractTimedActor::marshalRebecVars(ActorId* perm, TIME_TYPE& shiftTime) {
 	    byte currentValues[ariaStorageLength(stateSize)];
 	    #ifndef __LP64__
 	        memset(currentValues, 0, stateSize);

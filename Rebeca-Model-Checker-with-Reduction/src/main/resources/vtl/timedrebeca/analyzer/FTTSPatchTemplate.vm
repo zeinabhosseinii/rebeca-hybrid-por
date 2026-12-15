@@ -586,7 +586,7 @@ void TimedModelChecker::printCounterExampleTransition(TimedBFSState* parent, Tim
 	int rebecId = child->parents.front().executedRebecIndex;
 	string label = "";
 	label = rebecs[rebecId]->activeAction();
-	string sender = rebecs[rebecs[rebecId]->senderQueue[0]]->getName();
+	string sender = rebecs[rebecId]->senderNameAt(0);
 	exportTransition(parentNode, childNode, sender, rebecs[rebecId]->getName(), label, rebecs[rebecId]->getNow(), 0, out);
 }
 void TimedModelChecker::printModelCheckingOptions() {
@@ -886,7 +886,7 @@ long TimedModelChecker::executeRebec(int rebecId) {
 
     #ifdef EXPORT_STATE_SPACE
     TIME_TYPE executionTime = rebecs[rebecId]->getNow();
-	string sender = rebecs[rebecs[rebecId]->senderQueue[0]]->getName();
+	string sender = rebecs[rebecId]->senderNameAt(0);
 #if($tokenQueueVariablePayload)
     // Capture the executed head before the handler mutates the queue.
     string payload;

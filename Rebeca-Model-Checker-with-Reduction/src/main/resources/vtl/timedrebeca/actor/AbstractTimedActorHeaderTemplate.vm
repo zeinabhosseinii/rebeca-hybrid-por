@@ -19,7 +19,7 @@ class AbstractTimedActor : virtual public AbstractActor {
 
 public:
 
-    AbstractTimedActor(byte myID, char *myName, int maxQueueLength, int maxParamQueueLength, vector<AbstractActor*>& rebecsRef
+    AbstractTimedActor(ActorId myID, char *myName, int maxQueueLength, int maxParamQueueLength, vector<AbstractActor*>& rebecsRef
 		#ifdef DEBUG_LEVEL_2 
 			, ostream &out
 		#[[#endif]]#
@@ -51,7 +51,7 @@ public:
 	
     
 protected:
-	void addTimedBundles(byte senderId, TIME_TYPE executionTime, TIME_TYPE deadline);
+    void addTimedBundles(ActorId senderId, TIME_TYPE executionTime, TIME_TYPE deadline);
 
     void timeEnqueue(TIME_TYPE *queue, TIME_TYPE value);
     virtual void applyPolicy(boolean isSendToSelf);

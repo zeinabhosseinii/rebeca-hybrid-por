@@ -43,7 +43,7 @@ public:
       	 #if ($method.isAbstract())
         		virtual
         #end
-      	  void _timed_msg_${method.getName()}(byte senderId
+    void _timed_msg_${method.getName()}(ActorId senderId
         	    #putParameters($method.getFormalParameters() true)
         	, TIME_TYPE executionTime, TIME_TYPE deadline)
         	#if ($method.isAbstract())
@@ -59,7 +59,7 @@ public:
 
 	#foreach ($methodDeclaration in $reactiveClassDeclaration.getMsgsrvs())
 		#if (!$methodDeclaration.isAbstract())
-	    void ${reactiveClassDeclaration.getName()}Actor::_timed_msg_$methodDeclaration.getName() (byte senderId
+    void ${reactiveClassDeclaration.getName()}Actor::_timed_msg_$methodDeclaration.getName() (ActorId senderId
 	        #putParameters($methodDeclaration.getFormalParameters() true), TIME_TYPE executionTime, TIME_TYPE deadline){
 	    _msg_$methodDeclaration.getName() (senderId
 	        #putParametersValues($methodDeclaration.getFormalParameters() true));

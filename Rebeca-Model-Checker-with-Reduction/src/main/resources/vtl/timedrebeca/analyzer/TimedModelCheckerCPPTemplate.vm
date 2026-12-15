@@ -52,8 +52,9 @@ void TimedModelChecker::printCounterExample(int result, AbstractActor* causedBy)
 	if (causedBy != null) {
 	    lastStateRebecName = causedBy->getName();
 	    lastStateAction = causedBy->activeAction();
-	    lastStateSender = rebecs[causedBy->senderQueue[0]]->getName();
-	    lastStateTime = rebecs[causedBy->senderQueue[0]]->getNow();
+	    lastStateSender = causedBy->senderNameAt(0);
+	    auto* timedSender = dynamic_cast<AbstractTimedActor*>(causedBy->senderAt(0));
+	    lastStateTime = timedSender ? timedSender->getNow() : rebecs[causedBy->myID]->getNow();
 	}
 	
 	list<TimedBFSState*> counterExampleStates;

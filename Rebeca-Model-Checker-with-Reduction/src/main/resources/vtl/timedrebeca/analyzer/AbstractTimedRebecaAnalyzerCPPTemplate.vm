@@ -49,7 +49,7 @@ OpenBorderNode AbstractTimedRebecaAnalyzer::storeRecentlyCreatedState (byte &res
     #ifdef SYMM
     #ifdef ON_THE_FLY
     {
-        byte perm[REBEC_COUNT];
+        ActorId perm[REBEC_COUNT];
         sort(temp.rebsIndex);
         // perm[physical] = canonical position
         for (int _i = 0; _i < REBEC_COUNT; _i++) perm[order[_i]] = _i;
@@ -154,7 +154,7 @@ void AbstractTimedRebecaAnalyzer::changeOrder(int rebecId, int alternativesCount
 		typedSwap(rebecs[rebecId]->executionTime[shiftQueue], rebecs[rebecId]->executionTime[shiftQueue - 1], TIME_TYPE)
 		typedSwap(rebecs[rebecId]->deadline[shiftQueue], rebecs[rebecId]->deadline[shiftQueue - 1], TIME_TYPE)
 		typedSwap(rebecs[rebecId]->messageQueue[shiftQueue], rebecs[rebecId]->messageQueue[shiftQueue - 1], MessageId)
-		typedSwap(rebecs[rebecId]->senderQueue[shiftQueue], rebecs[rebecId]->senderQueue[shiftQueue - 1], byte)
+		typedSwap(rebecs[rebecId]->senderQueue[shiftQueue], rebecs[rebecId]->senderQueue[shiftQueue - 1], ActorId)
 		typedSwap(rebecs[rebecId]->paramQueue[shiftQueue], rebecs[rebecId]->paramQueue[shiftQueue - 1], byte*)
 	}
 }
@@ -183,7 +183,7 @@ TIME_TYPE AbstractTimedRebecaAnalyzer::prepareWithNewState() {
 
 void AbstractTimedRebecaAnalyzer::instantiationPart() {
 	vector<AbstractActor*>* referenceToRebecs = new vector<AbstractActor*>();
-	byte maxRebecID = 0;
+	ActorId maxRebecID = 0;
     #foreach($instance in $mainDefinition.getMainRebecDefinition())
     	#set($type = $instance.getType().getTypeName())
     	#set($maxQueueLength = $sizes.get($type).first)
@@ -204,7 +204,7 @@ void AbstractTimedRebecaAnalyzer::instantiationPart() {
 	#set($counter = 0)
     #foreach($instance in $mainDefinition.getMainRebecDefinition())
     	#set($type = $instance.getType().getTypeName())
-    	_ref_${instance.getName()}->known = new byte[MAX_KNOWN];
+    _ref_${instance.getName()}->known = new ActorId[MAX_KNOWN];
     	#set($counter2 = 1)
     	_ref_${instance.getName()}->known[0] = _ref_${instance.getName()}->myID;
     	#foreach($expression in $instance.getBindings()) _ref_${instance.getName()}->known[$counter2] = $translator.translate($expression, "")->myID;
@@ -269,13 +269,13 @@ void AbstractTimedRebecaAnalyzer::exportTransition(OpenBorderNode &source, OpenB
 #ifdef SYMM
 #if($fileGeneratorProperties.isSymmetry())
 // Static symmetry data: type IDs, known-rebec table, known-rebec sizes
-const byte AbstractTimedRebecaAnalyzer::symmTypeIds[REBEC_COUNT] = {
+const int AbstractTimedRebecaAnalyzer::symmTypeIds[REBEC_COUNT] = {
     #foreach($tid in $symmTypeIds)$tid#if(!$foreach.last), #end#end
 };
 const int AbstractTimedRebecaAnalyzer::symmKRSize[REBEC_COUNT] = {
     #foreach($sz in $symmKRSize)$sz#if(!$foreach.last), #end#end
 };
-const byte AbstractTimedRebecaAnalyzer::symmKRTable[REBEC_COUNT][MAX_KNOWN] = {
+const ActorId AbstractTimedRebecaAnalyzer::symmKRTable[REBEC_COUNT][MAX_KNOWN] = {
     #foreach($row in $symmKRTable)
     { #foreach($entry in $row)$entry#if(!$foreach.last), #end#end }#if(!$foreach.last),#end
     #end
@@ -292,8 +292,8 @@ void AbstractTimedRebecaAnalyzer::sort(TimedRebecStateIndexType* sys) {
     // Only state-variable bytes are compared; this keeps the sort permutation-
     // neutral for self-messages and produces correct canonical forms.
     for (int i = 1; i < REBEC_COUNT; i++) {
-        byte tmp = order[i];
-        byte tmpType = symmTypeIds[tmp];
+        ActorId tmp = order[i];
+        int tmpType = symmTypeIds[tmp];
         int j = i;
         while (j > 0 && symmTypeIds[order[j-1]] == tmpType) {
             int ai = order[j-1];
@@ -303,7 +303,7 @@ void AbstractTimedRebecaAnalyzer::sort(TimedRebecStateIndexType* sys) {
             int sz = rebecs[ai]->getStateSize();
             // Original layout: [msgQ | sQ | paramQ | stateVars]
             // Compare only stateVars: skip msgQ+sQ+paramQ at start.
-            int queueBytes = rebecs[ai]->maxQueueLength * (MessageIdBytes + 1 + rebecs[ai]->maxParamLength);
+            int queueBytes = rebecs[ai]->maxQueueLength * (MessageIdBytes + ActorIdBytes + rebecs[ai]->maxParamLength);
             int cmpSz = sz - queueBytes;
             if (cmpSz <= 0 || memcmp(a + queueBytes, b + queueBytes, cmpSz) <= 0) break;
             order[j] = order[j-1];
@@ -313,19 +313,19 @@ void AbstractTimedRebecaAnalyzer::sort(TimedRebecStateIndexType* sys) {
     }
 }
 
-bool AbstractTimedRebecaAnalyzer::isAssigned(int r, byte* perm) {
-    return (unsigned char)perm[r] != 255;
+bool AbstractTimedRebecaAnalyzer::isAssigned(int r, ActorId* perm) {
+    return perm[r] != INITIAL_SENDER;
 }
 
-bool AbstractTimedRebecaAnalyzer::check(int i, int j, byte* perm, TimedRebecStateIndexType* sys) {
+bool AbstractTimedRebecaAnalyzer::check(int i, int j, ActorId* perm, TimedRebecStateIndexType* sys) {
     // Try to assign physical rebec j to canonical position i.
     // Uses a perm checkpoint so all assignments are undone atomically on failure.
     if (symmTypeIds[i] != symmTypeIds[j]) return false;
     if (isAssigned(i, perm) || isAssigned(j, perm)) return false;
 
     // Save checkpoint before making any assignments
-    byte savedPerm[REBEC_COUNT];
-    memcpy(savedPerm, perm, REBEC_COUNT);
+    ActorId savedPerm[REBEC_COUNT];
+    memcpy(savedPerm, perm, sizeof(savedPerm));
 
     perm[j] = i;
     perm[i] = j;
@@ -333,21 +333,21 @@ bool AbstractTimedRebecaAnalyzer::check(int i, int j, byte* perm, TimedRebecStat
     // Propagate through known-rebec chain
     int krCount = symmKRSize[i];
     for (int k = 0; k < krCount; k++) {
-        int physKR = (int)(unsigned char)symmKRTable[j][k];
-        int canKR  = (int)(unsigned char)symmKRTable[i][k];
+        int physKR = symmKRTable[j][k];
+        int canKR  = symmKRTable[i][k];
         if (physKR == canKR) continue;
         // If already consistently assigned, continue; else try to assign
         if (isAssigned(canKR, perm) || isAssigned(physKR, perm)) {
             // Check existing assignments are consistent
             if (!isAssigned(canKR, perm) || !isAssigned(physKR, perm) ||
                 perm[physKR] != canKR || perm[canKR] != physKR) {
-                memcpy(perm, savedPerm, REBEC_COUNT);
+                memcpy(perm, savedPerm, sizeof(savedPerm));
                 return false;
             }
             continue;
         }
         if (!check(canKR, physKR, perm, sys)) {
-            memcpy(perm, savedPerm, REBEC_COUNT);
+            memcpy(perm, savedPerm, sizeof(savedPerm));
             return false;
         }
     }

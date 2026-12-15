@@ -56,7 +56,7 @@ void AbstractTimedTraceGenerator::shiftQueueContentOfRebec(int rebecId) {
 	int paramLength = rebecs[rebecId]->maxParamLength;
 	for(int shiftQueue = 1; shiftQueue < queueLength; shiftQueue++) {
 		typedSwap(rebecs[rebecId]->messageQueue[shiftQueue - 1], rebecs[rebecId]->messageQueue[shiftQueue], MessageId)
-		typedSwap(rebecs[rebecId]->senderQueue[shiftQueue - 1], rebecs[rebecId]->senderQueue[shiftQueue], byte)
+		typedSwap(rebecs[rebecId]->senderQueue[shiftQueue - 1], rebecs[rebecId]->senderQueue[shiftQueue], ActorId)
 		typedSwap(rebecs[rebecId]->paramQueue[shiftQueue - 1], rebecs[rebecId]->paramQueue[shiftQueue], byte*)
 		typedSwap(rebecs[rebecId]->executionTime[shiftQueue - 1], rebecs[rebecId]->executionTime[shiftQueue], TIME_TYPE)
 		typedSwap(rebecs[rebecId]->deadline[shiftQueue - 1], rebecs[rebecId]->deadline[shiftQueue], TIME_TYPE)
@@ -154,7 +154,7 @@ void AbstractTimedTraceGenerator::generateOneTrace() {
 	    OpenBorderNode newState = storeRecentlyCreatedState(result, shift, current.state, current.stateActiveBundleNumber, rebecId);
 	    if (timeLimit == 0) {
 		    if (!(result & NEW_STATE)) {
-		    	string sender = rebecs[rebecs[rebecId]->senderQueue[0]]->getName();
+			string sender = rebecs[rebecId]->senderNameAt(0);
 		    	exportTransition(current, newState, sender, rebecs[rebecId]->getName(), actionName, rebecs[rebecId]->getNow(), shift, analysisOutputStream);
 		    	return;
 		    }
@@ -162,7 +162,7 @@ void AbstractTimedTraceGenerator::generateOneTrace() {
 	    	return;
         newState.currentTime = nextRebecTime;
 	    exportState(newState, analysisOutputStream);
-	    string sender = rebecs[rebecs[rebecId]->senderQueue[0]]->getName();
+	    string sender = rebecs[rebecId]->senderNameAt(0);
 	    exportTransition(current, newState, sender, rebecs[rebecId]->getName(), actionName, rebecs[rebecId]->getNow(), shift, analysisOutputStream);
 		shiftQueueContentOfRebec(rebecId);
 	    current = newState;

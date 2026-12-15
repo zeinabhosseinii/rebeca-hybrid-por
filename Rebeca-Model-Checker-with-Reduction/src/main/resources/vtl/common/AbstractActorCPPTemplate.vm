@@ -43,7 +43,7 @@ string to_string(int number){
 
 const byte AbstractActor::coeff[] = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, static_cast<char>(0x80)};
 
-AbstractActor::AbstractActor(byte myID, char* myName, int maxQueueLength, int maxParamLength, vector<AbstractActor*>& rebecsRef
+AbstractActor::AbstractActor(ActorId myID, char* myName, int maxQueueLength, int maxParamLength, vector<AbstractActor*>& rebecsRef
 		#ifdef DEBUG_LEVEL_2 
 			, ostream &out
 		#[[#endif]]#
@@ -61,7 +61,7 @@ AbstractActor::AbstractActor(byte myID, char* myName, int maxQueueLength, int ma
 	shift = 0;
     const int storageLength = ariaStorageLength(maxQueueLength);
     messageQueue = new MessageId[storageLength]();
-    senderQueue = new byte[storageLength]();
+    senderQueue = new ActorId[storageLength]();
     paramQueue = new byte*[storageLength]();
     if(maxParamLength != 0)
         for (int i = 0; i < maxQueueLength; i++) {
@@ -79,7 +79,17 @@ char* AbstractActor::activeAction() const {
 	return messageNames[messageQueue[0]];
 }
 
-void AbstractActor::enqueueMessage(MessageId message, byte sender) {
+AbstractActor* AbstractActor::senderAt(int slot) const {
+    ActorId sender = senderQueue[slot];
+    return sender == INITIAL_SENDER ? nullptr : rebecs[sender];
+}
+
+const char* AbstractActor::senderNameAt(int slot) const {
+    AbstractActor* sender = senderAt(slot);
+    return sender ? sender->getName() : "initial";
+}
+
+void AbstractActor::enqueueMessage(MessageId message, ActorId sender) {
     if (maxQueueLength > 0) {
         while (queueTail < maxQueueLength - 1 && messageQueue[queueTail]) {
             queueTail++;
@@ -133,10 +143,10 @@ void AbstractActor::preMessageExecutionInitialization() {
 #applyPatch($patches 'AdditionalBodies' '')
 
 #ifdef SYMM
-void AbstractActor::marshalVariablesToArrayWithPerm(byte* array, byte* perm) {
+void AbstractActor::marshalVariablesToArrayWithPerm(byte* array, ActorId* perm) {
     marshalVariablesToArray(array);
 }
-void AbstractActor::marshalParamsWithPerm(byte* output, byte* params, MessageId msgType, byte* perm) {
+void AbstractActor::marshalParamsWithPerm(byte* output, byte* params, MessageId msgType, ActorId* perm) {
     if (maxParamLength > 0) memcpy(output, params, maxParamLength);
 }
 #[[#endif]]#
@@ -144,7 +154,7 @@ void AbstractActor::marshalParamsWithPerm(byte* output, byte* params, MessageId 
 void AbstractActor::exportQueueContentInXML(ostream &out, string tab) {
 	out << tab << "<queue>" << endl;
     for (int cnt = (shift ? 1 : 0); cnt < maxQueueLength && messageQueue[cnt] != 0; cnt++) {
-        out << tab << '\t' << "<message sender=\"" << rebecs[senderQueue[cnt]]->getName()<< "\">";
+        out << tab << '\t' << "<message sender=\"" << senderNameAt(cnt)<< "\">";
         exportAMessageInXML(out, tab, cnt);
         out << "</message>" << endl;
 

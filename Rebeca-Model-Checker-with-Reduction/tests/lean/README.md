@@ -1036,8 +1036,24 @@ python3 tests/check_native_message_ids.py --output /path/to/id-audit
 ```
 
 To exercise the JSON importer on the same model, pass `--erdg-jar`.
-The complete refinement of all generated handlers and memory remains
-open. A separate test with 257 actors gives the last actor ID 256.
-The one-byte actor identity then makes its constructor resolve
-`self` to a different actor and report a null-pointer assertion
-before the scheduled handler can run.
+### 32-bit actor IDs
+
+The checker uses the full registry index for `self`, known rebecs,
+queued senders and symmetry permutations. A sender occupies four
+little-endian bytes per queue slot. The all-ones actor ID represents
+a message supplied by the model and resolves to no sender. Actor 0
+is a valid sender. Core DFS uses signed scheduler indices to represent
+both actor indices and its internal −1 marker.
+
+The Lean theorems cover every in-bounds registry index, the initial
+sender marker, the two ID columns and sender recovery after interning
+and slot promotion. The native check sends messages between actors 255
+and 256 and checks the final handler and the counterexample's senders.
+
+```sh
+python3 tests/check_native_actor_ids.py --output /path/to/actor-id-audit
+```
+
+The universal refinement still requires a connection between the
+generated Java/C++ code and the reference semantics for all supported
+handler bodies, memory accesses and inputs.

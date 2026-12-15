@@ -11,7 +11,6 @@
  
 using namespace std;
 
-\#define INITIAL_SENDER 99
 
 #ifndef null
 \#define null 0
@@ -50,6 +49,21 @@ inline MessageId readMessageId(const byte* source) {
     for (int i = 0; i < MessageIdBytes; ++i)
         id |= static_cast<MessageId>(bytes[i]) << (8 * i);
     return id;
+}
+
+// Registry indices and the marker for a message with no creating actor.
+using ActorId = std::uint32_t;
+constexpr int ActorIdBytes = sizeof(ActorId);
+constexpr ActorId INITIAL_SENDER = std::numeric_limits<ActorId>::max();
+static_assert(REBEC_COUNT < std::numeric_limits<int>::max(),
+              "Actor count exceeds the scheduler's index range");
+
+inline void writeActorId(byte* destination, ActorId id) {
+    writeMessageId(destination, id);
+}
+
+inline ActorId readActorId(const byte* source) {
+    return readMessageId(source);
 }
 
 class AbstractActor;

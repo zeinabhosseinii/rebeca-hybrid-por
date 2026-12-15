@@ -227,8 +227,8 @@ def verify_layout(source, actor, fields):
             {writeMessageId(array + marshalIndex, messageQueue[i]); marshalIndex += MessageIdBytes;}
         if (shift) {writeMessageId(array + marshalIndex, 0); marshalIndex += MessageIdBytes;}
         for (i = (shift ? 1 : 0); i < maxQueueLength; i++)
-            {array[marshalIndex++] = senderQueue[i];}
-        if (shift) {array[marshalIndex++] = 0;}
+            {writeActorId(array + marshalIndex, senderQueue[i]); marshalIndex += ActorIdBytes;}
+        if (shift) {writeActorId(array + marshalIndex, 0); marshalIndex += ActorIdBytes;}
         if (maxParamLength != 0) {
             for (i = (shift ? 1 : 0); i < maxQueueLength; i++) {
                 for (j = 0; j < maxParamLength; j++) {array[marshalIndex++] = paramQueue[i][j];}
@@ -246,7 +246,7 @@ def verify_layout(source, actor, fields):
         for (i = 0; i < maxQueueLength; i++) {
             messageQueue[i] = readMessageId(array + index); index += MessageIdBytes;
         }
-        for (i = 0; i < maxQueueLength; i++) {senderQueue[i] = array[index++];}
+        for (i = 0; i < maxQueueLength; i++) {senderQueue[i] = readActorId(array + index); index += ActorIdBytes;}
         if (maxParamLength != 0) {
             for (i = 0; i < maxQueueLength; i++) {
                 for (j = 0; j < maxParamLength; j++) {paramQueue[i][j] = array[index++];}
@@ -307,7 +307,7 @@ def verify_promotion(source):
         f"typedSwap(rebecs[rebecId]->{column}[shiftQueue], "
         f"rebecs[rebecId]->{column}[shiftQueue - 1], {kind})"
         for column, kind in (("executionTime", "TIME_TYPE"), ("deadline", "TIME_TYPE"),
-                             ("messageQueue", "MessageId"), ("senderQueue", "byte"), ("paramQueue", "byte*")))
+                             ("messageQueue", "MessageId"), ("senderQueue", "ActorId"), ("paramQueue", "byte*")))
     same_tokens(observed, "for (int shiftQueue = alternativesCounter; shiftQueue > 0; shiftQueue--) {"
                 + swaps + "}", "message promotion")
 

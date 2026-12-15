@@ -8,8 +8,8 @@ import re
 
 COMPARISONS = (("<", "lt"), ("<=", "le"), ("==", "eq"), ("!=", "ne"), (">=", "ge"), (">", "gt"))
 COLUMNS = {
-    "messageQueue": "byte",
-    "senderQueue": "byte",
+    "messageQueue": "MessageId",
+    "senderQueue": "ActorId",
     "paramQueue": "byte*",
     "executionTime": "TIME_TYPE",
     "deadline": "TIME_TYPE",

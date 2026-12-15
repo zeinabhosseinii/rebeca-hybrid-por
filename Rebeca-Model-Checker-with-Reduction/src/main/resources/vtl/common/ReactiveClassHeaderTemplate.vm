@@ -27,7 +27,7 @@ class ${reactiveClassName}Actor :
 {
 
 public:
-    ${reactiveClassName}Actor(byte myID, char* myName, int maxQueueLength, int maxParamLength, vector<AbstractActor*>& rebecsRef
+    ${reactiveClassName}Actor(ActorId myID, char* myName, int maxQueueLength, int maxParamLength, vector<AbstractActor*>& rebecsRef
 		#ifdef DEBUG_LEVEL_2 
 			, ostream &out
 		#[[#endif]]#
@@ -56,13 +56,13 @@ public:
     #end
 
 	#foreach ($constructor in $reactiveClassDeclaration.getConstructors())
-		long constructor${reactiveClassName}(byte creatorID
+		long constructor${reactiveClassName}(ActorId creatorID
 		#putParameters($constructor.getFormalParameters() true)
 		);
 	#end
 
     #foreach ($method in $reactiveClassDeclaration.getMsgsrvs())
-       virtual void _msg_${method.getName()}(byte senderId
+    virtual void _msg_${method.getName()}(ActorId senderId
             #putParameters($method.getFormalParameters() true)
         )
          #if ($method.isAbstract())
@@ -81,8 +81,8 @@ public:
 	#applyPatch($patches 'AdditionalSignatures' '')
 
     #ifdef SYMM
-    virtual void marshalVariablesToArrayWithPerm(byte* array, byte* perm);
-    virtual void marshalParamsWithPerm(byte* output, byte* params, MessageId msgType, byte* perm);
+    virtual void marshalVariablesToArrayWithPerm(byte* array, ActorId* perm);
+    virtual void marshalParamsWithPerm(byte* output, byte* params, MessageId msgType, ActorId* perm);
     #[[#endif]]#
 
 protected:

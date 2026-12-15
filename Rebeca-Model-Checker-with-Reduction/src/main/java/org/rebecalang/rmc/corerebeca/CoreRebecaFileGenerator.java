@@ -584,13 +584,15 @@ public class CoreRebecaFileGenerator extends AbstractFileGenerator {
 			int numberOfVariables = TypesUtilities.getNumberOfVariablesInFieldDeclaration(fieldDeclaration);
 
 			if (TypesAnalysisUtilities.getBaseType(fieldType) == CoreRebecaTypeSystem.BOOLEAN_TYPE)
-				numberOfBooleanVariables += numberOfVariables;
+				numberOfBooleanVariables = Math.addExact(numberOfBooleanVariables, numberOfVariables);
 			else {
-				size += numberOfVariables * TypesAnalysisUtilities.getInstance().getTypeSize(
+				int fieldBytes = TypesAnalysisUtilities.getInstance().getTypeSize(
 						TypesAnalysisUtilities.getBaseType(fieldType));
+				size = Math.addExact(size, Math.multiplyExact(numberOfVariables, fieldBytes));
 			}
 		}
-		return size + (int) (Math.ceil((numberOfBooleanVariables * 1.0) / 8.0));
+		int booleanBytes = (int) ((numberOfBooleanVariables + 7L) / 8);
+		return Math.addExact(size, booleanBytes);
 	}
 
 	protected int retrieveSizeOfListOfParameters(
@@ -611,7 +613,7 @@ public class CoreRebecaFileGenerator extends AbstractFileGenerator {
 			while (true) {
 				ReactiveClassDeclaration parent;
 				try {
-					stateSize += retrieveSizeOfListOfVariables(rcTemp.getStatevars());
+					stateSize = Math.addExact(stateSize, retrieveSizeOfListOfVariables(rcTemp.getStatevars()));
 					if (rcTemp.getExtends() == null)
 						break;
 					parent = (ReactiveClassDeclaration)typeSystem.getMetaData(rcTemp.getExtends());
@@ -621,9 +623,12 @@ public class CoreRebecaFileGenerator extends AbstractFileGenerator {
 				}
 			}
 
-			stateSize += reactiveClassDeclaration.getQueueSize()
-					* (Integer.BYTES + 1 + getMaximumParametersSize(reactiveClassDeclaration));
-
+			int slotBytes = Math.addExact(2 * Integer.BYTES, getMaximumParametersSize(reactiveClassDeclaration));
+			int queueBytes = Math.multiplyExact(reactiveClassDeclaration.getQueueSize(), slotBytes);
+			stateSize = Math.addExact(stateSize, queueBytes);
+		} catch (ArithmeticException e) {
+			throw new IllegalArgumentException("State snapshot exceeds the integer byte range for "
+					+ reactiveClassDeclaration.getName(), e);
 		} catch (TypeAnalysisException e) {
 			e.printStackTrace();
 		}

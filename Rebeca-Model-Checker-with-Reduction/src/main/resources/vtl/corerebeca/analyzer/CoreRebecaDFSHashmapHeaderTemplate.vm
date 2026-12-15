@@ -26,38 +26,19 @@ struct State {
     long stateID;
     State *next;	// in bucket
 
+    unsigned char flags[REBEC_COUNT / 8 + 2];
 #if ($fileGeneratorProperties.isReduction())
 #ifdef PO
-	#set ($divideBy8 = ($REBEC_COUNT + 3) / 8 + 1)  // n + 4
-    byte
-    #if($divideBy8 > 1)
-	    #set ($divideBy8Min1 = $divideBy8 - 1)
-        #foreach($cnt in [1..$divideBy8Min1])flag${cnt}, #end flag$divideBy8;
-	#else
-	     flag1;
-	#end
-	void setFullyExpandBit();
-	boolean isFullyExpandBitSet();
-
-\#else
-#end
-	#set ($divideBy8 = ($REBEC_COUNT + 2) / 8 + 1) // n + 3
-    byte
-    #if($divideBy8 > 1)
-	    #set ($divideBy8Min1 = $divideBy8 - 1)
-        #foreach($cnt in [1..$divideBy8Min1])flag${cnt}, #end flag$divideBy8;
-	#else
-	    flag1;
-	#end
-#if ($fileGeneratorProperties.isReduction())
+    void setFullyExpandBit();
+    boolean isFullyExpandBitSet();
 #[[#endif]]#
 #end
 
 	boolean isOnStack();
 	void clearOnStack();
 	void setOnStack();
-	boolean isVisited(byte counter);
-	void visit(short int counter);	// visit this state in State-Space #counter
+	boolean isVisited(int counter);
+	void visit(int counter);	// visit this state in State-Space #counter
 	boolean equals (long *sys, long claim);
 };
 

@@ -21,14 +21,14 @@
 
 	\#define PUSH(d, newState) \
 		localStack[d].state = newState;	\
-		localStack[d].rebec = (unsigned char)-1; \
+		localStack[d].rebec = -1; \
 		localStack[d].flag = false; \
 		localStack[d].undoMark = undoMark; \
 		localStack[d].fc =  localStack[d-1].fc;
 \#else
 	\#define PUSH(d, newState) \
 		localStack[d].state = newState;	\
-		localStack[d].rebec = (unsigned char)-1; \
+		localStack[d].rebec = -1; \
 		localStack[d].flag = false; \
 		localStack[d].undoMark = fairnessCounter;
 #endif
@@ -38,20 +38,20 @@
 
 struct StackEl {
 	State *state;	// a pointer to the real state stored in HashMap
-	byte rebec;		// ID of the last rebec executed at this state at current depth
+	int rebec;		// ID of the last rebec executed at this state at current depth
 	bool flag;		// used in fairness algorithm
-	byte undoMark;	// used in fairness algorithm
+	int undoMark;	// used in fairness algorithm
 #if ($fileGeneratorProperties.isReduction())
 #ifdef SYMM
 #ifdef ON_THE_FLY
-	byte perm[REBEC_COUNT];
+	ActorId perm[REBEC_COUNT];
 \#else
-	byte* perm;
+	ActorId* perm;
 #endif
 #endif SYMM
 #end
 	#ifdef DEBUG
-		byte fc;	// fairness counter
+		int fc;	// fairness counter
 	#endif
 }*localStack;
 
@@ -137,11 +137,11 @@ void CoreRebecaModelChecker::doDFSModelChecking(string userSelectedPropertyName,
 	localStack = new StackEl[maxDepth];
 	std::list<short int>claims;
 
-	byte fairnessCounter;	// for fairness algorithm
-	byte undoMark;			// undo mark for fairnessCounter
+	int fairnessCounter;	// for fairness algorithm
+	int undoMark;			// undo mark for fairnessCounter
 	int	seedDepth;			// depth at which 2nd DFS is started - used to detect when 2nd DFS finishes
 	int effectiveDepth;		// in BFS: we need to keep depth of the real state being explored
-	char r;					// rebec counter for systemDfs -> must be signed
+	int r;					// rebec counter for systemDfs -> must be signed
 	bool flag;				// fairness undo number and mark
 	bool newStateFlag;		// for claim BFS
 	byte result;			// result of trying to store a new state
@@ -279,7 +279,7 @@ void CoreRebecaModelChecker::doDFSModelChecking(string userSelectedPropertyName,
  			qOverflow = false;
 		    #ifdef EXPORT_STATE_SPACE
 			    label = rebecs[r]->messageNames[rebecs[r]->messageQueue[0]];
-			    sender = rebecs[rebecs[r]->senderQueue[0]]->getName();
+			    sender = rebecs[r]->senderNameAt(0);
 		    #endif
 			try {
             	nonDetTrans = rebecs[r]->execute();	// The parameter should be removed actually I believe!
@@ -525,19 +525,19 @@ void CoreRebecaModelChecker::printCounterExample(int result, const AbstractActor
 
 	unmarshalRebecs(localStack[0].state->rebecs);
 	exportState(localStack[0].state, out);
-	short int rebecId = localStack[0].rebec;
-	short int parent = 0;
+	int rebecId = localStack[0].rebec;
+	int parent = 0;
 	
     for (int cnt = 1; cnt <= depth; cnt++) {
         // non_det BFS state(not visited in DFS)
-        if (localStack[cnt].rebec == (byte)-1 && cnt != depth)
+        if (localStack[cnt].rebec == -1 && cnt != depth)
             continue;
         //if (localStack[cnt].state->equals(sys, claim))
         //    loopID = counter;
 		
         string rebecName = rebecs[rebecId]->getName();
         string action = rebecs[rebecId]->activeAction();
-        string sender = rebecs[rebecs[rebecId]->senderQueue[0]]->getName();
+        string sender = rebecs[rebecId]->senderNameAt(0);
 		unmarshalRebecs(localStack[cnt].state->rebecs);
 		exportTransition(localStack[parent].state, localStack[cnt].state, sender, rebecName, action, out);
 		exportState(localStack[cnt].state, out);
@@ -548,7 +548,7 @@ void CoreRebecaModelChecker::printCounterExample(int result, const AbstractActor
 	if (causedBy != null) {
 	    string rebecName = causedBy->getName();
 	    string action = causedBy->activeAction();
-	    string sender = rebecs[causedBy->senderQueue[0]]->getName();
+    string sender = causedBy->senderNameAt(0);
 	    string terminationStateName = "end";
 		switch(result) {
 			case ASSERTION_FAILED: terminationStateName = "assertion failed"; break; 

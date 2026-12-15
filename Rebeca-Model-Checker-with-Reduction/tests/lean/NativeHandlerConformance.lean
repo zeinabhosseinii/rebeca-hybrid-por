@@ -178,7 +178,7 @@ structure Layout where
   stateWidth : Nat
 
 def Layout.payloadStart (l : Layout) (slot : Nat) : Nat :=
-  5 * l.slots + slot * l.payloadWidth
+  8 * l.slots + slot * l.payloadWidth
 
 def Layout.stateStart (l : Layout) : Nat :=
   l.payloadStart l.slots
@@ -188,12 +188,25 @@ def Layout.capacity (l : Layout) : Nat :=
 
 theorem memory_offsets {l : Layout} {slot field width : Nat}
     (active : slot < l.slots) (fits : field + width ≤ l.payloadWidth) :
-    4 * slot + 4 ≤ 4 * l.slots ∧ 4 * l.slots + slot < l.capacity ∧
+    4 * slot + 4 ≤ 4 * l.slots ∧ 4 * l.slots + 4 * slot + 4 ≤ 8 * l.slots ∧
       l.payloadStart slot + field + width ≤ l.stateStart := by
   have rows : (slot + 1) * l.payloadWidth ≤ l.slots * l.payloadWidth :=
     Nat.mul_le_mul_right _ (by omega)
   rw [Nat.add_mul, Nat.one_mul] at rows
   simp only [Layout.capacity, Layout.stateStart, Layout.payloadStart]
+  omega
+
+/-- Whenever the checked allocator accepts the cell count and widths, all
+    four bytes of both ID columns and the entire selected payload field
+    fit in a nonnegative signed 32-bit cursor. -/
+theorem active_slot_cursors_fit {l : Layout} {slot field width : Nat}
+    (active : slot < l.slots) (fieldFits : field + width ≤ l.payloadWidth)
+    (allocated : l.capacity ≤ 2147483647) :
+    4 * slot + 4 ≤ 2147483647 ∧
+      4 * l.slots + 4 * slot + 4 ≤ 2147483647 ∧
+      l.payloadStart slot + field + width ≤ 2147483647 := by
+  obtain ⟨messageBound, senderBound, payloadBound⟩ := memory_offsets active fieldFits
+  simp only [Layout.capacity, Layout.stateStart, Layout.payloadStart] at allocated payloadBound ⊢
   omega
 
 theorem state_field_access {l : Layout} {field width : Nat}
