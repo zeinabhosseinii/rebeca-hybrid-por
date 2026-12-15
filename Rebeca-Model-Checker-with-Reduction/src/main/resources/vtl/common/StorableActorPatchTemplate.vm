@@ -77,7 +77,7 @@
 	}
 	
 	long AbstractActor::marshalActor() {
-		byte currentValues[stateSize];
+		byte currentValues[ariaStorageLength(stateSize)];
 		// Hash and compare the full buffer, including any unused bytes.
 		memset(currentValues, 0, stateSize);
 		marshalActorToArray(currentValues);
@@ -108,7 +108,7 @@
 		byte **table = getTable();
 	next:
 		if (table[stateNum] == null) {
-			table[stateNum] = new byte [stateSize];
+			table[stateNum] = new byte[ariaStorageLength(stateSize)];
 			if (getTable()[stateNum] == NULL) {
 	            throw HeapOverflowException("Cannot store rebec's local state." );
 			}

@@ -59,11 +59,10 @@ AbstractActor::AbstractActor(byte myID, char* myName, int maxQueueLength, int ma
 	this->maxParamLength = maxParamLength;
 	this->priority = std::numeric_limits<int>::max();
 	shift = 0;
-    messageQueue = new byte[maxQueueLength];
-	memset (messageQueue, 0, sizeof(byte) * maxQueueLength);
-    senderQueue  = new byte[maxQueueLength];
-	memset (senderQueue, 0, sizeof(byte) * maxQueueLength);
-    paramQueue = new byte*[maxQueueLength]();
+    const int storageLength = ariaStorageLength(maxQueueLength);
+    messageQueue = new byte[storageLength]();
+    senderQueue = new byte[storageLength]();
+    paramQueue = new byte*[storageLength]();
     if(maxParamLength != 0)
         for (int i = 0; i < maxQueueLength; i++) {
             paramQueue[i] = new byte[maxParamLength];
@@ -81,15 +80,16 @@ char* AbstractActor::activeAction() const {
 }
 
 void AbstractActor::enqueue(byte* queue, byte message){
-	while (queueTail < maxQueueLength - 1 && queue[queueTail]) {
-        queueTail++;
+    if (maxQueueLength > 0) {
+        while (queueTail < maxQueueLength - 1 && queue[queueTail]) {
+            queueTail++;
+        }
+        if (!queue[queueTail]) {
+            queue[queueTail] = message;
+            return;
+        }
     }
-	if (queue[queueTail]) {
-		throw QueueOverflowException(string("Queue overflow in ") + string(myName), this);
-	}
-	else {
-		queue[queueTail] = message;
-	}
+    throw QueueOverflowException(string("Queue overflow in ") + string(myName), this);
 }
 
 void AbstractActor::enqueue(byte **queue, byte *message, int size){

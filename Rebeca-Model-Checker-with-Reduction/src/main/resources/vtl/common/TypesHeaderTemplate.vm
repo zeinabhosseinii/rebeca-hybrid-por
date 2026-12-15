@@ -85,6 +85,18 @@ constexpr int ariaCheckedIntAdd(AriaIntAddOperands operands) {
                          "Signed 32-bit integer addition overflow");
 }
 
+// Float-to-double promotion is exact. The open bounds accept a
+// fractional part precisely when truncation toward zero fits in int.
+static_assert(std::numeric_limits<float>::is_iec559 && std::numeric_limits<float>::digits == 24 &&
+              std::numeric_limits<double>::is_iec559 && std::numeric_limits<double>::digits == 53,
+              "Rebeca floating casts require IEEE binary32 and binary64");
+
+constexpr int ariaCheckedFloatingToInt(double value) {
+    return value > -2147483649.0 && value < 2147483648.0
+        ? static_cast<int>(value)
+        : throw IntOverflowException("Floating-point to int conversion out of range");
+}
+
 class InvalidIntOperationException : public Exception {
 public:
     explicit InvalidIntOperationException(const char* message) : Exception(message) {}
@@ -145,6 +157,11 @@ inline int ariaPostUpdateInt(int& destination, AriaIntOp operation) {
     const int original = destination;
     destination = ariaCheckedInt({original, 1}, operation);
     return original;
+}
+
+// Storage for an empty logical range still needs a valid base address.
+constexpr int ariaStorageLength(int length) {
+    return length == 0 ? 1 : length;
 }
 
 class AssertionFailedException: public Exception {

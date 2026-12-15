@@ -63,7 +63,7 @@ OpenBorderNode AbstractTimedRebecaAnalyzer::storeRecentlyCreatedState (byte &res
                 // then store in canonical rebec _can's hash table so that
                 // later unmarshalRebecs(node[_can]) looks up the right table.
                 int _sz = rebecs[_r]->getStateSize();
-                byte _canonBytes[_sz];
+                byte _canonBytes[ariaStorageLength(_sz)];
                 memset(_canonBytes, 0, _sz);
                 rebecs[_r]->marshalRebecVarsToArray(_canonBytes, perm);
                 long _stateNo = rebecs[_can]->storeLocalState(_canonBytes);

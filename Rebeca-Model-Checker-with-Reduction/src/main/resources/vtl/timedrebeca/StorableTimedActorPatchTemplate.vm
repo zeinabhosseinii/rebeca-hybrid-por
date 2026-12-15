@@ -168,7 +168,7 @@
 	    // Canonical sort by (executionTime, msgId, permuted_params, permuted_senderQ).
 	    // senderQ (permuted) is the tiebreaker so that same-message entries in different
 	    // sender orders produce identical canonical arrays and get merged in the hash table.
-	    int sortedIdx[maxQueueLength];
+	    int sortedIdx[ariaStorageLength(maxQueueLength)];
 	    for (i = 0; i < maxQueueLength; i++) sortedIdx[i] = i;
 	    for (int si = qStart + 1; si < maxQueueLength; si++) {
 	        int key = sortedIdx[si];
@@ -230,7 +230,7 @@
 	}
 
 	TimedRebecStateIndexType AbstractTimedActor::marshalRebecVars(byte* perm, TIME_TYPE& shiftTime) {
-	    byte currentValues[stateSize];
+	    byte currentValues[ariaStorageLength(stateSize)];
 	    #ifndef __LP64__
 	        memset(currentValues, 0, stateSize);
 	    #[[#endif]]#

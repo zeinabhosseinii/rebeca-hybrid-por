@@ -16,10 +16,9 @@ AbstractTimedActor::AbstractTimedActor(byte myID, char* myName, int maxQueueLeng
 		#endif
 		#applyPatch($patches 'AdditionalInitializationParameters' false)
 	) {
-    deadline = new TIME_TYPE[maxQueueLength];
-	memset (deadline, 0, sizeof(TIME_TYPE) * maxQueueLength);
-    executionTime  = new TIME_TYPE[maxQueueLength];
-	memset (executionTime,  0, sizeof(TIME_TYPE) * maxQueueLength);
+    const int storageLength = ariaStorageLength(maxQueueLength);
+    deadline = new TIME_TYPE[storageLength]();
+    executionTime = new TIME_TYPE[storageLength]();
 	_ref_now = 0;
     #ifdef TTS
         __pc = -1;

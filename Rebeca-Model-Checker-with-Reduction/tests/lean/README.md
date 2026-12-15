@@ -988,7 +988,33 @@ checks the emitted helper bodies and runs the generated C++ under
 UBSan. The current proof does not connect every generated C++ handler
 to that expression semantics or establish all concrete buffer bounds.
 
-For example, a model that stores `2147483648.0` in a `float` field and
-then evaluates an explicit `(int)` cast is accepted. UBSan reports
-an out-of-range conversion from the generated cast. The checked
-signed integer operator proofs do not model floating-point casts.
+### Checked floating-to-int conversion and empty storage
+
+The generator uses the checked helper for explicit casts from
+`float` or `double` to `int`. It compares against the open interval
+(-2147483649, 2147483648) before the C++ conversion. This accepts every
+value whose truncation toward zero fits, while rejecting NaN and both
+infinities. The generated ABI requires IEEE binary32 and binary64.
+
+`NativeCheckedFloatCast.lean` proves the guard is equivalent to
+representability after truncation, for every finite value represented
+as an exact quotient. It also proves fault agreement for nonfinite
+values, composition with checked integer operations, and exact results
+when a modeled choice tree supplies the cast operand.
+
+`NativeEmptyStorage.lean` proves usable address bounds for the physical
+sentinel of an empty logical range. A zero-capacity queue is still
+logically empty. The checker reports queue overflow before writing an
+attempted message. Logical snapshot length and hashing ignore the
+storage sentinel.
+
+```sh
+python3 tests/check_native_float_cast.py --output /path/to/cast-audit
+python3 tests/check_native_initial_deadlock.py --output /path/to/queue-audit
+```
+
+The native proofs still need a complete link from generated handlers
+and buffers to the modeled operations. For example, the current
+translator accepts a float-to-short cast of 32768.0, and UBSan reports
+the out-of-range conversion. The int cast check covers a different
+destination type.

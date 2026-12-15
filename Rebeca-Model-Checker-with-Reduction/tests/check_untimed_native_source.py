@@ -60,7 +60,7 @@ def extract(root):
     ])
     storage = compact((root / "src/main/resources/vtl/common/StorableActorPatchTemplate.vm").read_text())
     check_sequence(after(storage, "longAbstractActor::marshalActor()"), [
-        "byte currentValues[stateSize];",
+        "byte currentValues[ariaStorageLength(stateSize)];",
         "memset(currentValues, 0, stateSize);",
         "marshalActorToArray(currentValues);",
         "return storeLocalState(currentValues);",
