@@ -17,6 +17,7 @@
 \#define UNKNOWN_PROPERTY 7
 \#define ASSERTION_FAILED 8
 \#define SEGMENTATION_FAULT 9
+\#define INT_OVERFLOW 11
 
 class AbstractModelChecker {
 protected:

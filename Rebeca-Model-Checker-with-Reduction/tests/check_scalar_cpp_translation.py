@@ -108,13 +108,20 @@ class ScalarCpp:
 
     def expression(self):
         token = self.next()
+        if token == "ariaCheckedIntAdd":
+            self.expect("ariaCheckedIntAdd", "(", "{")
+            left = self.expression()
+            self.expect(",")
+            right = self.expression()
+            self.expect("}", ")")
+            return ["add", left, right]
         if token == "(":
             self.take()
             if self.next() == f"nonDetUsed{len(self.choices)}":
                 return self.choice()
             left = self.expression()
             op = self.take()
-            names = {"+": "add", "==": "equal", "<": "less", "=": "assign"}
+            names = {"==": "equal", "<": "less", "=": "assign"}
             if op not in names:
                 raise ValueError(f"Unsupported C++ operator: {op}")
             right = self.expression()
@@ -310,9 +317,24 @@ class CheckedHandler(NamedTuple):
     source: str
 
 
+def verify_checked_int_add(directory):
+    parameters, body = method((directory / "Types.h").read_text(), "ariaCheckedIntAdd")
+    same_tokens(parameters, "AriaIntAddOperands operands", "checked int addition operands")
+    same_tokens(body, """
+        static_assert(std::numeric_limits<int>::min() == (-2147483647 - 1) &&
+                      std::numeric_limits<int>::max() == 2147483647,
+                      "Rebeca int requires signed 32-bit int");
+        const std::int64_t sum = static_cast<std::int64_t>(operands.left) + operands.right;
+        if (sum < std::numeric_limits<int>::min() || sum > std::numeric_limits<int>::max())
+            throw IntOverflowException();
+        return static_cast<int>(sum);
+    """, "checked int addition")
+
+
 def verify(directory, actor, handler, ast):
     source = (directory / f"{actor}Actor.cpp").read_bytes().decode("utf-8")
     choices, emitted = verify_handler(source, actor, handler, ast)
+    verify_checked_int_add(directory)
     verify_layout(source, actor, ast["fields"])
     verify_parameters(source, actor, handler, ast["parameters"])
     verify_promotion((directory / "AbstractTimedRebecaAnalyzer.cpp").read_text())

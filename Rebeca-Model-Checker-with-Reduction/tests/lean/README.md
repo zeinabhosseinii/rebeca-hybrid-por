@@ -945,8 +945,24 @@ the modeled fragment. A proof that every accepted Java input and
 generated C++ execution implement that fragment's contracts remains open.
 
 The inherited-dispatch regression runs both ordinary Core and FTTS
-under UBSan. To reproduce the distinct signed overflow gap, initialize a
-reachable `int` field to 2147483647 and set it to its old value plus one
-in a handler. The generator accepts the source and emits signed
-addition. UBSan reports undefined behavior. The Lean scalar model
-rejects that arithmetic.
+under UBSan.
+
+### Checked signed-int addition
+
+The translator emits the checked helper for binary `+` with type
+`int`. The list initializer evaluates the left operand before the
+right. The helper adds in 64 bits, checks the signed 32-bit range,
+and narrows only on success. A fault produces the `integer overflow`
+verdict and includes the handler in the trace when it occurs during
+dispatch. The scalar source checker recognizes this emitted form and
+checks the helper body.
+
+`NativeCheckedIntAdd.lean` proves that the widened sum is exact for all
+pairs of signed 32-bit operands. The helper returns the reference sum
+when it fits and reports overflow exactly when `checkedInt` rejects it.
+This result covers binary addition. It leaves other arithmetic
+operations and end-to-end refinement of arbitrary emitted C++ open.
+
+```sh
+python3 tests/check_native_int_overflow.py --output /path/to/audit
+```

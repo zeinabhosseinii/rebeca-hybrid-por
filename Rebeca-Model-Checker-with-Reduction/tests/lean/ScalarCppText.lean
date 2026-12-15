@@ -113,7 +113,9 @@ def Expression.render (names : Names) : Expression → Render (List String)
   | .binary op l r => do
     let left ← l.render names
     let right ← r.render names
-    pure (["("] ++ left ++ [op.token] ++ right ++ [")"])
+    match op with
+    | .add => pure (["ariaCheckedIntAdd", "(", "{"] ++ left ++ [","] ++ right ++ ["}", ")"])
+    | _ => pure (["("] ++ left ++ [op.token] ++ right ++ [")"])
   | .choice kind vals => do
     if vals.isEmpty || !(vals.all kind.keepsValue) then failure
     let widths ← get

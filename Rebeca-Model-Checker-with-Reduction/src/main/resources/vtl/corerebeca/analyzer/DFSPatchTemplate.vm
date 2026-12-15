@@ -283,6 +283,9 @@ void CoreRebecaModelChecker::doDFSModelChecking(string userSelectedPropertyName,
 		    #endif
 			try {
             	nonDetTrans = rebecs[r]->execute();	// The parameter should be removed actually I believe!
+            } catch (IntOverflowException &e) {
+                e.setCausedBy(rebecs[r]);
+                throw;
             } catch (QueueOverflowException &e) {
     			e.setCausedBy(rebecs[r]);
     			throw e;
@@ -548,6 +551,7 @@ void CoreRebecaModelChecker::printCounterExample(int result, const AbstractActor
 			case ASSERTION_FAILED: terminationStateName = "assertion failed"; break; 
 			case DEADLOCK: terminationStateName = "deadlock"; break; 
 			case QUEUE_OVERFLOW: terminationStateName = "queue overflow"; break; 
+			case INT_OVERFLOW: terminationStateName = "integer overflow"; break;
 		}
 		exportTransition(to_string(localStack[parent].state->stateID), terminationStateName, sender, rebecName, action, out);
 		out << "<state id=\"" << terminationStateName << "\" atomicpropositions=\"" << terminationStateName << "\">" << endl << "</state>" << endl;

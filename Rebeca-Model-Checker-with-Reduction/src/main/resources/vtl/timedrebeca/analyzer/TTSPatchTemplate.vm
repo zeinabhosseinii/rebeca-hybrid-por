@@ -200,6 +200,9 @@ long TimedModelChecker::executeRebec(int rebecId) {
 	
 	try {
 		nonDetTrans = rebecs[rebecId]->execute();
+	} catch (IntOverflowException &e) {
+		e.setCausedBy(rebecs[rebecId]);
+		throw;
 	} catch (QueueOverflowException &e) {
 		e.setCausedBy(rebecs[rebecId]);
 		throw e;

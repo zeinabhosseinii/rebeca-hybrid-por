@@ -29,6 +29,8 @@ void AbstractTimedTraceGenerator::generateTraces() {
 
 			generateOneTrace();
 			analysisOutputStream << "<result>Normal Termination</result>" << endl;
+	    } catch (IntOverflowException &e) {
+	        analysisOutputStream << "<result>Integer Overflow</result>" << endl;
 	    } catch (AssertionFailedException &e) {
 	    	analysisOutputStream << "<result>Assertion Failed</result>" << endl;
 	    } catch (DeadlockException &e) {

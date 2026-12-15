@@ -2,6 +2,7 @@ package org.rebecalang.rmc.corerebeca.translator;
 
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.BinaryExpression;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Statement;
+import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
 import org.rebecalang.rmc.AbstractStatementTranslator;
 import org.rebecalang.rmc.StatementTranslationException;
 import org.rebecalang.rmc.StatementTranslatorContainer;
@@ -23,8 +24,14 @@ public class BinaryExpressionTranslator extends AbstractStatementTranslator {
 	public String translate(Statement statement, String tab)
 			throws StatementTranslationException {
 		BinaryExpression bExpression = (BinaryExpression) statement;
-		return tab + "(" + statementTranslatorContainer.translate(bExpression.getLeft(), "") +
-				 bExpression.getOperator() + statementTranslatorContainer.translate(bExpression.getRight(), "") + ")";
+		String left = statementTranslatorContainer.translate(bExpression.getLeft(), "");
+		String right = statementTranslatorContainer.translate(bExpression.getRight(), "");
+		String operator = bExpression.getOperator();
+		if ("+".equals(operator) && bExpression.getType() == CoreRebecaTypeSystem.INT_TYPE) {
+			// List initialization preserves the reference order of the operands.
+			return tab + "ariaCheckedIntAdd({" + left + ", " + right + "})";
+		}
+		return tab + "(" + left + operator + right + ")";
 	}
 
 }
