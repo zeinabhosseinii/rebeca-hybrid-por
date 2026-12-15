@@ -116,7 +116,7 @@ def extract(root):
         "if (messageQueue[cnt] > messageQueue[cnt - 1]) break;",
         "if (senderQueue[cnt] > senderQueue[cnt - 1]) break;",
         "if (deadline[cnt] > deadline[cnt - 1]) break;",
-        "int memcmpResult = memcmp(paramQueue[cnt], paramQueue[cnt - 1], maxParamLength);",
+        "int memcmpResult = maxParamLength == 0 ? 0 : memcmp(paramQueue[cnt], paramQueue[cnt - 1], maxParamLength);",
         "if (memcmpResult >= 0) break;",
         "typedSwap(messageQueue[cnt], messageQueue[cnt - 1], byte)",
         "cnt--;",

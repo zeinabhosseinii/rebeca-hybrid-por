@@ -632,17 +632,24 @@ public class CoreRebecaFileGenerator extends AbstractFileGenerator {
 
 	protected int getMaximumParametersSize(ReactiveClassDeclaration reactiveClassDeclaration) {
 		int maxParamSize = 0;
-		for (MethodDeclaration methodDeclaration : reactiveClassDeclaration
-				.getMsgsrvs()) {
+		ReactiveClassDeclaration owner = reactiveClassDeclaration;
+		while (true) {
+			for (MethodDeclaration method : owner.getMsgsrvs()) {
+				try {
+					maxParamSize = Math.max(maxParamSize, retrieveSizeOfListOfParameters(method.getFormalParameters()));
+				} catch (TypeAnalysisException e) {
+					throw new IllegalStateException("Cannot size message " + method.getName(), e);
+				}
+			}
+			if (owner.getExtends() == null)
+				return maxParamSize;
 			try {
-				maxParamSize = Math.max(
-						retrieveSizeOfListOfParameters(methodDeclaration
-								.getFormalParameters()), maxParamSize);
-			} catch (TypeAnalysisException e) {
-				e.printStackTrace();
+				// Inherited dispatch uses this actor's queue rows too.
+				owner = (ReactiveClassDeclaration) typeSystem.getMetaData(owner.getExtends());
+			} catch (CodeCompilationException e) {
+				throw new IllegalStateException("Cannot size inherited messages for " + owner.getName(), e);
 			}
 		}
-		return maxParamSize;
 	}
 
 	protected void createAbstractModelChecker() throws IOException {

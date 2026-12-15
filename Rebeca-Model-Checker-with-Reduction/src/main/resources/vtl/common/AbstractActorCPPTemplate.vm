@@ -63,8 +63,7 @@ AbstractActor::AbstractActor(byte myID, char* myName, int maxQueueLength, int ma
 	memset (messageQueue, 0, sizeof(byte) * maxQueueLength);
     senderQueue  = new byte[maxQueueLength];
 	memset (senderQueue, 0, sizeof(byte) * maxQueueLength);
-    paramQueue = new byte*[maxQueueLength];
-    memset (paramQueue, 0, sizeof(byte) * maxQueueLength);
+    paramQueue = new byte*[maxQueueLength]();
     if(maxParamLength != 0)
         for (int i = 0; i < maxQueueLength; i++) {
             paramQueue[i] = new byte[maxParamLength];

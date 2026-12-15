@@ -924,3 +924,29 @@ a semantics for arbitrary emitted C++.
 python3 tests/check_native_repeated_choice.py --rmc-jar /path/to/rmc.jar \
   --output /path/to/audit
 ```
+
+### Handler attempts and inherited payload bounds
+
+`NativeHandlerConformance.lean` models the executable selection of a
+leaf from a saved cursor path. Each completed attempt follows its
+recorded path, and the set of all represented attempts is exactly the
+set of reference leaves. The scalar theorem composes this result with
+the independent source check, restoration of the selected queue row,
+and evaluation of the complete checked handler. The range-checked
+version excludes rejected scalar arithmetic.
+
+The layout results bound both queue headers, all in-range payload rows,
+and each store-field copy. The payload-row allocation includes methods
+from all ancestors. The Lean checker can also inspect the exact scalar
+store-field encoder and decoder token sequences in generated actor C++.
+These theorems use the recorded allocation sizes and the fixed-width
+scalar ABI. The checked handler language and byte operations here cover
+the modeled fragment. A proof that every accepted Java input and
+generated C++ execution implement that fragment's contracts remains open.
+
+The inherited-dispatch regression runs both ordinary Core and FTTS
+under UBSan. To reproduce the distinct signed overflow gap, initialize a
+reachable `int` field to 2147483647 and set it to its old value plus one
+in a handler. The generator accepts the source and emits signed
+addition. UBSan reports undefined behavior. The Lean scalar model
+rejects that arithmetic.
