@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from xml.etree import ElementTree
 
 from check_scalar_cpp_translation import method, same_tokens
 from run_cycle_barriers import ROOT, compile_run
@@ -36,7 +37,11 @@ def run_destination(output, jar, extension, capacity):
 reactiveclass Source(1) {{
     knownrebecs {{ Destination dest; }}
     Source() {{ self.start(); }}
-    msgsrv start() {{ dest.deliver(7); dest.deliver(9); }}
+    msgsrv start() {{
+        int base = 5;
+        dest.deliver(base + 4);
+        dest.deliver(base + 2);
+    }}
 }}
 reactiveclass Destination({capacity}) {{
     knownrebecs {{ Source origin; }}
@@ -97,6 +102,14 @@ main {{ Source origin(dest):(); Destination dest(origin):(); }}
     report = (case_dir / "report.xml").read_text()
     if actual["result"] != verdict or (reports_detail and diagnostic not in report):
         raise ValueError((name, actual, verdict, diagnostic))
+    if capacity == 2:
+        states = ElementTree.fromstring(report).findall(".//rebec[@name='dest']")
+        queues = [tuple(entry.text for entry in state.findall("queue/message"))
+                  for state in states]
+        expected = (("deliver(7)", "deliver(9)") if extension == "TIMED_REBECA"
+                    else ("deliver(9)", "deliver(7)"))
+        if expected not in queues:
+            raise ValueError((name, "unexpected payload order", expected, queues))
     return name, actual
 
 

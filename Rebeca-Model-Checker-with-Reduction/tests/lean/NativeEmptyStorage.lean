@@ -1,4 +1,5 @@
 import Lean
+import ScalarSnapshot
 
 namespace AriaNativeEmptyStorage
 
@@ -116,3 +117,168 @@ theorem destination_sends_exact (capacity : Nat) (queued messages : List Envelop
 #print axioms destination_sends_exact
 
 end AriaNativeEmptyStorage
+
+namespace AriaNativeSendArguments
+
+open AriaScalarAst AriaScalarSnapshot
+
+def argumentResults (store : Store) (args : Arguments) : List Expr → List (List Int)
+  | [] => [[]]
+  | expr :: rest =>
+    (expr.evaluate store args).flatMap fun
+      | none => []
+      | some value => (argumentResults store args rest).map (value :: ·)
+
+inductive ArgumentsEvaluate (store : Store) (args : Arguments) : List Expr → List Int → Prop
+  | nil : ArgumentsEvaluate store args [] []
+  | cons : Evaluates store args expr (some value) → ArgumentsEvaluate store args rest values →
+      ArgumentsEvaluate store args (expr :: rest) (value :: values)
+
+theorem argument_results_exact (store : Store) (args : Arguments) (exprs : List Expr)
+    (values : List Int) :
+    values ∈ argumentResults store args exprs ↔ ArgumentsEvaluate store args exprs values := by
+  induction exprs generalizing values with
+  | nil =>
+    constructor
+    · intro h
+      have : values = [] := by simpa [argumentResults] using h
+      subst values
+      exact .nil
+    · intro h
+      cases h
+      simp [argumentResults]
+  | cons expr rest ih =>
+    constructor
+    · intro h
+      obtain ⟨result, evaluated, decoded⟩ := List.mem_flatMap.mp h
+      cases result with
+      | none => simp at decoded
+      | some value =>
+        obtain ⟨tail, possible, rfl⟩ := List.mem_map.mp decoded
+        exact .cons (eval_sound evaluated) ((ih tail).mp possible)
+    · intro h
+      cases h with
+      | cons exprResult restResult =>
+        exact List.mem_flatMap.mpr ⟨_, eval_complete exprResult,
+          List.mem_map.mpr ⟨_, (ih _).mpr restResult, rfl⟩⟩
+
+/-- Successful scalar arguments fit the same fixed-width little-endian payload
+    used by the checked int stub, including its zero padding. -/
+theorem evaluated_payload_roundtrip {store : Store} {args : Arguments} {exprs : List Expr}
+    {values : List Int} {width : Nat}
+    (native : values ∈ argumentResults store args exprs)
+    (representable : ∀ value ∈ values, fitsInt value)
+    (fits : values.length * 4 ≤ width) :
+    ArgumentsEvaluate store args exprs values ∧
+      (payload width values).length = width ∧ readInts values.length (payload width values) = values :=
+  ⟨(argument_results_exact store args exprs values).mp native,
+    payload_length _ _ fits, read_payload _ _ representable⟩
+
+#print axioms evaluated_payload_roundtrip
+
+end AriaNativeSendArguments
+
+namespace AriaNativeFttsInsertion
+
+structure Frame where
+  time : Int
+  priority : Int
+  tag : Nat
+  sender : Nat
+  deadline : Int
+  bytes : List UInt8
+
+def tieBefore (a b : Frame) : Bool :=
+  if a.priority ≠ b.priority then decide (a.priority < b.priority)
+  else if a.tag ≠ b.tag then decide (a.tag < b.tag)
+  else if a.sender ≠ b.sender then decide (a.sender < b.sender)
+  else if a.deadline ≠ b.deadline then decide (a.deadline < b.deadline)
+  else compare a.bytes b.bytes == .lt
+
+private def nativeKey (a b : Int) (next : Bool) : Bool :=
+  if a > b then false else if a = b then next else true
+
+def nativeTieBefore (a b : Frame) : Bool :=
+  nativeKey a.priority b.priority
+    (nativeKey (Int.ofNat a.tag) (Int.ofNat b.tag)
+      (nativeKey (Int.ofNat a.sender) (Int.ofNat b.sender)
+        (nativeKey a.deadline b.deadline (compare a.bytes b.bytes == .lt))))
+
+private theorem native_key_exact (a b : Int) (next : Bool) :
+    nativeKey a b next = (if a ≠ b then decide (a < b) else next) := by
+  by_cases lt : a < b
+  · have ngt : ¬ a > b := by omega
+    have ne : a ≠ b := by omega
+    simp [nativeKey, ngt, ne, lt]
+  · by_cases same : a = b
+    · subst b
+      simp [nativeKey]
+    · have gt : a > b := by omega
+      simp [nativeKey, gt, same, lt]
+
+theorem native_tie_before_exact (a b : Frame) : nativeTieBefore a b = tieBefore a b := by
+  simp [nativeTieBefore, tieBefore, native_key_exact, Int.ofNat_inj]
+
+def blocked (self : Bool) (earlier : List Frame) : Bool := self && earlier.isEmpty
+
+/-- Traversal is right-to-left, so the executable queue prefix is reversed.
+    Each swap moves a whole frame, including its payload and time fields. -/
+def nativeTies (self : Bool) (new : Frame) : List Frame → List Frame
+  | [] => [new]
+  | prev :: earlier =>
+    if !blocked self earlier && new.time == prev.time && nativeTieBefore new prev then
+      prev :: nativeTies self new earlier
+    else new :: prev :: earlier
+
+def nativePolicy (self : Bool) (new : Frame) : List Frame → List Frame
+  | [] => [new]
+  | prev :: earlier =>
+    if !blocked self earlier && decide (new.time < prev.time) then
+      prev :: nativePolicy self new earlier
+    else nativeTies self new (prev :: earlier)
+
+def referenceInsert (self : Bool) (new : Frame) : List Frame → List Frame
+  | [] => [new]
+  | prev :: earlier =>
+    if !blocked self earlier &&
+        (decide (new.time < prev.time) || (new.time == prev.time && tieBefore new prev)) then
+      prev :: referenceInsert self new earlier
+    else new :: prev :: earlier
+
+private theorem tie_phase_exact (self : Bool) (new : Frame) (reversed : List Frame)
+    (bounded : ∀ prev ∈ reversed, prev.time ≤ new.time) :
+    nativeTies self new reversed = referenceInsert self new reversed := by
+  induction reversed with
+  | nil => rfl
+  | cons prev earlier ih =>
+    have notEarlier : ¬ new.time < prev.time := by
+      have := bounded prev (by simp)
+      omega
+    simp [nativeTies, referenceInsert, native_tie_before_exact, notEarlier, and_assoc, ih (fun p h => bounded p (by simp [h]))]
+
+/-- The two C++ passes equal a single lexicographic insertion on a prefix
+    already ordered by time, with the executing self head kept in place. -/
+theorem ftts_insertion_exact (self : Bool) (new : Frame) (reversed : List Frame)
+    (ordered : reversed.Pairwise (fun later earlier => earlier.time ≤ later.time)) :
+    nativePolicy self new reversed = referenceInsert self new reversed := by
+  induction reversed with
+  | nil => rfl
+  | cons prev earlier ih =>
+    obtain ⟨earlierBound, tailOrdered⟩ := List.pairwise_cons.mp ordered
+    by_cases headBlocked : blocked self earlier = true
+    · simp [nativePolicy, nativeTies, referenceInsert, headBlocked]
+    · have unblocked : blocked self earlier = false := Bool.eq_false_iff.mpr headBlocked
+      by_cases comesFirst : new.time < prev.time
+      · simp [nativePolicy, referenceInsert, unblocked, comesFirst, ih tailOrdered]
+      · rw [nativePolicy]
+        simp only [unblocked, Bool.not_false, decide_eq_false comesFirst, Bool.and_false, if_false]
+        apply tie_phase_exact
+        intro frame member
+        rcases List.mem_cons.mp member with rfl | earlierMember
+        · omega
+        · have := earlierBound frame earlierMember
+          omega
+
+#print axioms ftts_insertion_exact
+
+end AriaNativeFttsInsertion
