@@ -282,3 +282,85 @@ theorem ftts_insertion_exact (self : Bool) (new : Frame) (reversed : List Frame)
 #print axioms ftts_insertion_exact
 
 end AriaNativeFttsInsertion
+
+namespace AriaNativeFttsInsertion
+
+private theorem protected_ties (new head : Frame) (pending : List Frame) :
+    nativeTies true new (pending ++ [head]) = nativeTies false new pending ++ [head] := by
+  induction pending with
+  | nil => simp [nativeTies, blocked]
+  | cons prev earlier ih =>
+    simp [nativeTies, blocked, ih]
+    split <;> rfl
+
+/-- In FTTS a self-send leaves the executing slot in place. Only the pending
+    suffix participates in insertion, even when its first arrival is earlier. -/
+theorem protected_head_is_separate (new head : Frame) (pending : List Frame) :
+    nativePolicy true new (pending ++ [head]) = nativePolicy false new pending ++ [head] := by
+  induction pending with
+  | nil => simp [nativePolicy, nativeTies, blocked]
+  | cons prev earlier ih =>
+    by_cases earlierTime : new.time < prev.time
+    · simp [nativePolicy, blocked, earlierTime, ih]
+    · simpa [nativePolicy, blocked, earlierTime] using protected_ties new head (prev :: earlier)
+
+private theorem insert_membership (self : Bool) (new item : Frame) (frames : List Frame) :
+    item ∈ referenceInsert self new frames ↔ item = new ∨ item ∈ frames := by
+  induction frames with
+  | nil => simp [referenceInsert]
+  | cons prev earlier ih =>
+    rw [referenceInsert]
+    split <;> simp [ih, or_left_comm]
+
+theorem pending_insertion_preserves_time_order (new : Frame) (pending : List Frame)
+    (ordered : pending.Pairwise (fun a b => b.time ≤ a.time)) :
+    (nativePolicy false new pending).Pairwise (fun a b => b.time ≤ a.time) := by
+  rw [ftts_insertion_exact false new pending ordered]
+  induction pending with
+  | nil => simp [referenceInsert]
+  | cons prev earlier ih =>
+    obtain ⟨bound, tailOrdered⟩ := List.pairwise_cons.mp ordered
+    simp only [referenceInsert, blocked, Bool.false_and, Bool.not_false, Bool.true_and]
+    split
+    · rename_i moves
+      refine List.pairwise_cons.mpr ⟨?_, ih tailOrdered⟩
+      intro frame member
+      rcases (insert_membership false new frame earlier).mp member with rfl | old
+      · simp only [Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq] at moves
+        rcases moves with earlierTime | sameTime <;> omega
+      · exact bound _ old
+    · rename_i stops
+      have after : prev.time ≤ new.time := by
+        by_cases earlierTime : new.time < prev.time
+        · simp [earlierTime] at stops
+        · omega
+      refine List.pairwise_cons.mpr ⟨?_, ordered⟩
+      intro frame member
+      rcases List.mem_cons.mp member with rfl | old
+      · exact after
+      · exact Int.le_trans (bound _ old) after
+
+private def sample (time : Int) : Frame := ⟨time, 0, 1, 0, 0, []⟩
+
+/-- The exposed queue, including the executing head, can be unsorted before a
+    second send. A negative after offset produces precisely this case. -/
+theorem executing_queue_need_not_be_time_sorted :
+    ¬ (nativePolicy true (sample (-1)) [sample 0]).Pairwise
+      (fun later earlier => earlier.time ≤ later.time) := by
+  decide
+
+end AriaNativeFttsInsertion
+
+namespace AriaNativeSendArguments
+
+/-- Two postfix arguments on one variable give opposite payloads under the
+    two permitted C++ function-argument schedules. -/
+def postfixPair (leftFirst : Bool) (initial : Int) : List Int :=
+  if leftFirst then [initial, initial + 1] else [initial + 1, initial]
+
+theorem postfix_argument_order_is_observable (initial : Int) :
+    postfixPair true initial ≠ postfixPair false initial := by
+  have different : initial ≠ initial + 1 := by omega
+  simp [postfixPair, different]
+
+end AriaNativeSendArguments

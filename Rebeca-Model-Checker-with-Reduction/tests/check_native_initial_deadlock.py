@@ -113,6 +113,46 @@ main {{ Source origin(dest):(); Destination dest(origin):(); }}
     return name, actual
 
 
+def run_send_obligations(output, jar):
+    directory = output / "send-obligations"
+    directory.mkdir()
+    source = directory / "Probe.rebeca"
+    source.write_text("""
+reactiveclass Probe(4) {
+    statevars { int count; }
+    Probe() { count = 0; self.start(); }
+    msgsrv start() {
+        self.deliver(1, 2) after(-1);
+        self.deliver(7, 9);
+    }
+    msgsrv orderDependent() { self.deliver(count++, count++); }
+    msgsrv deliver(int a, int b) { assertion(false, "deliver reached"); }
+}
+main { Probe probe():(); }
+""")
+    run_tool(["java", "-jar", jar, "-s", source, "-e", "TIMED_REBECA", "-v", "2.3",
+              "-o", directory], directory, "generate.log")
+    generated = (directory / "ProbeActor.cpp").read_text()
+    update = "ariaPostUpdateInt(_ref_count, AriaIntOp::add)"
+    if f"_timed_msg_deliver(myID, {update}, {update}," not in generated:
+        raise ValueError("C++ argument sequencing changed; recheck the Lean obligation")
+    runtime = directory / "AbstractTimedActor.cpp"
+    original = runtime.read_text()
+    marker = "    timeEnqueue(this->executionTime, executionTime);"
+    if original.count(marker) != 1:
+        raise ValueError("Timed enqueue instrumentation anchor changed")
+    runtime.write_text(original.replace(marker, """
+    if (queueTail == 2 && this->executionTime[0] == 0 && this->executionTime[1] == -1)
+        std::cerr << "observed unsorted executing head" << std::endl;
+""" + marker))
+    result = compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+    if ("observed unsorted executing head" not in (directory / "errors.log").read_text()
+            or result["result"] != "assertion failed"
+            or "deliver reached" not in (directory / "report.xml").read_text()):
+        raise ValueError((directory, result))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -135,6 +175,7 @@ def main():
                         for cap in (0, 1, 2)]
         for name, result in pool.map(lambda case: run_destination(output, jar, *case), destinations):
             print(name, result, flush=True)
+    print("send-obligations", run_send_obligations(output, jar), flush=True)
 
 
 if __name__ == "__main__":
