@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from check_scalar_cpp_translation import method, same_tokens
 from run_cycle_barriers import ROOT, compile_run
 from validate_local_svi_gate import run_tool
 
@@ -26,6 +27,79 @@ def run_case(output, jar, case):
     return name, actual
 
 
+def run_destination(output, jar, extension, capacity):
+    name = f"{extension.lower()}-destination-{capacity}"
+    case_dir = output / name
+    case_dir.mkdir()
+    source = case_dir / "Destination.rebeca"
+    source.write_text(f"""
+reactiveclass Source(1) {{
+    knownrebecs {{ Destination dest; }}
+    Source() {{ self.start(); }}
+    msgsrv start() {{ dest.deliver(7); dest.deliver(9); }}
+}}
+reactiveclass Destination({capacity}) {{
+    knownrebecs {{ Source origin; }}
+    statevars {{ int total; int received; }}
+    Destination() {{ total = 0; received = 0; }}
+    msgsrv deliver(int value) {{
+        assertion(sender == origin, "wrong sender");
+        total = total + value;
+        received = received + 1;
+        if (received == 2 && total == 16) {{
+            assertion(false, "both payloads arrived");
+        }}
+    }}
+}}
+main {{ Source origin(dest):(); Destination dest(origin):(); }}
+""")
+    run_tool(["java", "-jar", jar, "-s", source, "-e", extension, "-v", "2.3",
+              "-o", case_dir], case_dir, "generate.log")
+    runtime = (case_dir / "AbstractActor.cpp").read_text()
+    _, enqueue = method(runtime, "AbstractActor::enqueueMessage")
+    same_tokens(enqueue, """
+        if (maxQueueLength > 0) {
+            while (queueTail < maxQueueLength - 1 && messageQueue[queueTail]) {
+                queueTail++;
+            }
+            if (!messageQueue[queueTail]) {
+                messageQueue[queueTail] = message;
+                senderQueue[queueTail] = sender;
+                return;
+            }
+        }
+        throw QueueOverflowException(string("Queue overflow in ") + string(myName), this);
+    """, "destination queue scan and overflow")
+    _, copy = method(runtime, "AbstractActor::enqueue")
+    same_tokens(copy, """
+        for (int cnt = 0; cnt < size; cnt++) {
+            queue[queueTail][cnt] = message[cnt];
+        }
+    """, "destination payload copy")
+    _, deliver = method((case_dir / "DestinationActor.cpp").read_text(),
+                        "DestinationActor::_msg_deliver")
+    same_tokens(deliver, """
+        queueTail = 0;
+        enqueueMessage(DELIVER, senderId);
+        if (maxParamLength != 0) {
+            int index = 0;
+            byte paramsValues[maxParamLength];
+            memset(paramsValues, 0, maxParamLength);
+            memcpy(&paramsValues[index], &_ref_value, (1 * INT_SIZE));
+            index += (1 * INT_SIZE);
+            enqueue(paramQueue, paramsValues, maxParamLength);
+        }
+    """, "generated destination handler stub")
+    actual = compile_run(case_dir, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+    verdict, diagnostic = (("assertion failed", "both payloads arrived") if capacity == 2
+                           else ("queue overflow", "Queue overflow in dest"))
+    reports_detail = capacity == 2 or extension == "CORE_REBECA"
+    report = (case_dir / "report.xml").read_text()
+    if actual["result"] != verdict or (reports_detail and diagnostic not in report):
+        raise ValueError((name, actual, verdict, diagnostic))
+    return name, actual
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -44,6 +118,10 @@ def main():
     with ThreadPoolExecutor(max_workers=3) as pool:
         for name, verdict in pool.map(lambda case: run_case(output, jar, case), cases):
             print(name, verdict, flush=True)
+        destinations = [(extension, cap) for extension in ("CORE_REBECA", "TIMED_REBECA")
+                        for cap in (0, 1, 2)]
+        for name, result in pool.map(lambda case: run_destination(output, jar, *case), destinations):
+            print(name, result, flush=True)
 
 
 if __name__ == "__main__":
