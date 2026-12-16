@@ -1,5 +1,6 @@
 import NativeRuntimeInvariants
 import NativeCheckedFloatCast
+import NativeHandlerConformance
 
 namespace AriaNativeMessageIds
 
@@ -219,5 +220,47 @@ theorem wide_restored_parameter_cast (target : Target) (format : Format)
 #print axioms self_and_known_lookup
 #print axioms initial_sender_roundtrip
 #print axioms restored_dispatch_resolves_sender
+
+open AriaNativeHandlerConformance AriaScalarSnapshot AriaScalarAst AriaScalarCppText
+
+/-- Replay a checked scalar handler from the current physical queue snapshot,
+    including any successful table insertions between saving and dispatch. -/
+theorem accepted_wide_attempt_exact
+    {source cpp actor handler : String} {names : Names} {typed : Body} {native : Statement}
+    (accepted : AriaScalarRebecaSource.check source cpp actor handler names typed native = true)
+    (saved : Words) (slots width slot : Nat)
+    (layout : WellPacked saved slots width)
+    (messageFits : ∀ id ∈ saved.messages, id < 4294967296)
+    (senderFits : ∀ id ∈ saved.senders, id < 4294967296)
+    (params fields : List Int) (selected : saved.payloads[slot]? = some (wordBytes (payload width params)))
+    (store : saved.store = wordBytes (packInts fields))
+    (fitsParams : ∀ v ∈ params, fitsInt v) (fitsFields : ∀ v ∈ fields, fitsInt v)
+    {order : List Nat → List Nat} {before after : Table} {index : Nat}
+    (interned : probe before (widePack saved) (order (widePack saved)) = some index)
+    (later : InternRun order (writeBytes before (widePack saved) index) after) (out : AriaScalarAst.Result) :
+    ∃ parsed, AriaScalarRebecaSource.parseHandler source actor handler = some (names, parsed) ∧
+      (let restored := wideRestore slots width ((after index).getD [])
+       let arguments := readInts params.length ((promote slot restored.payloads).headD [] |>.map Int.ofNat)
+       let state := readInts fields.length (restored.store.map Int.ofNat)
+       (∃ path, attempt (AriaScalarNative.compileBody (fun i => arguments[i]?.getD 0)
+         native.lower (fun i => state[i]?.getD 0)) path = some out) ↔
+         Executes (fun i => params[i]?.getD 0) parsed (fun i => fields[i]?.getD 0) out) := by
+  have read := (save_reads_exact_bytes (probe_hit interned)).1
+  let logical : Table := fun _ => some (pack saved)
+  have logicalStored : SaveAt (pack saved) index logical logical := .reuse rfl
+  obtain ⟨parsed, sourceParsed, exactOutcome⟩ :=
+    accepted_saved_attempt_exact accepted saved slots width slot layout.1 layout.2.1
+      layout.2.2.1 layout.2.2.2 params fields selected store fitsParams fitsFields
+      logical logical index logicalStored out
+  dsimp only [logical, Option.getD] at exactOutcome
+  rw [stored_words_roundtrip saved slots width layout.1 layout.2.1 layout.2.2.1 layout.2.2.2]
+    at exactOutcome
+  refine ⟨parsed, sourceParsed, ?_⟩
+  dsimp only
+  rw [run_preserves_bytes later read, Option.getD_some,
+    wide_snapshot_roundtrip saved layout messageFits senderFits]
+  exact exactOutcome
+
+#print axioms accepted_wide_attempt_exact
 
 end AriaNativeMessageIds
