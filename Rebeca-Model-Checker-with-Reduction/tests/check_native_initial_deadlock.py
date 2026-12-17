@@ -134,8 +134,11 @@ main { Probe probe():(); }
               "-o", directory], directory, "generate.log")
     generated = (directory / "ProbeActor.cpp").read_text()
     update = "ariaPostUpdateInt(_ref_count, AriaIntOp::add)"
-    if f"_timed_msg_deliver(myID, {update}, {update}," not in generated:
-        raise ValueError("C++ argument sequencing changed; recheck the Lean obligation")
+    ordered = (f"auto __aria_send_arg_0 = {update}; "
+               f"auto __aria_send_arg_1 = {update}; ")
+    if (ordered not in generated or
+            "_timed_msg_deliver(myID, __aria_send_arg_0, __aria_send_arg_1," not in generated):
+        raise ValueError("C++ send arguments are not evaluated left to right")
     runtime = directory / "AbstractTimedActor.cpp"
     original = runtime.read_text()
     marker = "    timeEnqueue(this->executionTime, executionTime);"

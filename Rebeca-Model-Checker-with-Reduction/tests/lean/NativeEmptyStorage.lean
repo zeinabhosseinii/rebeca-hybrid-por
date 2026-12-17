@@ -178,6 +178,38 @@ theorem evaluated_payload_roundtrip {store : Store} {args : Arguments} {exprs : 
 
 end AriaNativeSendArguments
 
+namespace AriaNativeSequentialSend
+
+/-- An argument evaluator returns its value and the store after its side effects. -/
+abbrev Argument (Store : Type) := Store → Int × Store
+
+/-- The generated C++ now assigns each argument to its own local in this order. -/
+def evaluate {Store : Type} (store : Store) : List (Argument Store) → List Int × Store
+  | [] => ([], store)
+  | argument :: rest =>
+    let (value, next) := argument store
+    let (values, final) := evaluate next rest
+    (value :: values, final)
+
+theorem evaluate_cons {Store : Type} (store : Store)
+    (argument : Argument Store) (rest : List (Argument Store)) :
+    evaluate store (argument :: rest) =
+      let (value, next) := argument store
+      let (values, final) := evaluate next rest
+      (value :: values, final) := rfl
+
+/-- Two postfix increments have one deterministic payload and final store. -/
+theorem two_postincrements (initial : Int) :
+    evaluate initial [fun n => (n, n + 1), fun n => (n, n + 1)] =
+      ([initial, initial + 1], initial + 2) := by
+  simp [evaluate]
+  omega
+
+#print axioms evaluate_cons
+#print axioms two_postincrements
+
+end AriaNativeSequentialSend
+
 namespace AriaNativeFttsInsertion
 
 structure Frame where

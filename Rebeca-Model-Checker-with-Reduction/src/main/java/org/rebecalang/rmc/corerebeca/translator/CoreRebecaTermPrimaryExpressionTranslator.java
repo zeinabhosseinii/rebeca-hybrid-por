@@ -29,20 +29,31 @@ public class CoreRebecaTermPrimaryExpressionTranslator extends AbstractStatement
 		if (termPrimary.getParentSuffixPrimary() != null) {
 			boolean isMessageServer = termPrimary.getLabel() == CoreRebecaLabelUtility.MSGSRV;
 			boolean isBuiltIn = termPrimary.getLabel() == CoreRebecaLabelUtility.BUILT_IN_METHOD;
-			if (isMessageServer)
-				retValue = "_msg_" + retValue;
-			else if (!isBuiltIn)
-				retValue = "_synchmethod_" + retValue;
-			else if (isBuiltIn && retValue.equals("get"))
-				retValue = "operator[]";
-			String params = "(";
-			if (isMessageServer)
-				params += "myID, ";
-			for (Expression expression : termPrimary.getParentSuffixPrimary().getArguments()) {
-				params += statementTranslatorContainer.translate(expression, "") + ", ";
+			if (isMessageServer) {
+				StringBuilder ordered = new StringBuilder("([&]() { auto __aria_send_receiver = __aria_send_receiver_expr__; ");
+				int argument = 0;
+				for (Expression expression : termPrimary.getParentSuffixPrimary().getArguments()) {
+					ordered.append("auto __aria_send_arg_").append(argument).append(" = ")
+							.append(statementTranslatorContainer.translate(expression, "")).append("; ");
+					argument++;
+				}
+				ordered.append("return __aria_send_receiver->_msg_").append(retValue).append("(myID");
+				for (int index = 0; index < argument; index++)
+					ordered.append(", __aria_send_arg_").append(index);
+				ordered.append("); }())");
+				retValue = ordered.toString();
+			} else {
+				if (!isBuiltIn)
+					retValue = "_synchmethod_" + retValue;
+				else if (retValue.equals("get"))
+					retValue = "operator[]";
+				String params = "(";
+				for (Expression expression : termPrimary.getParentSuffixPrimary().getArguments()) {
+					params += statementTranslatorContainer.translate(expression, "") + ", ";
+				}
+				params = (params.length() == 1 ? params : params.substring(0, params.length() - 2)) + ")";
+				retValue += params;
 			}
-			params = (params.length() == 1 ? params : params.substring(0, params.length() - 2)) + ")";
-			retValue += params;
 		} else {
 			retValue = "_ref_" + retValue;
 		}

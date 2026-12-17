@@ -73,24 +73,31 @@ public class TimedRebecaTermPrimaryExpressionTranslator extends CoreRebecaTermPr
 
 			if (termPrimary.getParentSuffixPrimary() != null && 
 					termPrimary.getLabel() == CoreRebecaLabelUtility.MSGSRV) {
-				retValue += "_timed_msg_" + termPrimary.getName() + "(myID";
+				retValue += "([&]() { auto __aria_send_receiver = __aria_send_receiver_expr__; ";
+				int argument = 0;
 				for (Expression expression : termPrimary.getParentSuffixPrimary().getArguments()) {
-					retValue += ", " + statementTranslatorContainer.translate(expression, "");
+					retValue += "auto __aria_send_arg_" + argument + " = "
+							+ statementTranslatorContainer.translate(expression, "") + "; ";
+					argument++;
 				}
-				retValue += ", ";
 				Expression afterExpression = ((TimedRebecaParentSuffixPrimary)termPrimary.getParentSuffixPrimary()).getAfterExpression();
 				Expression deadlineExpression = ((TimedRebecaParentSuffixPrimary)termPrimary.getParentSuffixPrimary()).getDeadlineExpression();
 				if (afterExpression != null) {
-					retValue += statementTranslatorContainer.translate(afterExpression, "") + " + _ref_now, ";
+					retValue += "auto __aria_send_after = "
+							+ statementTranslatorContainer.translate(afterExpression, "") + " + _ref_now; ";
 				} else {
-					retValue += "_ref_now, ";
+					retValue += "auto __aria_send_after = _ref_now; ";
 				}
 				if (deadlineExpression != null) {
-					retValue += statementTranslatorContainer.translate(deadlineExpression, "") + " + _ref_now";
+					retValue += "auto __aria_send_deadline = "
+							+ statementTranslatorContainer.translate(deadlineExpression, "") + " + _ref_now; ";
 				} else {
-					retValue += "MAX_TIME";
+					retValue += "auto __aria_send_deadline = MAX_TIME; ";
 				}
-				retValue = retValue + ")";
+				retValue += "return __aria_send_receiver->_timed_msg_" + termPrimary.getName() + "(myID";
+				for (int index = 0; index < argument; index++)
+					retValue += ", __aria_send_arg_" + index;
+				retValue += ", __aria_send_after, __aria_send_deadline); }())";
 				return retValue;
 			} else {
 				return super.translate(termPrimary, tab);

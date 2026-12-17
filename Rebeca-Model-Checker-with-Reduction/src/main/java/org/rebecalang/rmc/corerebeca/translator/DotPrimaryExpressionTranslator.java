@@ -1,9 +1,11 @@
 package org.rebecalang.rmc.corerebeca.translator;
 
 import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
+import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaLabelUtility;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.ArrayType;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.DotPrimary;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Statement;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.TermPrimary;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Type;
 import org.rebecalang.rmc.AbstractStatementTranslator;
 import org.rebecalang.rmc.StatementTranslationException;
@@ -54,6 +56,11 @@ public class DotPrimaryExpressionTranslator extends AbstractStatementTranslator 
 						"\".\" + methodName + \"line " +
 						dotPrimary.getLineNumber() +
 						"\"), " + tempVariable + ")";
+			}
+			if (dotPrimary.getRight() instanceof TermPrimary &&
+					((TermPrimary) dotPrimary.getRight()).getLabel() == CoreRebecaLabelUtility.MSGSRV) {
+				String send = statementTranslatorContainer.translate(dotPrimary.getRight(), "");
+				return send.replace("__aria_send_receiver_expr__", retValue);
 			}
 			retValue += "->";
 		} else {
