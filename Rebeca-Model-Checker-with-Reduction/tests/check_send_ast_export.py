@@ -75,6 +75,7 @@ def main():
     lines.append("  | _ => none")
     projected = []
     exported_sends = []
+    certificates = []
     for index, ((declarations, target), (tag, name, args)) in enumerate(zip(spans, ast["sends"], strict=True)):
         if tag != "send" or name != target:
             raise ValueError("C++ message server disagrees with Java AST")
@@ -84,6 +85,15 @@ def main():
         lines.append(
             f"theorem checked{index} : checkSource extractedBindings {arguments} "
             f"{quote(declarations)} = true := by decide")
+        certificates.append(f"cert{index}")
+        lines.extend([
+            f"def cert{index} : AriaCertifiedSendHandler.Certificate extractedBindings where",
+            f"  send := ⟨{quote(name)}, {arguments}⟩",
+            f"  declarations := {quote(declarations)}",
+            f"  args := (({arguments} : List SourceArg).mapM (resolve extractedBindings)).getD []",
+            "  resolved := by rfl",
+            f"  accepted := checked{index}",
+        ])
         lines.append(
             f"#check AriaIntSendBytes.checked_int_send_exact extractedBindings "
             f"{arguments} {quote(declarations)} checked{index}")
@@ -94,7 +104,11 @@ def main():
         "theorem exportedExact : extract projectedHandler = some exportedHandler := by rfl",
         "example : Extracts projectedHandler exportedHandler := "
         "(extraction_exact _ _).mp exportedExact",
-        "#check whole_handler_exact exportedExact",
+        f"def certificates := [{', '.join(certificates)}]",
+        "theorem certificatesCover : extract projectedHandler = "
+        "some (certificates.map AriaCertifiedSendHandler.Certificate.send) := by rfl",
+        "#check AriaCertifiedSendHandler.certified_handler_exact "
+        "projectedHandler certificates certificatesCover",
         "example : extract (projectedHandler ++ [.unsupported]) = none := by rfl",
     ])
     fixture = out / "SendAstFixture.lean"

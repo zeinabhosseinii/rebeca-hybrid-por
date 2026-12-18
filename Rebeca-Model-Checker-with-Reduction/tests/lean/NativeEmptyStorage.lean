@@ -883,3 +883,92 @@ theorem whole_handler_exact
 #print axioms whole_handler_exact
 
 end AriaSendHandlerCertificate
+
+namespace AriaCertifiedSendHandler
+
+open AriaResolvedSend AriaCheckedSendText AriaCheckedSendExpression
+open AriaNativeEmptyStorage AriaIntSendBytes AriaSendHandlerCertificate
+
+structure Certificate (lookup : String → Option Binding) where
+  send : Send
+  declarations : String
+  args : List Argument
+  resolved : send.args.mapM (resolve lookup) = some args
+  accepted : checkSource lookup send.args declarations = true
+
+structure FrameContext where
+  store : Store
+  capacity : Nat
+  queued : List Envelope
+  fits : queued.length ≤ capacity
+  tag : Nat
+  sender : Nat
+  live : tag ≠ 0
+
+abbrev Results (Outcome : Type) := List (Except Fault Outcome)
+
+def nativeStep (cert : Certificate lookup) (ctx : FrameContext)
+    (resume : Option (List (Option Envelope)) → Store → Results Outcome) :
+    Option (Results Outcome) :=
+  checkedExecution cert.declarations cert.args ctx.store
+    (fun vs => nativeFrame (vs.length * 4) ctx.tag ctx.sender ctx.live vs)
+    (fun frame next => resume (nativeEnqueue frame (queueImage ctx.capacity ctx.queued)) next)
+
+def referenceStep (cert : Certificate lookup) (ctx : FrameContext)
+    (resume : Option (List (Option Envelope)) → Store → Results Outcome) : Results Outcome :=
+  AriaNativeSendContinuation.finish
+    (fun vs => referenceFrame (vs.length * 4) ctx.tag ctx.sender ctx.live vs)
+    (fun frame next =>
+      resume ((referenceEnqueue ctx.capacity ctx.queued frame).map (queueImage ctx.capacity)) next)
+    (AriaNativeSendContinuation.run (fun e s => [reference e s]) ctx.store
+      (cert.args.map Argument.referenceExpr))
+
+theorem step_exact (cert : Certificate lookup) (ctx : FrameContext)
+    (resume : Option (List (Option Envelope)) → Store → Results Outcome) :
+    nativeStep cert ctx resume = some (referenceStep cert ctx resume) := by
+  obtain ⟨args, resolved, exactStep⟩ := checked_int_send_exact lookup cert.send.args
+    cert.declarations cert.accepted ctx.store ctx.capacity ctx.queued ctx.fits
+    ctx.tag ctx.sender ctx.live resume
+  rw [cert.resolved] at resolved
+  cases resolved
+  exact exactStep
+
+/-- The adapter supplies the packed queue image for a send and interprets
+    its result. It decides whether to stop or enter the suffix handler. -/
+structure Adapter (State Outcome : Type) where
+  context : Send → State → FrameContext
+  resume : Send → State → (State → Results Outcome) →
+    Option (List (Option Envelope)) → Store → Results Outcome
+
+def runNative (adapter : Adapter State Outcome) (done : State → Results Outcome) :
+    List (Certificate lookup) → State → Results Outcome
+  | [], state => done state
+  | cert :: rest, state =>
+    (nativeStep cert (adapter.context cert.send state)
+      (adapter.resume cert.send state (runNative adapter done rest))).getD []
+
+def runReference (adapter : Adapter State Outcome) (done : State → Results Outcome) :
+    List (Certificate lookup) → State → Results Outcome
+  | [], state => done state
+  | cert :: rest, state =>
+    referenceStep cert (adapter.context cert.send state)
+      (adapter.resume cert.send state (runReference adapter done rest))
+
+/-- Certificates discharge step agreement at every position, even when
+    earlier sends change the state passed to the suffix. -/
+theorem certified_handler_exact (ast : List AstStatement) (certs : List (Certificate lookup))
+    (exported : extract ast = some (certs.map Certificate.send))
+    (adapter : Adapter State Outcome) (done : State → Results Outcome) (state : State) :
+    Extracts ast (certs.map Certificate.send) ∧
+    runNative adapter done certs state = runReference adapter done certs state := by
+  refine ⟨(extraction_exact _ _).mp exported, ?_⟩
+  clear exported ast
+  induction certs generalizing state with
+  | nil => rfl
+  | cons cert rest ih =>
+    simp only [runNative, runReference, step_exact, Option.getD_some]
+    rw [funext ih]
+
+#print axioms certified_handler_exact
+
+end AriaCertifiedSendHandler
