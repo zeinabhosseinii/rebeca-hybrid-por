@@ -659,3 +659,68 @@ theorem accepted_arguments_continue_exact
 #print axioms accepted_arguments_continue_exact
 
 end AriaCheckedSendText
+
+namespace AriaResolvedSend
+
+open AriaCheckedSendText AriaCheckedSendExpression AriaNativeEmptyStorage
+
+inductive Binding where
+  | intSlot (slot : Nat)
+  | intArray (values : List Int)
+
+inductive SourceArg where
+  | literal (value : Nat)
+  | increment (name : String)
+  | read (name : String) (line : Nat) (offset : SourceArg)
+
+/-- Resolve the supported int expressions before checking C++ text.
+    A missing name or use of the wrong kind of binding rejects the send. -/
+def resolve (lookup : String → Option Binding) : SourceArg → Option Argument
+  | .literal n =>
+    if n < 2147483648 then some (.natLiteral n) else none
+  | .increment name =>
+    match lookup name with
+    | some (.intSlot slot) => some (.increment name slot)
+    | _ => none
+  | .read name line offset => do
+    match ← lookup name with
+    | .intArray values => return .read name values line (← resolve lookup offset)
+    | .intSlot _ => none
+
+def checkSource (lookup : String → Option Binding) (source : List SourceArg)
+    (cpp : String) : Bool :=
+  match source.mapM (resolve lookup) with
+  | none => false
+  | some args => check cpp args
+
+/-- If the source and C++ declarations pass the check, replacing both
+    argument evaluation and packed queue insertion preserves the continuation.
+    The same envelope builder fixes the tag, sender and bytes on both sides. -/
+theorem checked_send_queue_exact
+    (lookup : String → Option Binding) (source : List SourceArg) (cpp : String)
+    (accepted : checkSource lookup source cpp = true)
+    (store : Store) (capacity : Nat) (queued : List Envelope)
+    (fits : queued.length ≤ capacity)
+    (message : List Int → Envelope)
+    (resume : Option (List (Option Envelope)) → Store → List (Except Fault Outcome)) :
+    ∃ args, source.mapM (resolve lookup) = some args ∧
+      cpp = argumentLocals 0 args ∧
+      checkedExecution cpp args store message
+        (fun frame next => resume (nativeEnqueue frame (queueImage capacity queued)) next) =
+      some (AriaNativeSendContinuation.finish message
+        (fun frame next =>
+          resume ((referenceEnqueue capacity queued frame).map (queueImage capacity)) next)
+        (AriaNativeSendContinuation.run (fun e s => [reference e s]) store
+          (args.map Argument.referenceExpr))) := by
+  cases h : source.mapM (resolve lookup) with
+  | none => simp [checkSource, h] at accepted
+  | some args =>
+    have checked : check cpp args = true := by simpa [checkSource, h] using accepted
+    have result := accepted_arguments_continue_exact checked store message
+      (fun frame next => resume (nativeEnqueue frame (queueImage capacity queued)) next)
+    refine ⟨args, rfl, result.1, ?_⟩
+    simpa only [native_enqueue_exact capacity queued _ fits] using result.2
+
+#print axioms checked_send_queue_exact
+
+end AriaResolvedSend
