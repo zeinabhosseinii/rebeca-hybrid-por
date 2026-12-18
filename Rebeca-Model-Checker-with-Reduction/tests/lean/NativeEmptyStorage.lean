@@ -446,3 +446,65 @@ theorem handler_send_agrees
 #print axioms handler_send_agrees
 
 end AriaNativeSendContinuation
+
+namespace AriaScalarSendReplay
+
+open AriaScalarAst AriaScalarNative AriaScalarSnapshot AriaUntimedReplay
+
+def compileArgs (store : Store) (args : Arguments) : List Expr → Tree (Option (List Int))
+  | [] => .leaf (some [])
+  | expr :: rest => (compileExpr store args expr).bind fun
+    | none => .leaf none
+    | some value => (compileArgs store args rest).bind fun tail =>
+        .leaf (tail.map (value :: ·))
+
+def referenceArgs (store : Store) (args : Arguments) : List Expr → List (Option (List Int))
+  | [] => [some []]
+  | expr :: rest => (expr.evaluate store args).flatMap fun
+    | none => [none]
+    | some value => (referenceArgs store args rest).map (Option.map (value :: ·))
+
+theorem args_exact (store : Store) (args : Arguments) (exprs : List Expr)
+    (result : Option (List Int)) :
+    Reaches (compileArgs store args exprs) result ↔ result ∈ referenceArgs store args exprs := by
+  induction exprs generalizing result with
+  | nil => simp [compileArgs, referenceArgs, leaf_exact, eq_comm]
+  | cons expr rest ih =>
+    simp only [compileArgs, referenceArgs, reaches_bind, compiled_expr_exact, List.mem_flatMap]
+    apply exists_congr
+    intro value
+    cases value <;> simp [reaches_bind, ih, leaf_exact, eq_comm]
+
+/-- End-to-end replay of the modeled scalar send and its continuation.
+    The reference receives values, while replay decodes the packed bytes. -/
+theorem packed_send_replay_exact (store : Store) (args : Arguments) (exprs : List Expr)
+    (width : Nat) (rejected : Outcome) (next : List Int → Tree Outcome)
+    (representable : ∀ values, some values ∈ referenceArgs store args exprs →
+      ∀ value ∈ values, fitsInt value)
+    (outcome : Outcome) :
+    outcome ∈ replay ((compileArgs store args exprs).bind fun
+      | none => .leaf rejected
+      | some values => next (readInts values.length (payload width values))) ↔
+    ∃ result ∈ referenceArgs store args exprs,
+      match result with
+      | none => rejected = outcome
+      | some values => Reaches (next values) outcome := by
+  rw [replay_exact, reaches_bind]
+  simp only [args_exact]
+  constructor
+  · rintro ⟨result, member, reached⟩
+    refine ⟨result, member, ?_⟩
+    cases result with
+    | none => exact (leaf_exact _ _).mp reached
+    | some values =>
+      simpa only [read_payload width values (representable values member)] using reached
+  · rintro ⟨result, member, reached⟩
+    refine ⟨result, member, ?_⟩
+    cases result with
+    | none => exact (leaf_exact _ _).mpr reached
+    | some values =>
+      simpa only [read_payload width values (representable values member)] using reached
+
+#print axioms packed_send_replay_exact
+
+end AriaScalarSendReplay
