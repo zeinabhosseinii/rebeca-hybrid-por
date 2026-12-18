@@ -73,16 +73,30 @@ def main():
             raise ValueError(f"unknown binding kind: {kind}")
         lines.append(f"  | {quote(name)} => some ({binding})")
     lines.append("  | _ => none")
+    projected = []
+    exported_sends = []
     for index, ((declarations, target), (tag, name, args)) in enumerate(zip(spans, ast["sends"], strict=True)):
         if tag != "send" or name != target:
             raise ValueError("C++ message server disagrees with Java AST")
         arguments = "[" + ", ".join(map(lean_arg, args)) + "]"
+        projected.append(f".selfSend {quote(name)} {arguments}")
+        exported_sends.append(f"⟨{quote(name)}, {arguments}⟩")
         lines.append(
             f"theorem checked{index} : checkSource extractedBindings {arguments} "
             f"{quote(declarations)} = true := by decide")
         lines.append(
             f"#check AriaIntSendBytes.checked_int_send_exact extractedBindings "
             f"{arguments} {quote(declarations)} checked{index}")
+    lines.extend([
+        "open AriaSendHandlerCertificate",
+        f"def projectedHandler : List AstStatement := [{', '.join(projected)}]",
+        f"def exportedHandler : List Send := [{', '.join(exported_sends)}]",
+        "theorem exportedExact : extract projectedHandler = some exportedHandler := by rfl",
+        "example : Extracts projectedHandler exportedHandler := "
+        "(extraction_exact _ _).mp exportedExact",
+        "#check whole_handler_exact exportedExact",
+        "example : extract (projectedHandler ++ [.unsupported]) = none := by rfl",
+    ])
     fixture = out / "SendAstFixture.lean"
     fixture.write_text((ROOT / "lean/NativeEmptyStorage.lean").read_text()
                        + "\n" + "\n".join(lines) + "\n")

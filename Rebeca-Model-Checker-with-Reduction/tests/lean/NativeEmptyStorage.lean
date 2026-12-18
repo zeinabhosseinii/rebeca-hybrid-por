@@ -793,3 +793,93 @@ theorem checked_int_send_exact
 #print axioms checked_int_send_exact
 
 end AriaIntSendBytes
+
+namespace AriaSendHandlerCertificate
+
+open AriaResolvedSend AriaCheckedSendText AriaCheckedSendExpression
+
+/-- A projection of the compiler AST. An unsupported statement occupies
+    its own position and cannot disappear from the exported handler. -/
+inductive AstStatement where
+  | selfSend (target : String) (args : List SourceArg)
+  | unsupported
+
+structure Send where
+  target : String
+  args : List SourceArg
+
+def extract : List AstStatement → Option (List Send)
+  | [] => some []
+  | .unsupported :: _ => none
+  | .selfSend target args :: tail =>
+    (extract tail).map (fun sends => ⟨target, args⟩ :: sends)
+
+inductive Extracts : List AstStatement → List Send → Prop where
+  | nil : Extracts [] []
+  | cons : Extracts tail sends →
+      Extracts (.selfSend target args :: tail) (⟨target, args⟩ :: sends)
+
+theorem extraction_exact (ast : List AstStatement) (sends : List Send) :
+    extract ast = some sends ↔ Extracts ast sends := by
+  induction ast generalizing sends with
+  | nil =>
+    constructor
+    · intro h
+      cases h
+      exact .nil
+    · intro h
+      cases h
+      rfl
+  | cons head tail ih =>
+    cases head with
+    | unsupported =>
+      constructor
+      · intro h
+        cases h
+      · intro h
+        cases h
+    | selfSend target args =>
+      constructor
+      · intro h
+        cases htail : extract tail with
+        | none => simp [extract, htail] at h
+        | some rest =>
+          have eq : ⟨target, args⟩ :: rest = sends := by simpa [extract, htail] using h
+          subst sends
+          exact .cons ((ih rest).mp htail)
+      · intro h
+        cases h with
+        | cons rest => simp [extract, (ih _).mpr rest]
+
+/-- Every checked send is instantiated with the continuation for its suffix.
+    This higher-order interface lets the per-send proof account for early
+    faults and queue effects before invoking the next statement. -/
+abbrev Step (State Outcome : Type) := (State → Outcome) → State → Outcome
+
+def run (step : Send → Step State Outcome) (done : State → Outcome) :
+    List Send → State → Outcome
+  | [] => done
+  | send :: tail => step send (run step done tail)
+
+theorem whole_handler_exact
+    {ast : List AstStatement} {sends : List Send} (exported : extract ast = some sends)
+    (native reference : Send → Step State Outcome) (done : State → Outcome)
+    (each : ∀ send ∈ sends, ∀ next state, native send next state = reference send next state)
+    (state : State) :
+    Extracts ast sends ∧ run native done sends state = run reference done sends state := by
+  refine ⟨(extraction_exact _ _).mp exported, ?_⟩
+  clear exported ast
+  induction sends generalizing state with
+  | nil => rfl
+  | cons send rest ih =>
+    have tail : ∀ next, run native done rest next = run reference done rest next := by
+      intro next
+      exact ih (fun s member => each s (by simp [member])) next
+    simp only [run]
+    rw [funext tail]
+    exact each send (by simp) _ _
+
+#print axioms extraction_exact
+#print axioms whole_handler_exact
+
+end AriaSendHandlerCertificate
