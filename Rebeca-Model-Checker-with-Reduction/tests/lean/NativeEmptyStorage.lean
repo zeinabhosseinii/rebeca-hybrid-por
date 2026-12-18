@@ -1048,3 +1048,47 @@ theorem concrete_handler_exact
 #print axioms concrete_handler_exact
 
 end AriaConcreteSendHandler
+
+namespace AriaFttsHandlerQueue
+
+open AriaNativeFttsInsertion
+
+abbrev Ordered (pending : List Frame) :=
+  pending.Pairwise (fun later earlier => earlier.time ≤ later.time)
+
+def nativeSends (head : Frame) (pending : List Frame) (sends : List Frame) : List Frame :=
+  (sends.foldl (fun queue frame => nativePolicy true frame queue) (pending ++ [head])).reverse
+
+def referenceSends (head : Frame) (pending : List Frame) (sends : List Frame) : List Frame :=
+  ((sends.foldl (fun queue frame => referenceInsert false frame queue) pending) ++ [head]).reverse
+
+/-- Successful sends compose on the pending suffix, with the executing
+    head protected throughout, including on equal-time payload swaps. -/
+theorem sends_exact (head : Frame) (pending sends : List Frame) (ordered : Ordered pending) :
+    nativeSends head pending sends = referenceSends head pending sends := by
+  induction sends generalizing pending with
+  | nil => rfl
+  | cons frame rest ih =>
+    simp only [nativeSends, referenceSends, List.foldl_cons]
+    rw [protected_head_is_separate]
+    have preserved := pending_insertion_preserves_time_order frame pending ordered
+    have step := ftts_insertion_exact false frame pending ordered
+    rw [← step]
+    exact ih _ preserved
+
+private def frame (tag : Nat) (bytes : List UInt8) : Frame :=
+  ⟨0, 0, tag, 0, 100, bytes⟩
+
+/-- With every time equal, the earlier append-only model is observably
+    different from FTTS even in the untimed priority fragment. -/
+theorem equal_time_payloads_disprove_append :
+    (nativeSends (frame 1 []) [] [frame 2 [9, 0, 0, 0], frame 2 [7, 0, 0, 0]]).map
+      Frame.bytes = [[], [7, 0, 0, 0], [9, 0, 0, 0]] ∧
+    (nativeSends (frame 1 []) [] [frame 2 [9, 0, 0, 0], frame 2 [7, 0, 0, 0]]).map
+      Frame.bytes ≠ [[], [9, 0, 0, 0], [7, 0, 0, 0]] := by
+  decide
+
+#print axioms sends_exact
+#print axioms equal_time_payloads_disprove_append
+
+end AriaFttsHandlerQueue

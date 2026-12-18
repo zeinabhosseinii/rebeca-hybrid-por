@@ -177,6 +177,31 @@ main { Probe probe():(); }
     return result
 
 
+def run_equal_time_self_sends(output, jar):
+    directory = output / "equal-time-self-sends"
+    directory.mkdir()
+    source = directory / "Probe.rebeca"
+    source.write_text("""
+reactiveclass Probe(4) {
+    Probe() { self.start(); }
+    msgsrv start() { self.deliver(9); self.deliver(7); }
+    msgsrv deliver(int value) {
+        assertion(value == 9, "FTTS dispatched seven first");
+        assertion(false, "append order dispatched nine first");
+    }
+}
+main { Probe probe():(); }
+""")
+    run_tool(["java", "-jar", jar, "-s", source, "-e", "TIMED_REBECA", "-v", "2.3",
+              "-o", directory], directory, "generate.log")
+    result = compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+    report = (directory / "report.xml").read_text()
+    if (result["result"] != "assertion failed" or "FTTS dispatched seven first" not in report
+            or "append order dispatched nine first" in report):
+        raise ValueError((directory, result))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -200,6 +225,7 @@ def main():
         for name, result in pool.map(lambda case: run_destination(output, jar, *case), destinations):
             print(name, result, flush=True)
     print("send-obligations", run_send_obligations(output, jar), flush=True)
+    print("equal-time-self-sends", run_equal_time_self_sends(output, jar), flush=True)
 
 
 if __name__ == "__main__":
