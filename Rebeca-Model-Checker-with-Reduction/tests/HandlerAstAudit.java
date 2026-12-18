@@ -147,8 +147,80 @@ public final class HandlerAstAudit {
         return result;
     }
 
+    private static TermPrimary stateTerm(Expression e) {
+        require(e.getClass() == TermPrimary.class, "expected field reference");
+        var term = (TermPrimary) e;
+        require(CoreRebecaLabelUtility.STATE_VARIABLE.equals(term.getLabel()) &&
+            term.getParentSuffixPrimary() == null, "expected actor state field");
+        return term;
+    }
+
+    private static JsonArray sendArgument(Expression e) {
+        if (e.getClass() == Literal.class) {
+            int value = literalValue(e);
+            require(value >= 0 && !"true".equals(((Literal) e).getLiteralValue()) &&
+                !"false".equals(((Literal) e).getLiteralValue()), "expected nonnegative integer");
+            return node("literal", new JsonPrimitive(value));
+        }
+        if (e.getClass() == PlusSubExpression.class) {
+            var update = (PlusSubExpression) e;
+            var term = stateTerm(update.getValue());
+            require("++".equals(update.getOperator()) && isInt(term.getType()) &&
+                term.getIndices().isEmpty(), "expected int field postfix increment");
+            return node("increment", new JsonPrimitive(term.getName()));
+        }
+        var term = stateTerm(e);
+        require(term.getType() instanceof ArrayType array &&
+            isInt(array.getOrdinaryPrimitiveType()) &&
+            array.getDimensions().size() == 1 && term.getIndices().size() == 1,
+            "expected a one-dimensional int array read");
+        var offset = term.getIndices().get(0);
+        return node("read", new JsonPrimitive(term.getName()),
+            new JsonPrimitive(offset.getLineNumber()), sendArgument(offset));
+    }
+
+    private static JsonObject exportSends(ReactiveClassDeclaration actor, MsgsrvDeclaration handler) {
+        var result = new JsonObject();
+        var bindings = new JsonArray();
+        int slot = 0;
+        for (var field : actor.getStatevars()) {
+            for (var declaration : field.getVariableDeclarators()) {
+                var name = new JsonPrimitive(declaration.getVariableName());
+                if (isInt(field.getType()))
+                    bindings.add(node("intSlot", name, new JsonPrimitive(slot++)));
+                else if (field.getType() instanceof ArrayType array &&
+                    isInt(array.getOrdinaryPrimitiveType()) && array.getDimensions().size() == 1)
+                    bindings.add(node("intArray", name, new JsonPrimitive(array.getDimensions().get(0))));
+            }
+        }
+        var sends = new JsonArray();
+        for (var statement : handler.getBlock().getStatements()) {
+            require(statement.getClass() == DotPrimary.class, "expected straight-line self sends");
+            var dot = (DotPrimary) statement;
+            require(dot.getLeft().getClass() == TermPrimary.class &&
+                "self".equals(((TermPrimary) dot.getLeft()).getName()) &&
+                dot.getRight().getClass() == TermPrimary.class, "expected self send");
+            var send = (TermPrimary) dot.getRight();
+            require(CoreRebecaLabelUtility.MSGSRV.equals(send.getLabel()) &&
+                send.getParentSuffixPrimary() != null, "expected message server call");
+            var target = actor.getMsgsrvs().stream().filter(m -> m.getName().equals(send.getName()))
+                .findFirst().orElseThrow();
+            var actual = send.getParentSuffixPrimary().getArguments();
+            require(target.getFormalParameters().size() == actual.size() &&
+                target.getFormalParameters().stream().allMatch(p -> isInt(p.getType())),
+                "expected all-int handler signature");
+            var arguments = new JsonArray();
+            for (var arg : actual) arguments.add(sendArgument(arg));
+            sends.add(node("send", new JsonPrimitive(send.getName()), arguments));
+        }
+        result.add("bindings", bindings);
+        result.add("sends", sends);
+        return result;
+    }
+
     public static void main(String[] args) throws Exception {
-        require(args.length == 4, "usage: HandlerAstAudit model.rebeca class handler output.json");
+        require(args.length == 4 || (args.length == 5 && "--sends".equals(args[4])),
+            "usage: HandlerAstAudit model.rebeca class handler output.json [--sends]");
         try (var context = new AnnotationConfigApplicationContext(CompilerConfig.class)) {
             var compiler = context.getBean(RebecaModelCompiler.class);
             var errors = context.getBean(ExceptionContainer.class);
@@ -161,6 +233,10 @@ public final class HandlerAstAudit {
             require(actor.getExtends() == null, "inherited fields are outside this adapter");
             var handler = actor.getMsgsrvs().stream().filter(item -> item.getName().equals(args[2]))
                 .findFirst().orElseThrow();
+            if (args.length == 5) {
+                Files.writeString(Path.of(args[3]), exportSends(actor, handler) + "\n");
+                return;
+            }
             var adapter = new HandlerAstAudit(actor, handler);
             var result = new JsonObject();
             result.add("fields", names(adapter.fields));

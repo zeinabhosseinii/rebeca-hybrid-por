@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Check the Java send export against actual Timed C++ using Lean.
+
+Run with LEAN_PATH pointing at the compiled dependencies of NativeEmptyStorage.
+The fixture describes argument declarations only, including the declared array
+extent. It does not validate the representation of the live array contents.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+from check_native_initial_deadlock import run_send_obligations
+
+ROOT = Path(__file__).resolve().parent
+
+
+def quote(value):
+    if not value.isascii():
+        raise ValueError("fixture expects ASCII")
+    return json.dumps(value)
+
+
+def lean_arg(node):
+    match node:
+        case ["literal", value]:
+            return f".literal {value}"
+        case ["increment", name]:
+            return f".increment {quote(name)}"
+        case ["read", name, line, offset]:
+            return f".read {quote(name)} {line} ({lean_arg(offset)})"
+        case _:
+            raise ValueError(f"unsupported AST node: {node!r}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--lean", required=True, type=Path)
+    parser.add_argument("--jar", required=True, type=Path)
+    options = parser.parse_args()
+    out = options.output.resolve()
+    jar = options.jar.resolve()
+    out.mkdir()
+    run_send_obligations(out, jar)
+    probe = out / "send-obligations"
+    classes = out / "classes"
+    classes.mkdir()
+    subprocess.run(["javac", "--release", "17", "-cp", str(jar), "-d", str(classes),
+                    str(ROOT / "HandlerAstAudit.java")], check=True)
+    exported = out / "start.json"
+    subprocess.run(["java", "-cp", os.pathsep.join(map(str, (classes, jar))),
+                    "HandlerAstAudit", str(probe / "Probe.rebeca"), "Probe", "start",
+                    str(exported), "--sends"], check=True)
+    ast = json.loads(exported.read_text())
+    source = (probe / "ProbeActor.cpp").read_text()
+    body = source.split("ProbeActor::msgsrvstart (", 1)[1].split("_RETURN_POINT_START:", 1)[0]
+    spans = re.findall(
+        r"(auto __aria_send_arg_0 = .*?)auto __aria_send_after = .*?"
+        r"return __aria_send_receiver->_timed_msg_(\w+)\(", body)
+    if len(spans) != len(ast["sends"]) or len(spans) != 2:
+        raise ValueError("C++ send count disagrees with Java AST fixture")
+    lines = ["open AriaResolvedSend", "set_option maxRecDepth 4096",
+             "def extractedBindings : String → Option Binding"]
+    for kind, name, value in ast["bindings"]:
+        if kind == "intSlot":
+            binding = f".intSlot {value}"
+        elif kind == "intArray":
+            binding = f".intArray (List.replicate {value} 0)"
+        else:
+            raise ValueError(f"unknown binding kind: {kind}")
+        lines.append(f"  | {quote(name)} => some ({binding})")
+    lines.append("  | _ => none")
+    for index, ((declarations, target), (tag, name, args)) in enumerate(zip(spans, ast["sends"], strict=True)):
+        if tag != "send" or name != target:
+            raise ValueError("C++ message server disagrees with Java AST")
+        arguments = "[" + ", ".join(map(lean_arg, args)) + "]"
+        lines.append(
+            f"theorem checked{index} : checkSource extractedBindings {arguments} "
+            f"{quote(declarations)} = true := by decide")
+        lines.append(
+            f"#check AriaIntSendBytes.checked_int_send_exact extractedBindings "
+            f"{arguments} {quote(declarations)} checked{index}")
+    fixture = out / "SendAstFixture.lean"
+    fixture.write_text((ROOT / "lean/NativeEmptyStorage.lean").read_text()
+                       + "\n" + "\n".join(lines) + "\n")
+    subprocess.run([str(options.lean.resolve()), str(fixture)], check=True)
+
+
+if __name__ == "__main__":
+    main()
