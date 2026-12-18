@@ -724,3 +724,72 @@ theorem checked_send_queue_exact
 #print axioms checked_send_queue_exact
 
 end AriaResolvedSend
+
+namespace AriaIntSendBytes
+
+open AriaScalarSnapshot AriaNativeEmptyStorage AriaCheckedSendExpression
+open AriaCheckedSendText AriaResolvedSend
+
+/-- The generated int stub clears the buffer, copies a four-byte word,
+    advances the offset, and repeats. This model assumes little-endian
+    four-byte int object representations and room for every copy. -/
+def copyWords : List Int → Nat → List Int
+  | [], remaining => List.replicate remaining 0
+  | value :: rest, remaining => intBytes value ++ copyWords rest (remaining - 4)
+
+theorem copy_words_exact (values : List Int) (width : Nat)
+    (room : values.length * 4 ≤ width) :
+    copyWords values width = payload width values := by
+  induction values generalizing width with
+  | nil => rfl
+  | cons value rest ih =>
+    have tailRoom : rest.length * 4 ≤ width - 4 := by simp only [List.length_cons] at room; omega
+    rw [copyWords, ih _ tailRoom]
+    simp only [payload, packInts, List.flatMap_cons, List.length_append,
+      List.append_assoc]
+    change intBytes value ++ rest.flatMap intBytes ++
+      List.replicate (width - 4 - (rest.flatMap intBytes).length) 0 =
+      intBytes value ++ rest.flatMap intBytes ++
+      List.replicate (width - (4 + (rest.flatMap intBytes).length)) 0
+    rw [Nat.sub_sub]
+
+def nativeFrame (width tag sender : Nat) (live : tag ≠ 0) (values : List Int) : Envelope :=
+  ⟨tag, live, sender, (copyWords values width).map (fun b => UInt8.ofNat b.toNat)⟩
+
+def referenceFrame (width tag sender : Nat) (live : tag ≠ 0) (values : List Int) : Envelope :=
+  ⟨tag, live, sender, (payload width values).map (fun b => UInt8.ofNat b.toNat)⟩
+
+theorem frame_exact (width tag sender : Nat) (live : tag ≠ 0) (values : List Int)
+    (room : values.length * 4 ≤ width) :
+    nativeFrame width tag sender live values = referenceFrame width tag sender live values := by
+  simp [nativeFrame, referenceFrame, copy_words_exact values width room]
+
+/-- Compose the separately modeled byte writer with argument evaluation and
+    queue insertion. The width is specialized to the int argument count. -/
+theorem checked_int_send_exact
+    (lookup : String → Option Binding) (source : List SourceArg) (cpp : String)
+    (accepted : checkSource lookup source cpp = true)
+    (store : Store) (capacity : Nat) (queued : List Envelope)
+    (fits : queued.length ≤ capacity) (tag sender : Nat) (live : tag ≠ 0)
+    (resume : Option (List (Option Envelope)) → Store → List (Except Fault Outcome)) :
+    ∃ args, source.mapM (resolve lookup) = some args ∧
+      checkedExecution cpp args store
+        (fun vs => nativeFrame (vs.length * 4) tag sender live vs)
+        (fun frame next => resume (nativeEnqueue frame (queueImage capacity queued)) next) =
+      some (AriaNativeSendContinuation.finish
+        (fun vs => referenceFrame (vs.length * 4) tag sender live vs)
+        (fun frame next =>
+          resume ((referenceEnqueue capacity queued frame).map (queueImage capacity)) next)
+        (AriaNativeSendContinuation.run (fun e s => [reference e s]) store
+          (args.map Argument.referenceExpr))) := by
+  have bytes : (fun vs => nativeFrame (vs.length * 4) tag sender live vs) =
+      (fun vs => referenceFrame (vs.length * 4) tag sender live vs) :=
+    funext fun vs => frame_exact _ _ _ _ vs (Nat.le_refl _)
+  obtain ⟨args, resolved, _, execution⟩ := checked_send_queue_exact lookup source cpp
+    accepted store capacity queued fits
+    (fun vs => referenceFrame (vs.length * 4) tag sender live vs) resume
+  exact ⟨args, resolved, by rw [bytes]; exact execution⟩
+
+#print axioms checked_int_send_exact
+
+end AriaIntSendBytes

@@ -120,14 +120,14 @@ def run_send_obligations(output, jar):
     source.write_text("""
 reactiveclass Probe(4) {
     statevars { int count; int[2] values; }
-    Probe() { count = 0; values[0] = 7; self.start(); }
+    Probe() { count = 0; values[0] = -258; self.start(); }
     msgsrv start() {
         self.deliver(values[count++], count++) after(-1);
         self.deliver(7, 9);
     }
     msgsrv orderDependent() { self.deliver(count++, count++); }
     msgsrv deliver(int a, int b) {
-        assertion(a == 7 && b == 1 && count == 2, "incorrect send arguments");
+        assertion(a == -258 && b == 1 && count == 2, "incorrect send arguments");
         assertion(false, "deliver reached");
     }
 }
@@ -142,6 +142,19 @@ main { Probe probe():(); }
     if (ordered not in generated or
             "_timed_msg_deliver(myID, __aria_send_arg_0, __aria_send_arg_1," not in generated):
         raise ValueError("C++ send arguments are not evaluated left to right")
+    # Observe the complete encoded payload at the actual queue write.
+    copy = "enqueue(paramQueue, paramsValues, maxParamLength);"
+    if copy not in generated:
+        raise ValueError("Payload enqueue instrumentation anchor changed")
+    (directory / "ProbeActor.cpp").write_text(generated.replace(copy, """
+            if (index == 8) {
+                std::cerr << "packed int payload:";
+                for (int byteIndex = 0; byteIndex < maxParamLength; ++byteIndex)
+                    std::cerr << ' ' << static_cast<unsigned int>(
+                        static_cast<unsigned char>(paramsValues[byteIndex]));
+                std::cerr << std::endl;
+            }
+""" + copy))
     runtime = directory / "AbstractTimedActor.cpp"
     original = runtime.read_text()
     marker = "    timeEnqueue(this->executionTime, executionTime);"
@@ -152,7 +165,9 @@ main { Probe probe():(); }
         std::cerr << "observed unsorted executing head" << std::endl;
 """ + marker))
     result = compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
-    if ("observed unsorted executing head" not in (directory / "errors.log").read_text()
+    errors = (directory / "errors.log").read_text()
+    if ("packed int payload: 254 254 255 255 1 0 0 0" not in errors.splitlines()
+            or "observed unsorted executing head" not in errors
             or result["result"] != "assertion failed"
             or "deliver reached" not in (directory / "report.xml").read_text()):
         raise ValueError((directory, result))
