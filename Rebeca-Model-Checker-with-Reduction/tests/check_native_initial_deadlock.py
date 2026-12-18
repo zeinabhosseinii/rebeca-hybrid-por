@@ -41,6 +41,9 @@ reactiveclass Source(1) {{
         int base = 5;
         dest.deliver(base + 4);
         dest.deliver(base + 2);
+        if ({capacity} < 2) {{
+            assertion(false, "continued after queue overflow");
+        }}
     }}
 }}
 reactiveclass Destination({capacity}) {{

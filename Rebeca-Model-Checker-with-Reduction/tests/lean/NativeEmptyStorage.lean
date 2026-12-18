@@ -972,3 +972,79 @@ theorem certified_handler_exact (ast : List AstStatement) (certs : List (Certifi
 #print axioms certified_handler_exact
 
 end AriaCertifiedSendHandler
+
+namespace AriaConcreteSendHandler
+
+open AriaCertifiedSendHandler AriaNativeEmptyStorage AriaCheckedSendExpression
+open AriaSendHandlerCertificate
+
+structure State (capacity : Nat) where
+  store : Store
+  queued : List Envelope
+  fits : queued.length ≤ capacity
+
+inductive Outcome (capacity : Nat) where
+  | complete (state : State capacity)
+  | queueOverflow (state : State capacity)
+  | invalidImage
+
+def decode : List (Option Envelope) → List Envelope
+  | [] => []
+  | none :: rest => decode rest
+  | some next :: rest => next :: decode rest
+
+theorem decode_image (capacity : Nat) (queued : List Envelope) :
+    decode (queueImage capacity queued) = queued := by
+  have empty : ∀ n, decode (List.replicate n (none : Option Envelope)) = [] := by
+    intro n
+    induction n with
+    | zero => rfl
+    | succ n ih => simp [List.replicate_succ, decode, ih]
+  unfold queueImage
+  induction queued with
+  | nil => simp [empty]
+  | cons first rest _ =>
+    have go : ∀ xs : List Envelope, ∀ n,
+        decode (xs.map some ++ List.replicate n none) = xs := by
+      intro xs n
+      induction xs with
+      | nil => simp [empty]
+      | cons x xs ih => simp [decode, ih]
+    apply go
+
+/-- Overflow keeps prior sends and the effects of argument evaluation.
+    A successful send gives its updated store and queue to the suffix. -/
+def resume (before : State capacity) (next : State capacity → Results (Outcome capacity))
+    (image : Option (List (Option Envelope))) (store : Store) : Results (Outcome capacity) :=
+  match image with
+  | none => [.ok (.queueOverflow { before with store := store })]
+  | some image =>
+    let queued := decode image
+    if fits : queued.length ≤ capacity then next ⟨store, queued, fits⟩
+    else [.ok .invalidImage]
+
+theorem resume_on_image (before : State capacity)
+    (next : State capacity → Results (Outcome capacity))
+    (queued : List Envelope) (fits : queued.length ≤ capacity) (store : Store) :
+    resume before next (some (queueImage capacity queued)) store =
+      next ⟨store, queued, fits⟩ := by
+  simp [resume, decode_image, fits]
+
+def adapter (tag : Send → { n : Nat // n ≠ 0 }) (sender : Nat) :
+    Adapter (State capacity) (Outcome capacity) where
+  context send state :=
+    ⟨state.store, capacity, state.queued, state.fits, (tag send).val, sender, (tag send).property⟩
+  resume := fun _ before next => resume before next
+
+theorem concrete_handler_exact
+    (ast : List AstStatement) (certs : List (Certificate lookup))
+    (exported : extract ast = some (certs.map Certificate.send))
+    (tag : Send → { n : Nat // n ≠ 0 }) (sender : Nat) (state : State capacity) :
+    Extracts ast (certs.map Certificate.send) ∧
+      runNative (adapter tag sender) (fun s => [.ok (.complete s)]) certs state =
+      runReference (adapter tag sender) (fun s => [.ok (.complete s)]) certs state :=
+  certified_handler_exact ast certs exported (adapter tag sender) _ state
+
+#print axioms concrete_handler_exact
+
+end AriaConcreteSendHandler

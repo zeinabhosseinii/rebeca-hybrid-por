@@ -109,6 +109,8 @@ def main():
         "some (certificates.map AriaCertifiedSendHandler.Certificate.send) := by rfl",
         "#check AriaCertifiedSendHandler.certified_handler_exact "
         "projectedHandler certificates certificatesCover",
+        "#check AriaConcreteSendHandler.concrete_handler_exact "
+        "projectedHandler certificates certificatesCover",
         "example : extract (projectedHandler ++ [.unsupported]) = none := by rfl",
     ])
     fixture = out / "SendAstFixture.lean"
