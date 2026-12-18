@@ -202,6 +202,26 @@ main { Probe probe():(); }
     return result
 
 
+def run_send_time_overflow(output, jar, clause):
+    directory = output / f"send-{clause}-overflow"
+    directory.mkdir()
+    source = directory / "Probe.rebeca"
+    source.write_text(f"""
+reactiveclass Probe(4) {{
+    Probe() {{ self.start() after(1); }}
+    msgsrv start() {{ self.target() {clause}(2147483647); }}
+    msgsrv target() {{ assertion(false, "overflowing send reached target"); }}
+}}
+main {{ Probe probe():(); }}
+""")
+    run_tool(["java", "-jar", jar, "-s", source, "-e", "TIMED_REBECA", "-v", "2.3",
+              "-o", directory], directory, "generate.log")
+    result = compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+    if result["result"] != "integer overflow":
+        raise ValueError((directory, result))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -226,6 +246,8 @@ def main():
             print(name, result, flush=True)
     print("send-obligations", run_send_obligations(output, jar), flush=True)
     print("equal-time-self-sends", run_equal_time_self_sends(output, jar), flush=True)
+    for clause in ("after", "deadline"):
+        print(f"send-{clause}-overflow", run_send_time_overflow(output, jar, clause), flush=True)
 
 
 if __name__ == "__main__":

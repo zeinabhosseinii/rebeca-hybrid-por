@@ -1186,7 +1186,7 @@ def literalCpp (value : Int) : String :=
 def initializer (offset : Option Int) (otherwise : String) : String :=
   match offset with
   | none => otherwise
-  | some value => literalCpp value ++ " + _ref_now"
+  | some value => "ariaCheckedIntAdd({" ++ literalCpp value ++ ", _ref_now})"
 
 def declarations (timing : Timing) : String :=
   "auto __aria_send_after = " ++ initializer timing.after "_ref_now" ++ "; " ++
@@ -1236,6 +1236,117 @@ theorem timed_handler_exact
   exact (AriaCertifiedFttsHandler.certified_ftts_handler_exact ast _
     (by simpa [List.map_map, CheckedAction.action] using covered) capacity state).2
 
+def checkedOffset (offset : Option Int) (now defaultValue : Int) : Option Int :=
+  match offset with
+  | none => some defaultValue
+  | some value => AriaScalarAst.checkedInt (value + now)
+
+def checkedTimes (timing : Timing) (now maxTime : Int) : Option (Int × Int) := do
+  let arrival ← checkedOffset timing.after now now
+  let expiry ← checkedOffset timing.deadline now maxTime
+  pure (arrival, expiry)
+
+theorem wide_time_sum_safe (offset now : Int)
+    (offsetFits : AriaScalarSnapshot.fitsInt offset) (nowFits : AriaScalarSnapshot.fitsInt now) :
+    -(2^63 : Int) ≤ offset + now ∧ offset + now < (2^63 : Int) := by
+  unfold AriaScalarSnapshot.fitsInt at *
+  omega
+
+theorem checked_times_in_range (timing : Timing) (now maxTime arrival expiry : Int)
+    (clock : AriaScalarSnapshot.fitsInt now) (maximum : AriaScalarSnapshot.fitsInt maxTime)
+    (success : checkedTimes timing now maxTime = some (arrival, expiry)) :
+    (arrival, expiry) = times timing now maxTime ∧
+      AriaScalarSnapshot.fitsInt arrival ∧ AriaScalarSnapshot.fitsInt expiry := by
+  cases timing with
+  | mk after deadline =>
+    cases after <;> cases deadline <;>
+      simp_all [checkedTimes, checkedOffset, times, AriaScalarAst.checkedInt,
+        AriaScalarSnapshot.fitsInt] <;> split at success <;> simp_all
+    all_goals try (split at success <;> simp_all)
+    all_goals omega
+
+namespace CheckedRun
+
+open AriaCheckedSendExpression AriaCertifiedFttsHandler AriaNativeFttsInsertion
+
+inductive Outcome where
+  | complete (state : State)
+  | queueOverflow (state : State)
+  | clockOverflow (state : State)
+  | argumentFault (fault : Fault)
+
+def referenceTimes (timing : Timing) (now maxTime : Int) : Option (Int × Int) :=
+  let result := times timing now maxTime
+  if (-2147483648 ≤ result.1 ∧ result.1 < 2147483648) ∧
+      (-2147483648 ≤ result.2 ∧ result.2 < 2147483648) then
+    some result else none
+
+theorem time_step_exact (timing : Timing) (now maxTime : Int)
+    (clock : AriaScalarSnapshot.fitsInt now) (maximum : AriaScalarSnapshot.fitsInt maxTime) :
+    checkedTimes timing now maxTime = referenceTimes timing now maxTime := by
+  cases timing with
+  | mk after deadline =>
+    cases after <;> cases deadline <;>
+      simp_all [checkedTimes, checkedOffset, times, referenceTimes,
+        AriaScalarAst.checkedInt, AriaScalarSnapshot.fitsInt]
+    all_goals try (split <;> simp_all)
+    all_goals try (split <;> simp_all)
+    all_goals omega
+
+def execute (eval : Expr → Store → Result) (time : Timing → Int → Int → Option (Int × Int))
+    (encode : List Int → List UInt8) (insert : Frame → Pending → Pending)
+    (now maxTime priority : Int) (tag sender capacity : Nat) (state : State) :
+    List (CheckedAction lookup) → List Outcome
+  | [] => [.complete state]
+  | item :: tail =>
+    (AriaNativeSendContinuation.run (fun e s => [eval e s]) state.store
+      (item.cert.args.map AriaCheckedSendText.Argument.referenceExpr)).flatMap fun
+    | .error fault => [.argumentFault fault]
+    | .ok (values, store) =>
+      let afterArgs := { state with store := store }
+      match time item.timing now maxTime with
+      | none => [.clockOverflow afterArgs]
+      | some (arrival, expiry) =>
+        if state.pending.val.length + 1 < capacity then
+          let frame : Frame := ⟨arrival, priority, tag, sender, expiry, encode values⟩
+          execute eval time encode insert now maxTime priority tag sender capacity
+            ⟨store, insert frame state.pending⟩ tail
+        else [.queueOverflow afterArgs]
+
+theorem handler_exact (actions : List (CheckedAction lookup))
+    (now maxTime priority : Int) (tag sender capacity : Nat) (state : State)
+    (clock : AriaScalarSnapshot.fitsInt now) (maximum : AriaScalarSnapshot.fitsInt maxTime) :
+    execute emitted checkedTimes nativeBytes insertNative now maxTime priority tag sender capacity state actions =
+      execute reference referenceTimes referenceBytes insertReference now maxTime priority tag sender capacity state actions := by
+  induction actions generalizing state with
+  | nil => rfl
+  | cons item tail ih =>
+    rw [execute, execute]
+    have evalEq : emitted = reference := funext fun e => funext (emitted_exact e)
+    have bytesEq : nativeBytes = referenceBytes := funext fun vs => by
+      simp [nativeBytes, referenceBytes, AriaIntSendBytes.copy_words_exact vs _ (Nat.le_refl _)]
+    have insertEq : insertNative = insertReference := funext fun frame => funext (insert_exact frame)
+    rw [evalEq, bytesEq, insertEq] at ih
+    rw [evalEq, bytesEq, insertEq, time_step_exact item.timing now maxTime clock maximum]
+    congr 1
+    funext result
+    cases result with
+    | error => rfl
+    | ok pair =>
+      obtain ⟨values, store⟩ := pair
+      cases h : referenceTimes item.timing now maxTime with
+      | none => simp [h]
+      | some frame =>
+        obtain ⟨arrival, expiry⟩ := frame
+        simp only [h]
+        split
+        · exact ih _
+        · rfl
+
+#print axioms handler_exact
+end CheckedRun
+
+#print axioms checked_times_in_range
 #print axioms timed_handler_exact
 #print axioms checked_timing_exact
 

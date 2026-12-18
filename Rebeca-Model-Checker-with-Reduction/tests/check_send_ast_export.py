@@ -141,6 +141,13 @@ def main():
         "| [.complete s] => s.pending.val.length == 2 && s.store 0 == 2 | _ => false) = true := by decide",
 
     ])
+    lines.extend([
+        "#check AriaFttsTimingCertificate.CheckedRun.handler_exact [timed0, timed1]",
+        "example : AriaFttsTimingCertificate.checkedTimes ⟨some 2147483647, none⟩ "
+        "1 2147483647 = none := by decide",
+        "example : AriaFttsTimingCertificate.checkedTimes ⟨none, some 2147483647⟩ "
+        "1 2147483647 = none := by decide",
+    ])
     fixture = out / "SendAstFixture.lean"
     fixture.write_text((ROOT / "lean/NativeEmptyStorage.lean").read_text()
                        + "\n" + "\n".join(lines) + "\n")

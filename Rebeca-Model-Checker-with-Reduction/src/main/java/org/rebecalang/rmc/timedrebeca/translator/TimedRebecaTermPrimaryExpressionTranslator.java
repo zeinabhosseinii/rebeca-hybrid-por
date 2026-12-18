@@ -83,14 +83,14 @@ public class TimedRebecaTermPrimaryExpressionTranslator extends CoreRebecaTermPr
 				Expression afterExpression = ((TimedRebecaParentSuffixPrimary)termPrimary.getParentSuffixPrimary()).getAfterExpression();
 				Expression deadlineExpression = ((TimedRebecaParentSuffixPrimary)termPrimary.getParentSuffixPrimary()).getDeadlineExpression();
 				if (afterExpression != null) {
-					retValue += "auto __aria_send_after = "
-							+ statementTranslatorContainer.translate(afterExpression, "") + " + _ref_now; ";
+					retValue += "auto __aria_send_after = ariaCheckedIntAdd({"
+							+ statementTranslatorContainer.translate(afterExpression, "") + ", _ref_now}); ";
 				} else {
 					retValue += "auto __aria_send_after = _ref_now; ";
 				}
 				if (deadlineExpression != null) {
-					retValue += "auto __aria_send_deadline = "
-							+ statementTranslatorContainer.translate(deadlineExpression, "") + " + _ref_now; ";
+					retValue += "auto __aria_send_deadline = ariaCheckedIntAdd({"
+							+ statementTranslatorContainer.translate(deadlineExpression, "") + ", _ref_now}); ";
 				} else {
 					retValue += "auto __aria_send_deadline = MAX_TIME; ";
 				}
