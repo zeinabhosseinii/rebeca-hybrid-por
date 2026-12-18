@@ -396,3 +396,53 @@ theorem postfix_argument_order_is_observable (initial : Int) :
   simp [postfixPair, different]
 
 end AriaNativeSendArguments
+
+namespace AriaNativeSendContinuation
+
+/-- Each argument can branch or fail after updating the store. A fault
+    skips the remaining arguments and the handler continuation. -/
+def run (eval : Expr → Store → List (Except Fault (Value × Store)))
+    (store : Store) : List Expr → List (Except Fault (List Value × Store))
+  | [] => [.ok ([], store)]
+  | expr :: rest => (eval expr store).flatMap fun
+    | .error fault => [.error fault]
+    | .ok (value, next) =>
+      (run eval next rest).map (Except.map fun (values, final) => (value :: values, final))
+
+theorem arguments_agree
+    {native reference : Expr → Store → List (Except Fault (Value × Store))}
+    (step : ∀ expr store, native expr store = reference expr store)
+    (exprs : List Expr) (store : Store) :
+    run native store exprs = run reference store exprs := by
+  induction exprs generalizing store with
+  | nil => rfl
+  | cons expr rest ih => simp [run, step, ih]
+
+def finish (encode : List Value → Bytes)
+    (continueHandler : Bytes → Store → List (Except Fault Outcome))
+    (results : List (Except Fault (List Value × Store))) :
+    List (Except Fault Outcome) :=
+  results.flatMap fun
+    | .error fault => [.error fault]
+    | .ok (values, store) => continueHandler (encode values) store
+
+/-- Compose argument agreement with the rest of the handler, including
+    any queue insertion failures reported by the continuation. -/
+theorem handler_send_agrees
+    {native reference : Expr → Store → List (Except Fault (Value × Store))}
+    {encodeNative encodeReference : List Value → Bytes}
+    {continueNative continueReference : Bytes → Store → List (Except Fault Outcome)}
+    (step : ∀ expr store, native expr store = reference expr store)
+    (encode : ∀ values, encodeNative values = encodeReference values)
+    (continuation : ∀ bytes store, continueNative bytes store = continueReference bytes store)
+    (exprs : List Expr) (store : Store) :
+    finish encodeNative continueNative (run native store exprs) =
+      finish encodeReference continueReference (run reference store exprs) := by
+  rw [arguments_agree step]
+  have enc : encodeNative = encodeReference := funext encode
+  have cont : continueNative = continueReference := funext fun bytes => funext (continuation bytes)
+  rw [enc, cont]
+
+#print axioms handler_send_agrees
+
+end AriaNativeSendContinuation
