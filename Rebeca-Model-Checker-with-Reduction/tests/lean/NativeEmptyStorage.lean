@@ -1173,3 +1173,70 @@ theorem native_pending_is_physical_suffix (frame head : Frame) (pending : Pendin
 #print axioms certified_ftts_handler_exact
 
 end AriaCertifiedFttsHandler
+
+namespace AriaFttsTimingCertificate
+
+structure Timing where
+  after : Option Int
+  deadline : Option Int
+
+def literalCpp (value : Int) : String :=
+  if value < 0 then "(" ++ toString value ++ ")" else toString value
+
+def initializer (offset : Option Int) (otherwise : String) : String :=
+  match offset with
+  | none => otherwise
+  | some value => literalCpp value ++ " + _ref_now"
+
+def declarations (timing : Timing) : String :=
+  "auto __aria_send_after = " ++ initializer timing.after "_ref_now" ++ "; " ++
+  "auto __aria_send_deadline = " ++ initializer timing.deadline "MAX_TIME" ++ "; "
+
+/-- Integers denote mathematical times. Native signed arithmetic bounds
+    and the runtime's MAX_TIME configuration are separate checks. -/
+def times (timing : Timing) (now maxTime : Int) : Int × Int :=
+  (timing.after.elim now (· + now), timing.deadline.elim maxTime (· + now))
+
+def check (timing : Timing) (cpp : String) : Bool :=
+  decide (cpp = declarations timing)
+
+structure CheckedAction (lookup : String → Option AriaResolvedSend.Binding) where
+  cert : AriaCertifiedSendHandler.Certificate lookup
+  timing : Timing
+  cppTiming : String
+  checked : check timing cppTiming = true
+
+def CheckedAction.action (item : CheckedAction lookup)
+    (now maxTime priority : Int) (tag sender : Nat) : AriaCertifiedFttsHandler.Action lookup :=
+  let (atTime, deadline) := times item.timing now maxTime
+  ⟨item.cert, ⟨atTime, priority, tag, sender, deadline, []⟩⟩
+
+theorem checked_timing_exact (item : CheckedAction lookup)
+    (now maxTime priority : Int) (tag sender : Nat) :
+    item.cppTiming = declarations item.timing ∧
+      ((item.action now maxTime priority tag sender).header.time,
+       (item.action now maxTime priority tag sender).header.deadline) =
+      times item.timing now maxTime :=
+  ⟨of_decide_eq_true item.checked, rfl⟩
+
+/-- Use the checked AST offsets to construct the whole handler's frames.
+    Labels and runtime clock values are inputs from the enclosing state. -/
+theorem timed_handler_exact
+    (ast : List AriaSendHandlerCertificate.AstStatement)
+    (actions : List (CheckedAction lookup))
+    (now maxTime priority : Int) (tag sender capacity : Nat)
+    (state : AriaCertifiedFttsHandler.State)
+    (covered : AriaSendHandlerCertificate.extract ast =
+      some (actions.map fun item => item.cert.send)) :
+    let plan := actions.map fun item => item.action now maxTime priority tag sender
+    AriaCertifiedFttsHandler.execute AriaCheckedSendExpression.emitted
+      AriaCertifiedFttsHandler.nativeBytes AriaCertifiedFttsHandler.insertNative capacity state plan =
+    AriaCertifiedFttsHandler.execute AriaCheckedSendExpression.reference
+      AriaCertifiedFttsHandler.referenceBytes AriaCertifiedFttsHandler.insertReference capacity state plan := by
+  exact (AriaCertifiedFttsHandler.certified_ftts_handler_exact ast _
+    (by simpa [List.map_map, CheckedAction.action] using covered) capacity state).2
+
+#print axioms timed_handler_exact
+#print axioms checked_timing_exact
+
+end AriaFttsTimingCertificate

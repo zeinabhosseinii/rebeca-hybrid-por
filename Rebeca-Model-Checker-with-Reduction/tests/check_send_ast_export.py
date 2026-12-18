@@ -58,7 +58,7 @@ def main():
     source = (probe / "ProbeActor.cpp").read_text()
     body = source.split("ProbeActor::msgsrvstart (", 1)[1].split("_RETURN_POINT_START:", 1)[0]
     spans = re.findall(
-        r"(auto __aria_send_arg_0 = .*?)auto __aria_send_after = .*?"
+        r"((?:auto __aria_send_arg_0 = .*?)?)(auto __aria_send_after = .*?)"
         r"return __aria_send_receiver->_timed_msg_(\w+)\(", body)
     if len(spans) != len(ast["sends"]) or len(spans) != 2:
         raise ValueError("C++ send count disagrees with Java AST fixture")
@@ -73,10 +73,16 @@ def main():
             raise ValueError(f"unknown binding kind: {kind}")
         lines.append(f"  | {quote(name)} => some ({binding})")
     lines.append("  | _ => none")
+    max_time = int(re.search(r"^#define MAX_TIME (0x[0-9a-fA-F]+|[0-9]+)\s*$",
+                             (probe / "Config.h").read_text(), re.MULTILINE)[1], 0)
     projected = []
     exported_sends = []
     certificates = []
-    for index, ((declarations, target), (tag, name, args)) in enumerate(zip(spans, ast["sends"], strict=True)):
+    actions = []
+    for index, ((declarations, timing_cpp, target), (tag, name, args, after, deadline)) in enumerate(
+            zip(spans, ast["sends"], strict=True)):
+        after_term = "none" if after is None else f"some ({after})"
+        deadline_term = "none" if deadline is None else f"some ({deadline})"
         if tag != "send" or name != target:
             raise ValueError("C++ message server disagrees with Java AST")
         arguments = "[" + ", ".join(map(lean_arg, args)) + "]"
@@ -94,6 +100,15 @@ def main():
             "  resolved := by rfl",
             f"  accepted := checked{index}",
         ])
+        lines.extend([
+            f"def timed{index} : AriaFttsTimingCertificate.CheckedAction extractedBindings where",
+            f"  cert := cert{index}",
+            f"  timing := ⟨{after_term}, {deadline_term}⟩",
+            f"  cppTiming := {quote(timing_cpp)}",
+            "  checked := by decide",
+            f"#check AriaFttsTimingCertificate.checked_timing_exact timed{index}",
+        ])
+        actions.append(f"timed{index}.action 0 {max_time} 0 1 0")
         lines.append(
             f"#check AriaIntSendBytes.checked_int_send_exact extractedBindings "
             f"{arguments} {quote(declarations)} checked{index}")
@@ -113,10 +128,11 @@ def main():
         "projectedHandler certificates certificatesCover",
         "example : extract (projectedHandler ++ [.unsupported]) = none := by rfl",
         "open AriaCertifiedFttsHandler",
-        "def fttsActions : List (Action extractedBindings) := "
-        "[⟨cert0, ⟨-1, 0, 1, 0, 100, []⟩⟩, ⟨cert1, ⟨0, 0, 1, 0, 100, []⟩⟩]",
+        f"def fttsActions : List (Action extractedBindings) := [{', '.join(actions)}]",
         "def initialFtts : AriaCertifiedFttsHandler.State := ⟨fun _ => 0, ⟨[], by simp [AriaFttsHandlerQueue.Ordered]⟩⟩",
         "#check certified_ftts_handler_exact projectedHandler fttsActions certificatesCover",
+        "#check AriaFttsTimingCertificate.timed_handler_exact projectedHandler "
+        f"[timed0, timed1] 0 {max_time} 0 1 0",
         "example : (match execute AriaCheckedSendExpression.emitted nativeBytes "
         "insertNative 2 initialFtts fttsActions with "
         "| [.overflow s] => s.pending.val.length == 1 && s.store 0 == 2 | _ => false) = true := by decide",

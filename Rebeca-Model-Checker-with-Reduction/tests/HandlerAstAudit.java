@@ -14,6 +14,7 @@ import org.rebecalang.compiler.modelcompiler.RebecaModelCompiler;
 import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaLabelUtility;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.*;
 import org.rebecalang.compiler.utils.CompilerExtension;
+import org.rebecalang.compiler.modelcompiler.timedrebeca.objectmodel.TimedRebecaParentSuffixPrimary;
 import org.rebecalang.compiler.utils.CoreVersion;
 import org.rebecalang.compiler.utils.ExceptionContainer;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -179,6 +180,23 @@ public final class HandlerAstAudit {
             new JsonPrimitive(offset.getLineNumber()), sendArgument(offset));
     }
 
+    private static JsonElement timeOffset(Expression expression) {
+        if (expression == null) return com.google.gson.JsonNull.INSTANCE;
+        boolean negative = expression.getClass() == UnaryExpression.class;
+        if (negative) {
+            var unary = (UnaryExpression) expression;
+            require("-".equals(unary.getOperator()), "expected unary minus for timing");
+            expression = unary.getExpression();
+        }
+        require(expression.getClass() == Literal.class, "expected a decimal timing literal");
+        var literal = (Literal) expression;
+        require(literal.getLiteralValue().matches("0|[1-9][0-9]*"),
+            "expected an unsigned decimal timing magnitude");
+        int magnitude = literalValue(literal);
+        require(!negative || magnitude != 0, "negative zero is outside timing certificates");
+        return new JsonPrimitive(negative ? -magnitude : magnitude);
+    }
+
     private static JsonObject exportSends(ReactiveClassDeclaration actor, MsgsrvDeclaration handler) {
         var result = new JsonObject();
         var bindings = new JsonArray();
@@ -211,7 +229,11 @@ public final class HandlerAstAudit {
                 "expected all-int handler signature");
             var arguments = new JsonArray();
             for (var arg : actual) arguments.add(sendArgument(arg));
-            sends.add(node("send", new JsonPrimitive(send.getName()), arguments));
+            require(send.getParentSuffixPrimary() instanceof TimedRebecaParentSuffixPrimary,
+                "expected timed send suffix");
+            var suffix = (TimedRebecaParentSuffixPrimary) send.getParentSuffixPrimary();
+            sends.add(node("send", new JsonPrimitive(send.getName()), arguments,
+                timeOffset(suffix.getAfterExpression()), timeOffset(suffix.getDeadlineExpression())));
         }
         result.add("bindings", bindings);
         result.add("sends", sends);
