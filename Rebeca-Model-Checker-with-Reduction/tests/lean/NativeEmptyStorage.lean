@@ -1,5 +1,6 @@
 import Lean
 import ScalarSnapshot
+import ScalarCppText
 
 namespace AriaNativeEmptyStorage
 
@@ -1443,3 +1444,109 @@ theorem certified_export_handler_exact
 #print axioms certified_export_handler_exact
 
 end AriaVerifiedSendExport
+
+namespace AriaSendSourceAudit
+
+open AriaResolvedSend AriaVerifiedSendExport AriaSendHandlerCertificate
+
+/-- Recognize declarations only at the current brace level. -/
+private def candidates (signature : List String) : Nat → List String → List (List String)
+  | _, [] => []
+  | depth, token :: rest =>
+    let found := candidates signature
+      (if token == "{" then depth + 1 else if token == "}" then depth - 1 else depth) rest
+    if depth == 0 && (token :: rest).take signature.length == signature then
+      (token :: rest).drop signature.length :: found
+    else found
+
+private def enclosed : Nat → List String → List String → Option (List String)
+  | _, [], _ => none
+  | depth, "{" :: rest, acc => enclosed (depth + 1) rest ("{" :: acc)
+  | 0, "}" :: _, acc => some acc.reverse
+  | depth + 1, "}" :: rest, acc => enclosed depth rest ("}" :: acc)
+  | depth, token :: rest, acc => enclosed depth rest (token :: acc)
+
+inductive Field where
+  | scalar (name : String)
+  | array (name : String) (length : Nat)
+
+def fieldTokens : Field → List String
+  | .scalar name => ["int", name, ";"]
+  | .array name length => ["int", "[", toString length, "]", name, ";"]
+
+def lookupFields (fields : List Field) (contents : String → Nat → Int) : String → Option Binding :=
+  let rec find (slot : Nat) : List Field → String → Option Binding
+    | [], _ => none
+    | .scalar name :: rest, key =>
+      if name = key then some (.intSlot slot) else find (slot + 1) rest key
+    | .array name length :: rest, key =>
+      if name = key then some (.intArray ((List.range length).map (contents name))) else find slot rest key
+  find 0 fields
+
+def argTokens : SourceArg → List String
+  | .literal value => [toString value]
+  | .increment name => [name, "++"]
+  | .read name _ offset => [name, "["] ++ argTokens offset ++ ["]"]
+
+private def timingTokens (keyword : String) : Option Int → List String
+  | none => []
+  | some value =>
+    [keyword, "("] ++
+      (if value < 0 then ["-", toString (-value)] else [toString value]) ++ [")"]
+
+def entryTokens (entry : Entry) : Option (List String) :=
+  match entry.source with
+  | .unsupported => none
+  | .selfSend target args =>
+    some (["self", ".", target, "("] ++ List.intercalate [","] (args.map argTokens) ++ [")"] ++
+      timingTokens "after" entry.timing.after ++ timingTokens "deadline" entry.timing.deadline ++ [";"])
+
+def sourceParts (source actor handler : String) : Option (List String × List String) := do
+  let tokens ← AriaScalarCppText.lex source
+  let [capacity :: ")" :: "{" :: classTail] := candidates ["reactiveclass", actor, "("] 0 tokens | none
+  let _ ← capacity.toNat?
+  let members ← enclosed 0 classTail []
+  let fields ← match candidates ["statevars", "{"] 0 members with
+    | [] => some []
+    | [tail] => enclosed 0 tail []
+    | _ => none
+  let [tail] := candidates ["msgsrv", handler, "(", ")", "{"] 0 members | none
+  let body ← enclosed 0 tail []
+  pure (fields, body)
+
+def checkSourceProjection (source actor handler : String) (fields : List Field)
+    (entries : List Entry) : Bool :=
+  match entries.mapM entryTokens with
+  | none => false
+  | some body =>
+    decide (sourceParts source actor handler = some (fields.flatMap fieldTokens, body.flatten))
+
+/-- Compare the export against the entire selected source body and field
+    declarations before using its C++ certificate. Diagnostic line numbers
+    are checked by the C++ argument declaration certificate. -/
+theorem source_checked_handler_exact
+    {source actor handler : String} {fields : List Field} {entries : List Entry}
+    {cpp : List Emitted} {contents : String → Nat → Int}
+    {certificate : Covered (lookupFields fields contents) entries}
+    (sourceOK : checkSourceProjection source actor handler fields entries = true)
+    (cppOK : certify (lookupFields fields contents) entries cpp = some certificate)
+    (now maxTime priority : Int) (tag sender capacity : Nat)
+    (state : AriaCertifiedFttsHandler.State)
+    (clock : AriaScalarSnapshot.fitsInt now) (maximum : AriaScalarSnapshot.fitsInt maxTime) :
+    (∃ body, entries.mapM entryTokens = some body ∧
+      sourceParts source actor handler = some (fields.flatMap fieldTokens, body.flatten)) ∧
+    AriaFttsTimingCertificate.CheckedRun.execute AriaCheckedSendExpression.emitted
+      AriaFttsTimingCertificate.checkedTimes AriaCertifiedFttsHandler.nativeBytes
+      AriaCertifiedFttsHandler.insertNative now maxTime priority tag sender capacity state certificate.val =
+    AriaFttsTimingCertificate.CheckedRun.execute AriaCheckedSendExpression.reference
+      AriaFttsTimingCertificate.CheckedRun.referenceTimes AriaCertifiedFttsHandler.referenceBytes
+      AriaCertifiedFttsHandler.insertReference now maxTime priority tag sender capacity state certificate.val := by
+  refine ⟨?_, (certified_export_handler_exact cppOK now maxTime priority tag sender capacity state clock maximum).2⟩
+  cases h : entries.mapM entryTokens with
+  | none => simp [checkSourceProjection, h] at sourceOK
+  | some body =>
+    exact ⟨body, rfl, of_decide_eq_true (by simpa only [checkSourceProjection, h] using sourceOK)⟩
+
+#print axioms source_checked_handler_exact
+
+end AriaSendSourceAudit

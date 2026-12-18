@@ -164,6 +164,31 @@ def main():
         "example : (certify extractedBindings wireEntries "
         "(wireCalls.map fun call => { call with target := \"invalid\" })).isSome = false := by decide",
     ])
+    field_terms = []
+    next_slot = 0
+    for kind, name, value in ast["bindings"]:
+        if kind == "intSlot" and value == next_slot:
+            field_terms.append(f".scalar {quote(name)}")
+            next_slot += 1
+        elif kind == "intArray":
+            field_terms.append(f".array {quote(name)} {value}")
+        else:
+            raise ValueError("noncanonical AST field slot")
+    lines.extend([
+        "open AriaSendSourceAudit",
+        f"def sourceFields : List Field := [{', '.join(field_terms)}]",
+        f"def originalSource := {quote((probe / 'Probe.rebeca').read_text())}",
+        'theorem sourceAccepted : checkSourceProjection originalSource "Probe" "start" '
+        "sourceFields wireEntries = true := by native_decide",
+        "def sourceBuild := certify (lookupFields sourceFields (fun _ _ => 0)) wireEntries wireCalls",
+        "def sourceCertificate := sourceBuild.get (by decide)",
+        "theorem sourceBuilt : sourceBuild = some sourceCertificate := by rfl",
+        "#check source_checked_handler_exact sourceAccepted sourceBuilt",
+        'example : checkSourceProjection originalSource "Probe" "start" '
+        "sourceFields (wireEntries.drop 1) = false := by native_decide",
+        'example : checkSourceProjection originalSource "Probe" "start" '
+        "[.scalar \"count\", .array \"values\" 3] wireEntries = false := by native_decide",
+    ])
     fixture = out / "SendAstFixture.lean"
     fixture.write_text((ROOT / "lean/NativeEmptyStorage.lean").read_text()
                        + "\n" + "\n".join(lines) + "\n")
