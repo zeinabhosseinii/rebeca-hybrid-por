@@ -56,7 +56,12 @@ def main():
                     str(exported), "--sends"], check=True)
     ast = json.loads(exported.read_text())
     source = (probe / "ProbeActor.cpp").read_text()
-    body = source.split("ProbeActor::msgsrvstart (", 1)[1].split("_RETURN_POINT_START:", 1)[0]
+    handler_definition = source.split("ProbeActor::msgsrvstart (", 1)[1]
+    cpp_signature, body = handler_definition.split(")", 1)
+    body = body.split("_RETURN_POINT_START:", 1)[0]
+    parameters = [name for kind, name in ast["parameters"] if kind == "int"]
+    if parameters != ["unusedFirst", "unusedSecond"] or len(parameters) != len(ast["parameters"]):
+        raise ValueError("unexpected typed handler signature")
     spans = re.findall(
         r"((?:auto __aria_send_arg_0 = .*?)?)(auto __aria_send_after = .*?)"
         r"return __aria_send_receiver->_timed_msg_(\w+)\(", body)
@@ -177,17 +182,23 @@ def main():
     lines.extend([
         "open AriaSendSourceAudit",
         f"def sourceFields : List Field := [{', '.join(field_terms)}]",
+        f"def sourceParameters : List String := [{', '.join(map(quote, parameters))}]",
+        f"def emittedSignature := {quote(cpp_signature)}",
+        "theorem signatureAccepted : checkNativeParameters sourceParameters emittedSignature = true := by native_decide",
+        "example : checkNativeParameters sourceParameters.reverse emittedSignature = false := by native_decide",
         f"def originalSource := {quote((probe / 'Probe.rebeca').read_text())}",
         'theorem sourceAccepted : checkSourceProjection originalSource "Probe" "start" '
-        "sourceFields wireEntries = true := by native_decide",
+        "sourceParameters sourceFields wireEntries = true := by native_decide",
         "def sourceBuild := certify (lookupFields sourceFields (fun _ _ => 0)) wireEntries wireCalls",
         "def sourceCertificate := sourceBuild.get (by decide)",
         "theorem sourceBuilt : sourceBuild = some sourceCertificate := by rfl",
-        "#check source_checked_handler_exact sourceAccepted sourceBuilt",
+        "#check source_checked_handler_exact sourceAccepted signatureAccepted sourceBuilt",
         'example : checkSourceProjection originalSource "Probe" "start" '
-        "sourceFields (wireEntries.drop 1) = false := by native_decide",
+        "sourceParameters sourceFields (wireEntries.drop 1) = false := by native_decide",
         'example : checkSourceProjection originalSource "Probe" "start" '
-        "[.scalar \"count\", .scalar \"spare\", .array \"values\" 3, .array \"unused\" 2] wireEntries = false := by native_decide",
+        "sourceParameters.reverse sourceFields wireEntries = false := by native_decide",
+        'example : checkSourceProjection originalSource "Probe" "start" '
+        "sourceParameters [.scalar \"count\", .scalar \"spare\", .array \"values\" 3, .array \"unused\" 2] wireEntries = false := by native_decide",
     ])
     fixture = out / "SendAstFixture.lean"
     fixture.write_text((ROOT / "lean/NativeEmptyStorage.lean").read_text()

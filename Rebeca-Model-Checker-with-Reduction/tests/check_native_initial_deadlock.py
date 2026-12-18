@@ -123,8 +123,8 @@ def run_send_obligations(output, jar):
     source.write_text("""
 reactiveclass Probe(4) {
     statevars { int count, spare; int[2] values, unused; }
-    Probe() { count = 0; values[0] = -258; self.start(); }
-    msgsrv start() {
+    Probe() { count = 0; values[0] = -258; self.start(21, 34); }
+    msgsrv start(int unusedFirst, int unusedSecond) {
         self.deliver(values[count++], count++) after(-1);
         self.deliver(7, 9);
     }

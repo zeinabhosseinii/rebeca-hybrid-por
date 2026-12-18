@@ -1534,7 +1534,21 @@ private def splitDeclarations : List String → List String → List (List Strin
 def normalizeFields (tokens : List String) : Option (List String) :=
   normalizeGroups (splitDeclarations tokens [])
 
-def sourceParts (source actor handler : String) : Option (List String × List String) := do
+def sourceParameterTokens (parameters : List String) : List String :=
+  List.intercalate [","] (parameters.map fun name => ["int", name])
+
+def nativeParameterTokens (parameters : List String) : List String :=
+  List.intercalate [","] (parameters.map fun name => ["int", "_ref_" ++ name])
+
+def checkNativeParameters (parameters : List String) (cpp : String) : Bool :=
+  decide (AriaScalarCppText.lex cpp = some (nativeParameterTokens parameters))
+
+theorem native_parameters_exact (parameters : List String) (cpp : String) :
+    checkNativeParameters parameters cpp = true ↔
+      AriaScalarCppText.lex cpp = some (nativeParameterTokens parameters) := by
+  simp [checkNativeParameters]
+
+def sourceParts (source actor handler : String) (parameters : List String) : Option (List String × List String) := do
   let tokens ← AriaScalarCppText.lex source
   let [capacity :: ")" :: "{" :: classTail] := candidates ["reactiveclass", actor, "("] 0 tokens | none
   let _ ← capacity.toNat?
@@ -1543,45 +1557,48 @@ def sourceParts (source actor handler : String) : Option (List String × List St
     | [] => some []
     | [tail] => enclosed 0 tail []
     | _ => none
-  let [tail] := candidates ["msgsrv", handler, "(", ")", "{"] 0 members | none
+  let [tail] := candidates (["msgsrv", handler, "("] ++ sourceParameterTokens parameters ++ [")", "{"]) 0 members | none
   let body ← enclosed 0 tail []
   pure (← normalizeFields fields, body)
 
-def checkSourceProjection (source actor handler : String) (fields : List Field)
+def checkSourceProjection (source actor handler : String) (parameters : List String) (fields : List Field)
     (entries : List Entry) : Bool :=
   match entries.mapM entryTokens with
   | none => false
   | some body =>
-    decide (sourceParts source actor handler = some (fields.flatMap fieldTokens, body.flatten))
+    decide (sourceParts source actor handler parameters = some (fields.flatMap fieldTokens, body.flatten))
 
 theorem source_projection_iff (source actor handler : String)
-    (fields : List Field) (entries : List Entry) :
-    checkSourceProjection source actor handler fields entries = true ↔
+    (parameters : List String) (fields : List Field) (entries : List Entry) :
+    checkSourceProjection source actor handler parameters fields entries = true ↔
       ∃ body, entries.mapM entryTokens = some body ∧
-        sourceParts source actor handler = some (fields.flatMap fieldTokens, body.flatten) := by
+        sourceParts source actor handler parameters = some (fields.flatMap fieldTokens, body.flatten) := by
   cases h : entries.mapM entryTokens <;> simp [checkSourceProjection, h]
 
 /-- Compare the export against the entire selected source body and field
     declarations before using its C++ certificate. Diagnostic line numbers
     are checked by the C++ argument declaration certificate. -/
 theorem source_checked_handler_exact
-    {source actor handler : String} {fields : List Field} {entries : List Entry}
+    {source actor handler cppSignature : String} {parameters : List String} {fields : List Field} {entries : List Entry}
     {cpp : List Emitted} {contents : String → Nat → Int}
     {certificate : Covered (lookupFields fields contents) entries}
-    (sourceOK : checkSourceProjection source actor handler fields entries = true)
+    (sourceOK : checkSourceProjection source actor handler parameters fields entries = true)
+    (signatureOK : checkNativeParameters parameters cppSignature = true)
     (cppOK : certify (lookupFields fields contents) entries cpp = some certificate)
     (now maxTime priority : Int) (tag sender capacity : Nat)
     (state : AriaCertifiedFttsHandler.State)
     (clock : AriaScalarSnapshot.fitsInt now) (maximum : AriaScalarSnapshot.fitsInt maxTime) :
+    AriaScalarCppText.lex cppSignature = some (nativeParameterTokens parameters) ∧
     (∃ body, entries.mapM entryTokens = some body ∧
-      sourceParts source actor handler = some (fields.flatMap fieldTokens, body.flatten)) ∧
+      sourceParts source actor handler parameters = some (fields.flatMap fieldTokens, body.flatten)) ∧
     AriaFttsTimingCertificate.CheckedRun.execute AriaCheckedSendExpression.emitted
       AriaFttsTimingCertificate.checkedTimes AriaCertifiedFttsHandler.nativeBytes
       AriaCertifiedFttsHandler.insertNative now maxTime priority tag sender capacity state certificate.val =
     AriaFttsTimingCertificate.CheckedRun.execute AriaCheckedSendExpression.reference
       AriaFttsTimingCertificate.CheckedRun.referenceTimes AriaCertifiedFttsHandler.referenceBytes
       AriaCertifiedFttsHandler.insertReference now maxTime priority tag sender capacity state certificate.val := by
-  refine ⟨?_, (certified_export_handler_exact cppOK now maxTime priority tag sender capacity state clock maximum).2⟩
+  refine ⟨(native_parameters_exact _ _).mp signatureOK, ?_,
+    (certified_export_handler_exact cppOK now maxTime priority tag sender capacity state clock maximum).2⟩
   cases h : entries.mapM entryTokens with
   | none => simp [checkSourceProjection, h] at sourceOK
   | some body =>

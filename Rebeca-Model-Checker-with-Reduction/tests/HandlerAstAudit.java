@@ -235,6 +235,12 @@ public final class HandlerAstAudit {
             sends.add(node("send", new JsonPrimitive(send.getName()), arguments,
                 timeOffset(suffix.getAfterExpression()), timeOffset(suffix.getDeadlineExpression())));
         }
+        var parameters = new JsonArray();
+        for (var parameter : handler.getFormalParameters()) {
+            require(isInt(parameter.getType()), "send audit requires int handler parameters");
+            parameters.add(node("int", new JsonPrimitive(parameter.getName())));
+        }
+        result.add("parameters", parameters);
         result.add("bindings", bindings);
         result.add("sends", sends);
         return result;
