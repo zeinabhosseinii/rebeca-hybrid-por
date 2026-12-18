@@ -187,7 +187,7 @@ def main():
         'example : checkSourceProjection originalSource "Probe" "start" '
         "sourceFields (wireEntries.drop 1) = false := by native_decide",
         'example : checkSourceProjection originalSource "Probe" "start" '
-        "[.scalar \"count\", .array \"values\" 3] wireEntries = false := by native_decide",
+        "[.scalar \"count\", .scalar \"spare\", .array \"values\" 3, .array \"unused\" 2] wireEntries = false := by native_decide",
     ])
     fixture = out / "SendAstFixture.lean"
     fixture.write_text((ROOT / "lean/NativeEmptyStorage.lean").read_text()

@@ -122,7 +122,7 @@ def run_send_obligations(output, jar):
     source = directory / "Probe.rebeca"
     source.write_text("""
 reactiveclass Probe(4) {
-    statevars { int count; int[2] values; }
+    statevars { int count, spare; int[2] values, unused; }
     Probe() { count = 0; values[0] = -258; self.start(); }
     msgsrv start() {
         self.deliver(values[count++], count++) after(-1);

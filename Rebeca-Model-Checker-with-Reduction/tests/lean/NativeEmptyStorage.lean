@@ -1501,6 +1501,39 @@ def entryTokens (entry : Entry) : Option (List String) :=
     some (["self", ".", target, "("] ++ List.intercalate [","] (args.map argTokens) ++ [")"] ++
       timingTokens "after" entry.timing.after ++ timingTokens "deadline" entry.timing.deadline ++ [";"])
 
+private def fieldNames : List String → Option (List String)
+  | [name] => some [name]
+  | name :: "," :: rest => (fieldNames rest).map (name :: ·)
+  | _ => none
+
+private def declarationTokens (declaration : List String) : Option (List String) := do
+  match declaration with
+  | "int" :: "[" :: length :: "]" :: names =>
+    let size ← length.toNat?
+    let identifiers ← fieldNames names
+    pure (identifiers.flatMap fun name => fieldTokens (.array name size))
+  | "int" :: names =>
+    let identifiers ← fieldNames names
+    pure (identifiers.flatMap fun name => fieldTokens (.scalar name))
+  | _ => none
+
+private def normalizeGroups : List (List String) → Option (List String)
+  | [[]] => some []
+  | head :: tail => do
+    let fields ← declarationTokens head
+    pure (fields ++ (← normalizeGroups tail))
+  | [] => none
+
+private def splitDeclarations : List String → List String → List (List String)
+  | [], current => [current.reverse]
+  | ";" :: tail, current => current.reverse :: splitDeclarations tail []
+  | token :: tail, current => splitDeclarations tail (token :: current)
+
+/-- Java exports one binding per declarator, so group syntax is normalized
+    independently before checking field order, type and array dimensions. -/
+def normalizeFields (tokens : List String) : Option (List String) :=
+  normalizeGroups (splitDeclarations tokens [])
+
 def sourceParts (source actor handler : String) : Option (List String × List String) := do
   let tokens ← AriaScalarCppText.lex source
   let [capacity :: ")" :: "{" :: classTail] := candidates ["reactiveclass", actor, "("] 0 tokens | none
@@ -1512,7 +1545,7 @@ def sourceParts (source actor handler : String) : Option (List String × List St
     | _ => none
   let [tail] := candidates ["msgsrv", handler, "(", ")", "{"] 0 members | none
   let body ← enclosed 0 tail []
-  pure (fields, body)
+  pure (← normalizeFields fields, body)
 
 def checkSourceProjection (source actor handler : String) (fields : List Field)
     (entries : List Entry) : Bool :=
@@ -1520,6 +1553,13 @@ def checkSourceProjection (source actor handler : String) (fields : List Field)
   | none => false
   | some body =>
     decide (sourceParts source actor handler = some (fields.flatMap fieldTokens, body.flatten))
+
+theorem source_projection_iff (source actor handler : String)
+    (fields : List Field) (entries : List Entry) :
+    checkSourceProjection source actor handler fields entries = true ↔
+      ∃ body, entries.mapM entryTokens = some body ∧
+        sourceParts source actor handler = some (fields.flatMap fieldTokens, body.flatten) := by
+  cases h : entries.mapM entryTokens <;> simp [checkSourceProjection, h]
 
 /-- Compare the export against the entire selected source body and field
     declarations before using its C++ certificate. Diagnostic line numbers
