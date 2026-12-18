@@ -508,3 +508,90 @@ theorem packed_send_replay_exact (store : Store) (args : Arguments) (exprs : Lis
 #print axioms packed_send_replay_exact
 
 end AriaScalarSendReplay
+
+namespace AriaCheckedSendExpression
+
+abbrev Store := Nat → Int
+
+inductive Fault where
+  | bounds
+  | overflow
+  deriving DecidableEq
+
+inductive Expr where
+  | literal (value : Int)
+  | postIncrement (slot : Nat)
+  | index (array : List Int) (offset : Expr)
+
+abbrev Result := Except Fault (Int × Store)
+
+def reference : Expr → Store → Result
+  | .literal value, store => .ok (value, store)
+  | .postIncrement slot, store =>
+    match AriaScalarAst.checkedInt (store slot + 1) with
+    | none => .error .overflow
+    | some next => .ok (store slot, fun i => if i = slot then next else store i)
+  | .index array offset, store => do
+    let (i, next) ← reference offset store
+    if i < 0 then throw .bounds
+    else
+      match array[i.toNat]? with
+      | none => throw .bounds
+      | some value => pure (value, next)
+
+/-- Model the emitted checked index and the int postfix helper.
+    Signed values and array lengths are assumed representable by C++ long. -/
+def emitted : Expr → Store → Result
+  | .literal value, store => .ok (value, store)
+  | .postIncrement slot, store => do
+    let previous := store slot
+    let sum := previous + 1
+    if -2147483648 ≤ sum ∧ sum < 2147483648 then
+      pure (previous, fun i => if i = slot then sum else store i)
+    else throw .overflow
+  | .index array offset, store => do
+    let (i, next) ← emitted offset store
+    if safe : 0 ≤ i ∧ i < (array.length : Int) then
+      have inside : i.toNat < array.length := by omega
+      pure (array[i.toNat], next)
+    else throw .bounds
+
+theorem emitted_exact (expr : Expr) (store : Store) :
+    emitted expr store = reference expr store := by
+  induction expr generalizing store with
+  | literal => rfl
+  | postIncrement => simp [emitted, reference, AriaScalarAst.checkedInt]; split <;> rfl
+  | index array offset ih =>
+    simp only [emitted, reference, ih]
+    cases reference offset store with
+    | error => rfl
+    | ok pair =>
+      obtain ⟨i, next⟩ := pair
+      change (if safe : 0 ≤ i ∧ i < (array.length : Int) then
+          Except.ok (array[i.toNat]'(by omega), next) else Except.error Fault.bounds) =
+        (if i < 0 then Except.error Fault.bounds else
+          match array[i.toNat]? with
+          | none => Except.error Fault.bounds
+          | some value => Except.ok (value, next))
+      by_cases negative : i < 0
+      · rw [if_pos negative, dif_neg (by omega)]
+      · rw [if_neg negative]
+        by_cases inside : i.toNat < array.length
+        · rw [dif_pos (by omega), getElem?_pos array i.toNat inside]
+        · rw [dif_neg (by omega), getElem?_neg array i.toNat inside]
+
+theorem send_handler_exact
+    {encode : List Int → Bytes}
+    {next : Bytes → Store → List (Except Fault Outcome)}
+    (exprs : List Expr) (store : Store) :
+    AriaNativeSendContinuation.finish encode next
+      (AriaNativeSendContinuation.run (fun e s => [emitted e s]) store exprs) =
+    AriaNativeSendContinuation.finish encode next
+      (AriaNativeSendContinuation.run (fun e s => [reference e s]) store exprs) :=
+  AriaNativeSendContinuation.handler_send_agrees
+    (fun e s => congrArg (fun r => [r]) (emitted_exact e s))
+    (fun _ => rfl) (fun _ _ => rfl) exprs store
+
+#print axioms send_handler_exact
+
+end AriaCheckedSendExpression

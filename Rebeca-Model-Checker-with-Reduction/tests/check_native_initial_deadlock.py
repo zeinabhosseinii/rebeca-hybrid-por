@@ -119,14 +119,17 @@ def run_send_obligations(output, jar):
     source = directory / "Probe.rebeca"
     source.write_text("""
 reactiveclass Probe(4) {
-    statevars { int count; }
-    Probe() { count = 0; self.start(); }
+    statevars { int count; int[2] values; }
+    Probe() { count = 0; values[0] = 7; self.start(); }
     msgsrv start() {
-        self.deliver(1, 2) after(-1);
+        self.deliver(values[count++], count++) after(-1);
         self.deliver(7, 9);
     }
     msgsrv orderDependent() { self.deliver(count++, count++); }
-    msgsrv deliver(int a, int b) { assertion(false, "deliver reached"); }
+    msgsrv deliver(int a, int b) {
+        assertion(a == 7 && b == 1 && count == 2, "incorrect send arguments");
+        assertion(false, "deliver reached");
+    }
 }
 main { Probe probe():(); }
 """)
