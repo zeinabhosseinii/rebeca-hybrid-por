@@ -112,6 +112,18 @@ def main():
         "#check AriaConcreteSendHandler.concrete_handler_exact "
         "projectedHandler certificates certificatesCover",
         "example : extract (projectedHandler ++ [.unsupported]) = none := by rfl",
+        "open AriaCertifiedFttsHandler",
+        "def fttsActions : List (Action extractedBindings) := "
+        "[⟨cert0, ⟨-1, 0, 1, 0, 100, []⟩⟩, ⟨cert1, ⟨0, 0, 1, 0, 100, []⟩⟩]",
+        "def initialFtts : AriaCertifiedFttsHandler.State := ⟨fun _ => 0, ⟨[], by simp [AriaFttsHandlerQueue.Ordered]⟩⟩",
+        "#check certified_ftts_handler_exact projectedHandler fttsActions certificatesCover",
+        "example : (match execute AriaCheckedSendExpression.emitted nativeBytes "
+        "insertNative 2 initialFtts fttsActions with "
+        "| [.overflow s] => s.pending.val.length == 1 && s.store 0 == 2 | _ => false) = true := by decide",
+        "example : (match execute AriaCheckedSendExpression.emitted nativeBytes "
+        "insertNative 3 initialFtts fttsActions with "
+        "| [.complete s] => s.pending.val.length == 2 && s.store 0 == 2 | _ => false) = true := by decide",
+
     ])
     fixture = out / "SendAstFixture.lean"
     fixture.write_text((ROOT / "lean/NativeEmptyStorage.lean").read_text()

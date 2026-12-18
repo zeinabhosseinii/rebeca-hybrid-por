@@ -1092,3 +1092,84 @@ theorem equal_time_payloads_disprove_append :
 #print axioms equal_time_payloads_disprove_append
 
 end AriaFttsHandlerQueue
+
+namespace AriaCertifiedFttsHandler
+
+open AriaNativeFttsInsertion AriaFttsHandlerQueue AriaCertifiedSendHandler
+open AriaCheckedSendExpression AriaCheckedSendText AriaSendHandlerCertificate
+
+abbrev Pending := { frames : List Frame // Ordered frames }
+
+structure State where
+  store : Store
+  pending : Pending
+
+inductive Outcome where
+  | complete (state : State)
+  | overflow (state : State)
+  | argumentFault (fault : Fault)
+
+structure Action (lookup : String → Option AriaResolvedSend.Binding) where
+  cert : Certificate lookup
+  /-- Scheduling metadata is supplied by the enclosing runtime proof. -/
+  header : Frame
+
+def insertNative (frame : Frame) (pending : Pending) : Pending :=
+  ⟨nativePolicy false frame pending.val,
+    pending_insertion_preserves_time_order frame pending.val pending.property⟩
+
+def insertReference (frame : Frame) (pending : Pending) : Pending :=
+  ⟨referenceInsert false frame pending.val, by
+    rw [← ftts_insertion_exact false frame pending.val pending.property]
+    exact pending_insertion_preserves_time_order frame pending.val pending.property⟩
+
+theorem insert_exact (frame : Frame) (pending : Pending) :
+    insertNative frame pending = insertReference frame pending :=
+  Subtype.ext (ftts_insertion_exact false frame pending.val pending.property)
+
+/-- One physical slot belongs to the executing actor. Evaluate arguments
+    before checking capacity, and retain prior sends on overflow. -/
+def execute (eval : Expr → Store → Result)
+    (encode : List Int → List UInt8) (insert : Frame → Pending → Pending)
+    (capacity : Nat) (state : State) : List (Action lookup) → List Outcome
+  | [] => [.complete state]
+  | action :: remaining =>
+    (AriaNativeSendContinuation.run (fun e s => [eval e s]) state.store
+      (action.cert.args.map Argument.referenceExpr)).flatMap fun
+    | .error fault => [.argumentFault fault]
+    | .ok (values, store) =>
+      if state.pending.val.length + 1 < capacity then
+        let frame := { action.header with bytes := encode values }
+        execute eval encode insert capacity ⟨store, insert frame state.pending⟩ remaining
+      else [.overflow { state with store := store }]
+
+def nativeBytes (values : List Int) : List UInt8 :=
+  (AriaIntSendBytes.copyWords values (values.length * 4)).map (fun b => UInt8.ofNat b.toNat)
+
+def referenceBytes (values : List Int) : List UInt8 :=
+  (AriaScalarSnapshot.payload (values.length * 4) values).map (fun b => UInt8.ofNat b.toNat)
+
+theorem certified_ftts_handler_exact
+    (ast : List AstStatement) (actions : List (Action lookup))
+    (exported : extract ast = some (actions.map fun action => action.cert.send))
+    (capacity : Nat) (state : State) :
+    Extracts ast (actions.map fun action => action.cert.send) ∧
+      execute emitted nativeBytes insertNative capacity state actions =
+      execute reference referenceBytes insertReference capacity state actions := by
+  refine ⟨(extraction_exact _ _).mp exported, ?_⟩
+  have evalEq : emitted = reference := funext fun e => funext (emitted_exact e)
+  have bytesEq : nativeBytes = referenceBytes := funext fun vs => by
+    simp [nativeBytes, referenceBytes, AriaIntSendBytes.copy_words_exact vs _ (Nat.le_refl _)]
+  have insertEq : insertNative = insertReference := funext fun frame => funext (insert_exact frame)
+  rw [evalEq, bytesEq, insertEq]
+
+/-- The suffix update also describes the physical queue with the head
+    still present. The state used by execute omits that immutable slot. -/
+theorem native_pending_is_physical_suffix (frame head : Frame) (pending : Pending) :
+    nativePolicy true frame (pending.val ++ [head]) =
+      (insertNative frame pending).val ++ [head] :=
+  protected_head_is_separate frame head pending.val
+
+#print axioms certified_ftts_handler_exact
+
+end AriaCertifiedFttsHandler
