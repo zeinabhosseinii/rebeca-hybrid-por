@@ -1351,3 +1351,95 @@ end CheckedRun
 #print axioms checked_timing_exact
 
 end AriaFttsTimingCertificate
+
+namespace AriaVerifiedSendExport
+
+open AriaResolvedSend AriaSendHandlerCertificate AriaFttsTimingCertificate
+
+/-- Timing offsets are projected from the same typed AST node as the arguments. -/
+structure Entry where
+  source : AstStatement
+  timing : Timing
+
+structure Emitted where
+  target : String
+  arguments : String
+  timing : String
+
+abbrev Covered (lookup : String → Option Binding) (entries : List Entry) :=
+  { plan : List (CheckedAction lookup) //
+    extract (entries.map Entry.source) = some (plan.map fun item => item.cert.send) }
+
+private def certifyOne (lookup : String → Option Binding)
+    (target : String) (args : List SourceArg) (timing : Timing) (cpp : Emitted) :
+    Option { item : CheckedAction lookup // item.cert.send = ⟨target, args⟩ } :=
+  if cpp.target != target then none
+  else
+    match resolved : args.mapM (resolve lookup) with
+    | none => none
+    | some bound =>
+      if accepted : checkSource lookup args cpp.arguments = true then
+        if clock : check timing cpp.timing = true then
+          some ⟨⟨⟨⟨target, args⟩, cpp.arguments, bound, resolved, accepted⟩,
+            timing, cpp.timing, clock⟩, rfl⟩
+        else none
+      else none
+
+/-- Traverse the projected handler and emitted calls in lockstep. Any
+    unsupported statement, missing call, or failed check rejects the handler. -/
+def certify (lookup : String → Option Binding) :
+    (entries : List Entry) → List Emitted → Option (Covered lookup entries)
+  | [], [] => some ⟨[], rfl⟩
+  | ⟨.selfSend target args, timing⟩ :: tail, cpp :: rest => do
+    let ⟨item, same⟩ ← certifyOne lookup target args timing cpp
+    let ⟨suffix, covered⟩ ← certify lookup tail rest
+    pure ⟨item :: suffix, by
+      change (extract (tail.map Entry.source)).map (fun sends => ⟨target, args⟩ :: sends) =
+        some (item.cert.send :: suffix.map fun item => item.cert.send)
+      rw [covered, same]
+      rfl⟩
+  | _, _ => none
+
+/-- Declarative admission conditions for the supported AST projection. -/
+inductive Matches (lookup : String → Option Binding) : List Entry → List Emitted → Prop where
+  | nil : Matches lookup [] []
+  | cons : cpp.target = target →
+      checkSource lookup args cpp.arguments = true →
+      check timing cpp.timing = true →
+      Matches lookup entries calls →
+      Matches lookup (⟨.selfSend target args, timing⟩ :: entries) (cpp :: calls)
+
+theorem certify_complete (matched : Matches lookup entries calls) :
+    (certify lookup entries calls).isSome = true := by
+  induction matched with
+  | nil => rfl
+  | @cons target args timing entries calls cpp named checked timed rest ih =>
+    cases h : args.mapM (resolve lookup) with
+    | none => simp [checkSource, h] at checked
+    | some bound =>
+      cases c : certify lookup entries calls with
+      | none => simp [c] at ih
+      | some proof =>
+        simp [certify, certifyOne, named, h, checked, timed, c]
+        split <;> simp_all
+
+theorem certified_export_handler_exact
+    {lookup : String → Option Binding} {entries : List Entry} {cpp : List Emitted}
+    {certificate : Covered lookup entries}
+    (_accepted : certify lookup entries cpp = some certificate)
+    (now maxTime priority : Int) (tag sender capacity : Nat)
+    (state : AriaCertifiedFttsHandler.State)
+    (clock : AriaScalarSnapshot.fitsInt now) (maximum : AriaScalarSnapshot.fitsInt maxTime) :
+    Extracts (entries.map Entry.source) (certificate.val.map fun item => item.cert.send) ∧
+      CheckedRun.execute AriaCheckedSendExpression.emitted checkedTimes
+        AriaCertifiedFttsHandler.nativeBytes AriaCertifiedFttsHandler.insertNative
+        now maxTime priority tag sender capacity state certificate.val =
+      CheckedRun.execute AriaCheckedSendExpression.reference CheckedRun.referenceTimes
+        AriaCertifiedFttsHandler.referenceBytes AriaCertifiedFttsHandler.insertReference
+        now maxTime priority tag sender capacity state certificate.val :=
+  ⟨(extraction_exact _ _).mp certificate.property,
+    CheckedRun.handler_exact certificate.val now maxTime priority tag sender capacity state clock maximum⟩
+
+#print axioms certified_export_handler_exact
+
+end AriaVerifiedSendExport

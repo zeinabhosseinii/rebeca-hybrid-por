@@ -79,6 +79,8 @@ def main():
     exported_sends = []
     certificates = []
     actions = []
+    wire_entries = []
+    wire_calls = []
     for index, ((declarations, timing_cpp, target), (tag, name, args, after, deadline)) in enumerate(
             zip(spans, ast["sends"], strict=True)):
         after_term = "none" if after is None else f"some ({after})"
@@ -87,6 +89,8 @@ def main():
             raise ValueError("C++ message server disagrees with Java AST")
         arguments = "[" + ", ".join(map(lean_arg, args)) + "]"
         projected.append(f".selfSend {quote(name)} {arguments}")
+        wire_entries.append(f"⟨({projected[-1]}), ⟨{after_term}, {deadline_term}⟩⟩")
+        wire_calls.append(f"⟨{quote(target)}, {quote(declarations)}, {quote(timing_cpp)}⟩")
         exported_sends.append(f"⟨{quote(name)}, {arguments}⟩")
         lines.append(
             f"theorem checked{index} : checkSource extractedBindings {arguments} "
@@ -147,6 +151,18 @@ def main():
         "1 2147483647 = none := by decide",
         "example : AriaFttsTimingCertificate.checkedTimes ⟨none, some 2147483647⟩ "
         "1 2147483647 = none := by decide",
+    ])
+    lines.extend([
+        "open AriaVerifiedSendExport",
+        f"def wireEntries : List Entry := [{', '.join(wire_entries)}]",
+        f"def wireCalls : List Emitted := [{', '.join(wire_calls)}]",
+        "def built := certify extractedBindings wireEntries wireCalls",
+        "def wholeCertificate := built.get (by decide)",
+        "theorem generatedCertificate : built = some wholeCertificate := by rfl",
+        "#check certified_export_handler_exact generatedCertificate",
+        "example : (certify extractedBindings wireEntries (wireCalls.drop 1)).isSome = false := by decide",
+        "example : (certify extractedBindings wireEntries "
+        "(wireCalls.map fun call => { call with target := \"invalid\" })).isSome = false := by decide",
     ])
     fixture = out / "SendAstFixture.lean"
     fixture.write_text((ROOT / "lean/NativeEmptyStorage.lean").read_text()
