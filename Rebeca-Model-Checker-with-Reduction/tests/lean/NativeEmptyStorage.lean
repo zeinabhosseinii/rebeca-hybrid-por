@@ -595,3 +595,67 @@ theorem send_handler_exact
 #print axioms send_handler_exact
 
 end AriaCheckedSendExpression
+
+namespace AriaCheckedSendText
+
+open AriaCheckedSendExpression
+
+/-- Slot and array names belong to the enclosing handler's symbol table.
+    The line number is used solely in the generated bounds diagnostic. -/
+inductive Argument where
+  | natLiteral (value : Nat)
+  | increment (name : String) (slot : Nat)
+  | read (name : String) (contents : List Int) (line : Nat) (offset : Argument)
+
+def Argument.referenceExpr : Argument → Expr
+  | .natLiteral value => .literal value
+  | .increment _ slot => .postIncrement slot
+  | .read _ contents _ offset => .index contents offset.referenceExpr
+
+def Argument.cpp : Argument → String
+  | .natLiteral value => toString value
+  | .increment name _ => "ariaPostUpdateInt(_ref_" ++ name ++ ", AriaIntOp::add)"
+  | .read name contents line offset =>
+    "_ref_" ++ name ++ "[([&](long checkedIndex) { assertion(checkedIndex >= 0 && checkedIndex <" ++
+    toString contents.length ++
+    ", string(\"Array index out of bound: \") + to_string(checkedIndex)" ++
+    " + \", method \\\"\" + reactiveClassName + \".\" + methodName + \"\\\" line " ++
+    toString line ++ "\"); return checkedIndex; })(" ++ offset.cpp ++ ")]"
+
+def argumentLocals (index : Nat) : List Argument → String
+  | [] => ""
+  | arg :: rest =>
+    "auto __aria_send_arg_" ++ toString index ++ " = " ++ arg.cpp ++ "; " ++
+      argumentLocals (index + 1) rest
+
+/-- Check the entire supplied argument-declaration span, including order
+    and number of initializers. Outer send syntax is checked separately. -/
+def check (declarations : String) (args : List Argument) : Bool :=
+  decide (declarations = argumentLocals 0 args)
+
+/-- Only an exact match is eligible for the argument semantics. -/
+def checkedExecution (declarations : String) (args : List Argument) (store : Store)
+    (encode : List Int → Bytes) (next : Bytes → Store → List (Except Fault Outcome)) :
+    Option (List (Except Fault Outcome)) :=
+  if check declarations args then
+    some (AriaNativeSendContinuation.finish encode next
+      (AriaNativeSendContinuation.run (fun e s => [emitted e s])
+        store (args.map Argument.referenceExpr)))
+  else none
+
+theorem accepted_arguments_continue_exact
+    {declarations : String} {args : List Argument} (accepted : check declarations args = true)
+    (store : Store) (encode : List Int → Bytes)
+    (next : Bytes → Store → List (Except Fault Outcome)) :
+    declarations = argumentLocals 0 args ∧
+    checkedExecution declarations args store encode next =
+      some (AriaNativeSendContinuation.finish encode next
+        (AriaNativeSendContinuation.run (fun e s => [reference e s])
+          store (args.map Argument.referenceExpr))) := by
+  refine ⟨of_decide_eq_true accepted, ?_⟩
+  simp only [checkedExecution, accepted, if_true]
+  rw [send_handler_exact]
+
+#print axioms accepted_arguments_continue_exact
+
+end AriaCheckedSendText
