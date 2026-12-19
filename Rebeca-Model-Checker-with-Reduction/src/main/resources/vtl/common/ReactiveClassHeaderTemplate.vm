@@ -78,6 +78,8 @@ public:
         ;
     #end
 
+    int compareMessagePayload(MessageId tag, const byte* left, const byte* right) const override;
+
 	#applyPatch($patches 'AdditionalSignatures' '')
 
     #ifdef SYMM

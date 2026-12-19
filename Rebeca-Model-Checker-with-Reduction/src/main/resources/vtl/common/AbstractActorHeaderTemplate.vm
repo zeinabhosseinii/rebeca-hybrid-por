@@ -70,6 +70,10 @@ public:
     char ** messageNames;
     int *messagePriorities;
 
+    virtual int compareMessagePayload(MessageId tag, const byte* left, const byte* right) const;
+
+    static int compareActorReferences(const AbstractActor* left, const AbstractActor* right);
+
     static int readMessageInt(const byte* payload);
 
     byte** paramQueue;

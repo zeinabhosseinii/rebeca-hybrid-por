@@ -1614,20 +1614,24 @@ open AriaNativeFttsInsertion AriaFttsHandlerQueue
 
 inductive Value where
   | scalarBytes (bytes : List UInt8)
+  | nullActor
   | actor (id : UInt32)
 
 inductive Stored where
   | scalarBytes (bytes : List UInt8)
+  | nullPointer
   | pointer (address : Nat)
 
 /-- A typed projection of one queue payload, after identifying fields
     using the handler signature. The actor address is local to one run. -/
 def storeValue (address : UInt32 → Nat) : Value → Stored
   | .scalarBytes bytes => .scalarBytes bytes
+  | .nullActor => .nullPointer
   | .actor id => .pointer (address id)
 
 def loadValue (identify : Nat → Option UInt32) : Stored → Option Value
   | .scalarBytes bytes => some (.scalarBytes bytes)
+  | .nullPointer => some .nullActor
   | .pointer address => (identify address).map Value.actor
 
 theorem load_payload (address : UInt32 → Nat) (identify : Nat → Option UInt32)
@@ -1638,15 +1642,17 @@ theorem load_payload (address : UInt32 → Nat) (identify : Nat → Option UInt3
   | cons first rest ih =>
     cases first with
     | scalarBytes bytes => simp [storeValue, loadValue, ih]
+    | nullActor => simp [storeValue, loadValue, ih]
     | actor id => simp [storeValue, loadValue, inverse, ih]
 
 /-- Canonical comparison bytes. Existing scalar bytes are unchanged.
-    References use the logical ID in fixed-width big-endian order. -/
+    References use a presence byte and a fixed-width big-endian ID. -/
 def canonical : Value → List UInt8
   | .scalarBytes bytes => bytes
+  | .nullActor => [0, 0, 0, 0, 0]
   | .actor id =>
     let n := id.toNat
-    [UInt8.ofNat (n / 16777216), UInt8.ofNat (n / 65536),
+    [1, UInt8.ofNat (n / 16777216), UInt8.ofNat (n / 65536),
      UInt8.ofNat (n / 256), UInt8.ofNat n]
 
 structure Message where
@@ -1697,6 +1703,9 @@ theorem actor_layout_independent
       normalizeRun addressB identifyB head pending messages := by
   rw [normalized_run_exact addressA identifyA inverseA head pending ordered,
       normalized_run_exact addressB identifyB inverseB head pending ordered]
+
+example : compare (canonical (.actor 255)) (canonical (.actor 256)) = .lt := by decide
+example : compare (canonical .nullActor) (canonical (.actor 0)) = .lt := by decide
 
 #print axioms actor_layout_independent
 

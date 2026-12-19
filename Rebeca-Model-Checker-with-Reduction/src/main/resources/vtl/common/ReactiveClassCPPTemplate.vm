@@ -433,6 +433,60 @@ long ${reactiveClassName}Actor::methodSelectorAndExecutor() {
 	#end
 #end
 
+// Compare payloads as if each reference were encoded by its logical actor ID.
+int ${reactiveClassName}Actor::compareMessagePayload(MessageId tag, const byte* left, const byte* right) const {
+    switch (tag) {
+#foreach ($method in $reactiveClassDeclaration.getMsgsrvs())
+    #set($hasReference = false)
+    #foreach($param in $method.getFormalParameters())
+        #if($TypesAnalysisUtilities.getInstance().isActorReference($param.getType()))
+            #set($hasReference = true)
+        #end
+    #end
+    #if($hasReference)
+        case $method.getName().toUpperCase(): {
+            size_t offset = 0;
+            size_t scalarStart = 0;
+        #foreach($param in $method.getFormalParameters())
+            #set($paramType = $param.getType())
+            #set($baseType = $TypesAnalysisUtilities.getInstance().getBaseType($paramType))
+            #if($TypesAnalysisUtilities.getInstance().isActorReference($paramType))
+                const size_t end$foreach.count = offset + $TypesAnalysisUtilities.getInstance().getTypeSizeLabel($paramType);
+                if (offset != scalarStart) {
+                    const int scalarOrder = memcmp(left + scalarStart, right + scalarStart, offset - scalarStart);
+                    if (scalarOrder != 0) return scalarOrder;
+                }
+                for (; offset < end$foreach.count; offset += REACTIVE_CLASS_SIZE) {
+                    $TypesAnalysisUtilities.getInstance().getCPPTypeName($baseType) a;
+                    $TypesAnalysisUtilities.getInstance().getCPPTypeName($baseType) b;
+                    memcpy(&a, left + offset, sizeof(a));
+                    memcpy(&b, right + offset, sizeof(b));
+                    const int referenceOrder = compareActorReferences(a, b);
+                    if (referenceOrder != 0) return referenceOrder;
+                }
+                scalarStart = offset;
+            #elseif($baseType != $typeSystem.BOOLEAN_TYPE)
+                offset += $TypesAnalysisUtilities.getInstance().getTypeSizeLabel($paramType);
+            #end
+        #end
+            // Packed booleans are appended after the other fields.
+            return scalarStart == maxParamLength ? 0 :
+                memcmp(left + scalarStart, right + scalarStart, maxParamLength - scalarStart);
+        }
+    #else
+        case $method.getName().toUpperCase():
+            return AbstractActor::compareMessagePayload(tag, left, right);
+    #end
+#end
+        default:
+        #if($parentName)
+            return ${parentName}::compareMessagePayload(tag, left, right);
+        #else
+            return AbstractActor::compareMessagePayload(tag, left, right);
+        #end
+    }
+}
+
 #applyPatch($patches 'AdditionalBodies' '')
 
 #ifdef SYMM

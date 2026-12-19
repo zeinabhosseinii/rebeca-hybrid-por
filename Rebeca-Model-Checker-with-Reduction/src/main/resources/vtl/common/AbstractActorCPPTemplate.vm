@@ -5,6 +5,29 @@
 \#include <string.h>
 \#include <limits>
 
+namespace {
+void actorReferenceKey(const AbstractActor* actor, unsigned char (&key)[5]) {
+    const ActorId id = actor ? actor->myID : 0;
+    key[0] = actor ? 1 : 0;
+    key[1] = static_cast<unsigned char>(id >> 24);
+    key[2] = static_cast<unsigned char>(id >> 16);
+    key[3] = static_cast<unsigned char>(id >> 8);
+    key[4] = static_cast<unsigned char>(id);
+}
+}
+
+int AbstractActor::compareActorReferences(const AbstractActor* left, const AbstractActor* right) {
+    if (left == right) return 0;
+    unsigned char leftKey[5], rightKey[5];
+    actorReferenceKey(left, leftKey);
+    actorReferenceKey(right, rightKey);
+    return memcmp(leftKey, rightKey, sizeof(leftKey));
+}
+
+int AbstractActor::compareMessagePayload(MessageId, const byte* left, const byte* right) const {
+    return maxParamLength == 0 ? 0 : memcmp(left, right, maxParamLength);
+}
+
 int AbstractActor::readMessageInt(const byte* payload) {
     int value;
     memcpy(&value, payload, sizeof(value));

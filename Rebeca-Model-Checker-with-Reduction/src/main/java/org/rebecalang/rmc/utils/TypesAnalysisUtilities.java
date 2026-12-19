@@ -155,6 +155,10 @@ public class TypesAnalysisUtilities {
 		return retValue;
 	}
 	
+	public boolean isActorReference(Type type) {
+		return getBaseType(type).canTypeUpCastTo(CoreRebecaTypeSystem.REACTIVE_CLASS_TYPE);
+	}
+
 	public static Type getBaseType(Type inputType) {
 		if (inputType instanceof ArrayType)
 			return ((ArrayType) inputType).getOrdinaryPrimitiveType();

@@ -116,10 +116,24 @@ def extract(root):
         "if (messageQueue[cnt] > messageQueue[cnt - 1]) break;",
         "if (senderQueue[cnt] > senderQueue[cnt - 1]) break;",
         "if (deadline[cnt] > deadline[cnt - 1]) break;",
-        "int memcmpResult = maxParamLength == 0 ? 0 : memcmp(paramQueue[cnt], paramQueue[cnt - 1], maxParamLength);",
-        "if (memcmpResult >= 0) break;",
+        "#else const int payloadOrder = compareMessagePayload(messageQueue[cnt],",
+        "paramQueue[cnt], paramQueue[cnt - 1]); #endif",
+        "if (payloadOrder >= 0) break;",
         "typedSwap(messageQueue[cnt], messageQueue[cnt - 1], MessageId)",
         "cnt--;",
+    ])
+    common = analyzer_folder.parent.parent / "common"
+    actor_key = compact((common / "AbstractActorCPPTemplate.vm").read_text())
+    check_sequence(after(actor_key, "voidactorReferenceKey("), [
+        "const ActorId id = actor ? actor->myID : 0;",
+        "key[0] = actor ? 1 : 0;",
+        "key[1] = static_cast<unsigned char>(id >> 24);",
+        "key[2] = static_cast<unsigned char>(id >> 16);",
+        "key[3] = static_cast<unsigned char>(id >> 8);",
+        "key[4] = static_cast<unsigned char>(id);",
+        "actorReferenceKey(left, leftKey);",
+        "actorReferenceKey(right, rightKey);",
+        "return memcmp(leftKey, rightKey, sizeof(leftKey));",
     ])
     translator = (root / "src/main/java/org/rebecalang/rmc/corerebeca/translator/"
                   "CoreRebecaNondetExpressionTranslator.java").read_text()

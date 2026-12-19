@@ -92,8 +92,14 @@ void AbstractTimedActor::applyPolicy(boolean isSendToSelf) {
 					if (senderQueue[cnt] == senderQueue[cnt - 1]) {
 						if (deadline[cnt] > deadline[cnt - 1]) break;
 						if (deadline[cnt] == deadline[cnt - 1]) {
-							int memcmpResult = maxParamLength == 0 ? 0 : memcmp(paramQueue[cnt], paramQueue[cnt - 1], maxParamLength);
-							if (memcmpResult >= 0) break;
+							#ifdef TTS
+                            const int payloadOrder = maxParamLength == 0 ? 0 :
+                                memcmp(paramQueue[cnt], paramQueue[cnt - 1], maxParamLength);
+                            \#else
+                            const int payloadOrder = compareMessagePayload(messageQueue[cnt],
+                                paramQueue[cnt], paramQueue[cnt - 1]);
+                            #endif
+							if (payloadOrder >= 0) break;
 						}					
 					}
 				}
