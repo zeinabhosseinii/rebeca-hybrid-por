@@ -1551,11 +1551,24 @@ theorem native_parameters_exact (parameters : List String) (cpp : String) :
       AriaScalarCppText.lex cpp = some (nativeParameterTokens parameters) := by
   simp [checkNativeParameters]
 
-def sourceParts (source actor handler : String) (parameters : List String) : Option (List String × List String) := do
+private def classMembers (source actor : String) : Option (List String) := do
   let tokens ← AriaScalarCppText.lex source
   let [capacity :: ")" :: "{" :: classTail] := candidates ["reactiveclass", actor, "("] 0 tokens | none
   let _ ← capacity.toNat?
-  let members ← enclosed 0 classTail []
+  enclosed 0 classTail []
+
+/-- Read the selected handler's complete formal-parameter token list.
+    Array dimensions and all formal types remain visible to the audit. -/
+def handlerSignature (source actor handler : String) : Option (List String) := do
+  let members ← classMembers source actor
+  let [tail] := candidates ["msgsrv", handler, "("] 0 members | none
+  let parameters := tail.takeWhile (· != ")")
+  match tail.drop parameters.length with
+  | ")" :: "{" :: _ => some parameters
+  | _ => none
+
+def sourceParts (source actor handler : String) (parameters : List String) : Option (List String × List String) := do
+  let members ← classMembers source actor
   let fields ← match candidates ["statevars", "{"] 0 members with
     | [] => some []
     | [tail] => enclosed 0 tail []
@@ -2354,3 +2367,127 @@ def comparisonCertificate
 #print axioms successful_export_checked
 
 end AriaJavaLayoutLoop
+
+namespace AriaExecutableLayout
+
+open Lean AriaTypedFttsLayout AriaJavaLayoutLoop AriaFttsPayloadLayout
+
+def decodeKind : String → Except String Kind
+  | "boolean" => .ok .bool
+  | "byte" => .ok .byte
+  | "short" => .ok .short
+  | "int" => .ok .int
+  | "float" => .ok .float
+  | "double" => .ok .double
+  | "reference" => .ok .reference
+  | _ => .error "unsupported AST parameter type"
+
+structure AstFormal where
+  parameter : Parameter
+  baseName : String
+
+def decodeParameter (row : Json) : Except String AstFormal := do
+  let name ← row.getObjValAs? String "name"
+  let kindName ← row.getObjValAs? String "kind"
+  let kind ← decodeKind kindName
+  let baseName ← row.getObjValAs? String "base"
+  if kind != .reference && baseName != kindName then
+    throw "AST primitive and layout kinds disagree"
+  let shape ← row.getObjValAs? (List Nat) "shape"
+  pure ⟨⟨name, kind, shape⟩, baseName⟩
+
+def decodeSignature (text : String) : Except String (List AstFormal) := do
+  let root ← Json.parse text
+  let rows ← (← root.getObjVal? "fields").getArr?
+  rows.toList.mapM decodeParameter
+
+def formalTokens (formal : AstFormal) : List String :=
+  [formal.baseName] ++
+    formal.parameter.shape.flatMap (fun n => ["[", toString n, "]"]) ++
+    [formal.parameter.name]
+
+def checkSourceSignature (source actor handler : String) (formals : List AstFormal) : Bool :=
+  decide (AriaSendSourceAudit.handlerSignature source actor handler =
+    some (List.intercalate [","] (formals.map formalTokens)))
+
+theorem signature_checked_exact (source actor handler : String) (formals : List AstFormal)
+    (accepted : checkSourceSignature source actor handler formals = true) :
+    AriaSendSourceAudit.handlerSignature source actor handler =
+      some (List.intercalate [","] (formals.map formalTokens)) :=
+  of_decide_eq_true accepted
+
+structure Verified (pointerSize capacity : Nat) (params : List Parameter) where
+  result : Export
+  ran : loop pointerSize params 0 0 = some result
+  fits : result.ordinary + (result.packed + 7) / 8 ≤ capacity
+
+def compute (pointerSize capacity : Nat) (params : List Parameter) :
+    Option (Verified pointerSize capacity params) :=
+  match ran : loop pointerSize params 0 0 with
+  | none => none
+  | some result =>
+    if fits : result.ordinary + (result.packed + 7) / 8 ≤ capacity then
+      some ⟨result, ran, fits⟩
+    else none
+
+/-- The arithmetic used by the executable verifier is the same function
+    whose correctness and completeness were proved, including the buffer check. -/
+theorem compute_complete (pointerSize capacity : Nat) (params : List Parameter)
+    (pointer : 0 < pointerSize)
+    (positive : ∀ param ∈ params, ∀ d ∈ param.shape, 0 < d)
+    (byteRoom : ordinaryWidth pointerSize (params.map storage) ≤ Limit)
+    (bitRoom : boolBits (params.map storage) ≤ Limit)
+    (bufferRoom : ordinaryWidth pointerSize (params.map storage) +
+      (boolBits (params.map storage) + 7) / 8 ≤ capacity) :
+    (compute pointerSize capacity params).isSome = true := by
+  have ran := loop_complete pointerSize params 0 0 pointer positive
+    (by simpa using byteRoom) (by simpa using bitRoom)
+  unfold compute
+  split
+  · simp_all
+  · rename_i result success
+    rw [ran, Option.some.injEq] at success
+    subst result
+    simpa [reference] using bufferRoom
+
+structure AuditedLayout (source actor handler : String) (pointerSize capacity : Nat)
+    (formals : List AstFormal) where
+  signature : checkSourceSignature source actor handler formals = true
+  layout : Verified pointerSize capacity (formals.map AstFormal.parameter)
+
+/-- This is the executable source validation and layout computation path;
+    only the typed projection is provided by Java. -/
+def computeFromSource (source actor handler : String) (pointerSize capacity : Nat)
+    (formals : List AstFormal) : Option (AuditedLayout source actor handler pointerSize capacity formals) :=
+  if verified : checkSourceSignature source actor handler formals = true then
+    (compute pointerSize capacity (formals.map AstFormal.parameter)).map
+      (fun result => ⟨verified, result⟩)
+  else none
+
+theorem compute_source_complete (source actor handler : String) (pointerSize capacity : Nat)
+    (formals : List AstFormal)
+    (signature : checkSourceSignature source actor handler formals = true)
+    (pointer : 0 < pointerSize)
+    (positive : ∀ param ∈ formals.map AstFormal.parameter, ∀ d ∈ param.shape, 0 < d)
+    (byteRoom : ordinaryWidth pointerSize ((formals.map AstFormal.parameter).map storage) ≤ Limit)
+    (bitRoom : boolBits ((formals.map AstFormal.parameter).map storage) ≤ Limit)
+    (bufferRoom : ordinaryWidth pointerSize ((formals.map AstFormal.parameter).map storage) +
+      (boolBits ((formals.map AstFormal.parameter).map storage) + 7) / 8 ≤ capacity) :
+    (computeFromSource source actor handler pointerSize capacity formals).isSome = true := by
+  have ran := compute_complete pointerSize capacity _ pointer positive byteRoom bitRoom bufferRoom
+  simp [computeFromSource, signature, ran]
+
+def Verified.accepted (cert : Verified pointerSize capacity params) :
+    check pointerSize capacity params cert.result.placements cert.result.ordinary cert.result.packed = true :=
+  successful_export_checked _ _ _ _ cert.ran cert.fits
+
+def Verified.encode (cert : Verified pointerSize capacity params) : Json :=
+  Json.mkObj [
+    ("placements", toJson (cert.result.placements.map (fun p => [p.offset, p.width]))),
+    ("ordinaryBytes", toJson cert.result.ordinary),
+    ("packedBits", toJson cert.result.packed)]
+
+#print axioms compute_complete
+#print axioms compute_source_complete
+
+end AriaExecutableLayout

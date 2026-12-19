@@ -69,47 +69,43 @@ def ticket(directory, jar, mode, metadata=None):
     print(mode, result, flush=True)
 
 
-def layout_theorems(data, pointer_size, capacity):
-    params, placements = [], []
-    tag = {"boolean": "bool", "byte": "byte", "short": "short", "int": "int",
-           "float": "float", "double": "double", "reference": "reference"}
-    for marker, name, kind, dimensions, offset, width in data["fields"]:
-        if marker != "field" or not name.isascii():
-            raise ValueError("invalid AST layout row")
-        params.append(f"⟨{json.dumps(name)}, .{tag[kind]}, {dimensions}⟩")
-        placements.append(f"⟨{offset}, {width}⟩")
-    arguments = f"{pointer_size} {capacity} params reported {data['ordinaryBytes']} {data['packedBits']}"
+def layout_theorems(signature, pointer_size, capacity, source, actor, handler):
+    if not signature.isascii() or not source.isascii():
+        raise ValueError("the fixture must use ASCII identifiers")
     return [
-        "open AriaTypedFttsLayout AriaJavaLayoutLoop",
-        f"def params : List Parameter := [{', '.join(params)}]",
-        f"def reported : List Placement := [{', '.join(placements)}]",
-        f"def layout : Export := ⟨reported, {data['ordinaryBytes']}, {data['packedBits']}⟩",
-        f"theorem actualExport : loop {pointer_size} params 0 0 = some layout := by decide",
-        f"theorem accepted : check {arguments} = true := "
-        f"successful_export_checked {pointer_size} {capacity} params layout actualExport (by decide)",
-        f"#check checked_layout {arguments} accepted",
-        f"#check checked_ftts_tie {arguments} accepted",
-        f"#check fun a b => comparisonCertificate a b {pointer_size} {capacity} params layout actualExport (by decide)",
-        f"example : check {pointer_size} {capacity} params "
-        f"(⟨1, 1⟩ :: reported) "
-        f"{data['ordinaryBytes']} {data['packedBits']} = false := by decide",
+        "open AriaTypedFttsLayout AriaJavaLayoutLoop AriaExecutableLayout",
+        f"def wire := {json.dumps(signature)}",
+        "def formals := (decodeSignature wire).toOption.get (by native_decide)",
+        f"def rebecaSource := {json.dumps(source)}",
+        f"theorem signatureAccepted : checkSourceSignature rebecaSource \"{actor}\" \"{handler}\" "
+        "formals = true := by native_decide",
+        f"#check signature_checked_exact rebecaSource \"{actor}\" \"{handler}\" formals signatureAccepted",
+        "def params : List Parameter := formals.map AstFormal.parameter",
+        f"def certified := (computeFromSource rebecaSource \"{actor}\" \"{handler}\" "
+        f"{pointer_size} {capacity} formals).get (by native_decide)",
+        "def verified := certified.layout",
+        f"#check checked_layout {pointer_size} {capacity} params verified.result.placements "
+        "verified.result.ordinary verified.result.packed verified.accepted",
+        f"#check fun a b => comparisonCertificate a b {pointer_size} {capacity} params "
+        "verified.result verified.ran verified.fits",
+        f"example : check {pointer_size} {capacity} params (⟨1, 1⟩ :: verified.result.placements) "
+        "verified.result.ordinary verified.result.packed = false := by native_decide",
     ]
-
 
 
 def audit_mixed_layout(model, directory, jar, lean):
     classes = directory / "ast-classes"
     classes.mkdir()
-    export = directory / "layout.json"
+    export = directory / "signature.json"
     pointer_size = struct.calcsize("P")
     run_tool(["javac", "--release", "17", "-cp", jar, "-d", classes,
               ROOT / "tests/HandlerAstAudit.java"], directory, "layout-javac.log")
     run_tool(["java", "-cp", os.pathsep.join(map(str, (classes, jar))), "HandlerAstAudit",
-              model, "Sink", "receive", export, "--layout", str(pointer_size)], directory, "layout-java.log")
-    data = json.loads(export.read_text())
+              model, "Sink", "receive", export, "--layout"], directory, "layout-java.log")
+    signature = export.read_text()
     analyzer = (directory / "AbstractTimedRebecaAnalyzer.cpp").read_text()
     capacity = int(re.search(r'new SinkActor\(maxRebecID\+\+, "sink", 4, (\d+),', analyzer)[1])
-    cases = [("mixed", data, capacity)]
+    cases = [("mixed", signature, capacity, model.read_text(), "Sink", "receive")]
     extra = directory / "ExtraLayout.rebeca"
     extra.write_text("""
 reactiveclass Item(1) { Item() {} }
@@ -124,23 +120,40 @@ main { Item item():(); Probe probe():(); }
     for handler in ("allScalars", "noFields"):
         extra_export = directory / f"{handler}.json"
         run_tool(["java", "-cp", os.pathsep.join(map(str, (classes, jar))), "HandlerAstAudit",
-                  extra, "Probe", handler, extra_export, "--layout", str(pointer_size)],
+                  extra, "Probe", handler, extra_export, "--layout"],
                  directory, f"{handler}-java.log")
-        extra_data = json.loads(extra_export.read_text())
-        minimum = extra_data["ordinaryBytes"] + (extra_data["packedBits"] + 7) // 8
-        cases.append((handler, extra_data, minimum))
+        # These signatures are AST-only. The mixed case alone has a native buffer.
+        cases.append((handler, extra_export.read_text(), 2147483647, extra.read_text(), "Probe", handler))
 
     fixture = directory / "LayoutFixture.lean"
     lines = []
-    for name, case, limit in cases:
-        lines.extend([f"namespace {name}", *layout_theorems(case, pointer_size, limit),
+    for name, case, limit, source, actor, handler in cases:
+        lines.extend([f"namespace {name}", *layout_theorems(case, pointer_size, limit, source, actor, handler),
                       f"end {name}"])
+    lines.extend([
+        "def main (args : List String) : IO Unit := do",
+        '  let [output] := args | throw (IO.userError "expected output file")',
+        "  IO.FS.writeFile output (Lean.Json.mkObj ["
+        + ", ".join(f'("{name}", {name}.verified.encode)' for name, *_ in cases) + "]).compress",
+    ])
     fixture.write_text((ROOT / "tests/lean/NativeEmptyStorage.lean").read_text()
                        + "\n" + "\n".join(lines) + "\n")
-    run_tool([lean, fixture], directory, "layout-lean.log")
+    computed = directory / "layout.json"
+    run_tool([lean, "--run", fixture, computed], directory, "layout-lean.log")
+    results = json.loads(computed.read_text())
+    if results["mixed"] != {
+            "placements": [[0, 8], [0, 1], [8, pointer_size], [8 + pointer_size, 4]],
+            "ordinaryBytes": 12 + pointer_size, "packedBits": 1}:
+        raise ValueError("incorrect mixed layout")
+    if results["allScalars"]["ordinaryBytes"] != 39 + pointer_size or results["allScalars"]["packedBits"] != 10:
+        raise ValueError("incorrect multidimensional or packed-boolean layout")
+    if results["noFields"] != {"placements": [], "ordinaryBytes": 0, "packedBits": 0}:
+        raise ValueError("incorrect empty layout")
 
     # Check that the actual comparator visits the offsets admitted by Lean.
-    refs = [(offset, width) for _, _, kind, _, offset, width in data["fields"] if kind == "reference"]
+    fields = json.loads(signature)["fields"]
+    refs = [placement for field, placement in
+            zip(fields, results["mixed"]["placements"], strict=True) if field["kind"] == "reference"]
     if len(refs) != 1:
         raise ValueError("expected one reference field in the mixed fixture")
     offset, width = refs[0]
