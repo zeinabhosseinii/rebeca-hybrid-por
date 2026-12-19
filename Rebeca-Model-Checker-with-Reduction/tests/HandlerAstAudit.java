@@ -249,6 +249,7 @@ public final class HandlerAstAudit {
 
     /** Export AST facts. Arithmetic and certificate construction run in Lean. */
     private static JsonObject exportLayoutSignature(MsgsrvDeclaration handler) {
+        require(handler.getBlock() != null && !handler.isAbstract(), "layout audit requires a concrete handler");
         var types = TypesAnalysisUtilities.getInstance();
         var rows = new JsonArray();
         for (var parameter : handler.getFormalParameters()) {
@@ -256,7 +257,10 @@ public final class HandlerAstAudit {
             var base = TypesAnalysisUtilities.getBaseType(type);
             var shape = new JsonArray();
             if (type instanceof ArrayType array) {
-                for (int dimension : array.getDimensions()) shape.add(dimension);
+                for (int dimension : array.getDimensions()) {
+                    require(dimension > 0, "layout audit requires positive array dimensions");
+                    shape.add(dimension);
+                }
             }
             String kind = types.isActorReference(type) ? "reference" : base.getTypeName();
             require(Set.of("reference", "boolean", "byte", "short", "int", "float", "double").contains(kind),

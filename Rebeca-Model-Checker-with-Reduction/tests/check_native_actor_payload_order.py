@@ -6,6 +6,7 @@ import json
 import os
 import re
 import struct
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -110,11 +111,16 @@ def audit_mixed_layout(model, directory, jar, lean):
     cases = [("mixed", signature, capacity, model.read_text(), "Sink", "receive")]
     extra = directory / "ExtraLayout.rebeca"
     extra.write_text("""
-reactiveclass Item(1) { Item() {} }
-reactiveclass Probe(2) {
+interface Remote { msgsrv tick(); }
+interface Signals { msgsrv noFields(); }
+reactiveclass Item implements Remote (1) {
+    Item() {}
+    msgsrv tick() {}
+}
+reactiveclass Probe implements Signals (2) {
     Probe() {}
     msgsrv allScalars(boolean[9] flags, byte b, short s, double d, float f,
-                      Item objectRef, boolean last, int[2][3] matrix) {}
+                      Remote objectRef, boolean last, int[2][3] matrix) {}
     msgsrv noFields() {}
 }
 main { Item item():(); Probe probe():(); }
@@ -126,6 +132,18 @@ main { Item item():(); Probe probe():(); }
                  directory, f"{handler}-java.log")
         # These signatures are AST-only. The mixed case alone has a native buffer.
         cases.append((handler, extra_export.read_text(), 2147483647, extra.read_text(), "Probe", handler))
+
+    # The compiler accepts this declaration; the audit rejects it before export.
+    zero = directory / "ZeroExtent.rebeca"
+    zero.write_text("reactiveclass Probe(1) { Probe() {} msgsrv check(int[0] empty) {} }\n"
+                    "main { Probe probe():(); }\n")
+    rejected = directory / "zero.json"
+    failure = subprocess.run(
+        ["java", "-cp", os.pathsep.join(map(str, (classes, jar))), "HandlerAstAudit",
+         str(zero), "Probe", "check", str(rejected), "--layout"],
+        cwd=directory, text=True, capture_output=True, timeout=60, check=False)
+    if not failure.returncode or rejected.exists() or "requires positive array dimensions" not in failure.stderr:
+        raise ValueError(f"zero-extent audit did not reject the signature: {failure.stderr}")
 
     fixture = directory / "LayoutFixture.lean"
     lines = []

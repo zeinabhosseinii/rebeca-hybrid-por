@@ -1553,17 +1553,24 @@ theorem native_parameters_exact (parameters : List String) (cpp : String) :
 
 private def classMembers (source actor : String) : Option (List String) := do
   let tokens ← AriaScalarCppText.lex source
-  let [capacity :: ")" :: "{" :: classTail] := candidates ["reactiveclass", actor, "("] 0 tokens | none
+  let [declaration] := candidates ["reactiveclass", actor] 0 tokens | none
+  let header ← match declaration with
+    | "implements" :: first :: remaining =>
+      if first = "(" then none else some (remaining.dropWhile (· != "("))
+    | "(" :: _ => some declaration
+    | _ => none
+  let "(" :: capacity :: ")" :: "{" :: classTail := header | none
   let _ ← capacity.toNat?
   enclosed 0 classTail []
 
-def declaresReactiveClass (source name : String) : Bool :=
+def declaresReferenceType (source name : String) : Bool :=
   match AriaScalarCppText.lex source with
   | none => false
   | some tokens =>
-    match candidates ["reactiveclass", name] 0 tokens with
-    | ["(" :: _] | ["extends" :: _] => true
-    | _ => false
+    match candidates ["reactiveclass", name] 0 tokens, candidates ["interface", name] 0 tokens with
+    | ["(" :: _], [] | ["extends" :: _], [] | ["implements" :: _], [] => true
+    | [], ["{" :: _] | [], ["extends" :: _] => true
+    | _, _ => false
 
 /-- Read the selected handler's complete formal-parameter token list.
     Array dimensions and all formal types remain visible to the audit. -/
@@ -2414,7 +2421,7 @@ def decodeSignature (text : String) : Except String (List AstFormal) := do
 private def sourceKind (source base : String) : Option Kind :=
   match decodeKind base with
   | .ok .reference | .error _ =>
-    if AriaSendSourceAudit.declaresReactiveClass source base then some .reference else none
+    if AriaSendSourceAudit.declaresReferenceType source base then some .reference else none
   | .ok kind => some kind
 
 private def identifier (name : String) : Bool :=
@@ -2445,12 +2452,58 @@ private def commaGroups : List String → List String → List (List String)
   | "," :: tail, current => current.reverse :: commaGroups tail []
   | token :: tail, current => commaGroups tail (token :: current)
 
+def signatureRows (tokens : List String) : List (List String) :=
+  if tokens.isEmpty then [] else commaGroups tokens []
+
 /-- Independently parse the source signature. Classifying a reference
-    requires a reactive class declared in the model. -/
+    requires a reactive class or interface declared in the model. -/
 def sourceFormals (source actor handler : String) : Option (List AstFormal) := do
   let tokens ← AriaSendSourceAudit.handlerSignature source actor handler
-  if tokens.isEmpty then some []
-  else (commaGroups tokens []).mapM (parseFormal source)
+  (signatureRows tokens).mapM (parseFormal source)
+
+/-- The reference relation records the lexical extent and the value it
+    denotes, so accepted spelling need not be a canonical decimal string. -/
+inductive ShapeSyntax (name : String) : List String → List Nat → Prop where
+  | scalar : identifier name = true → ShapeSyntax name [name] []
+  | array : size.toNat? = some extent → 0 < extent →
+      ShapeSyntax name tail shape → ShapeSyntax name ("[" :: size :: "]" :: tail) (extent :: shape)
+
+inductive FormalSyntax (source : String) : List String → AstFormal → Prop where
+  | declaration : sourceKind source base = some kind → ShapeSyntax name tail shape →
+      FormalSyntax source (base :: tail) ⟨⟨name, kind, shape⟩, base⟩
+
+private theorem parse_shape_complete (derivation : ShapeSyntax name tokens shape) :
+    parseShape tokens = some (shape, name) := by
+  induction derivation with
+  | scalar nameOK => simp [parseShape, nameOK]
+  | array number positive _ ih =>
+    simp [parseShape, number, Nat.ne_of_gt positive, ih]
+
+theorem parse_formal_complete (derivation : FormalSyntax source tokens formal) :
+    parseFormal source tokens = some formal := by
+  cases derivation with
+  | declaration kind shape => simp [parseFormal, kind, parse_shape_complete shape]
+
+inductive LayoutRows (source : String) : List (List String) → List AstFormal → Prop where
+  | nil : LayoutRows source [] []
+  | cons : FormalSyntax source row formal → LayoutRows source rows formals →
+      LayoutRows source (row :: rows) (formal :: formals)
+
+theorem parse_rows_complete
+    (matched : LayoutRows source rows formals) :
+    rows.mapM (parseFormal source) = some formals := by
+  induction matched with
+  | nil => rfl
+  | cons head _ ih => simp [parse_formal_complete head, ih]
+
+/-- Every supported AST projection that faithfully describes all source
+    rows is admitted, for arbitrary field shapes and signature length. -/
+theorem faithful_signature_accepted (source actor handler : String)
+    (tokens : List String) (formals : List AstFormal)
+    (signature : AriaSendSourceAudit.handlerSignature source actor handler = some tokens)
+    (faithful : LayoutRows source (signatureRows tokens) formals) :
+    sourceFormals source actor handler = some formals := by
+  simp [sourceFormals, signature, parse_rows_complete faithful]
 
 def checkSourceSignature (source actor handler : String) (formals : List AstFormal) : Bool :=
   decide (sourceFormals source actor handler = some formals)
@@ -2530,6 +2583,21 @@ theorem compute_source_complete (source actor handler : String) (pointerSize cap
   have ran := compute_complete pointerSize capacity _ pointer positive byteRoom bitRoom bufferRoom
   simp [computeFromSource, signature, ran]
 
+theorem faithful_signature_certifies (source actor handler : String)
+    (tokens : List String) (pointerSize capacity : Nat) (formals : List AstFormal)
+    (parsed : AriaSendSourceAudit.handlerSignature source actor handler = some tokens)
+    (faithful : LayoutRows source (signatureRows tokens) formals)
+    (pointer : 0 < pointerSize)
+    (positive : ∀ param ∈ formals.map AstFormal.parameter, ∀ d ∈ param.shape, 0 < d)
+    (byteRoom : ordinaryWidth pointerSize ((formals.map AstFormal.parameter).map storage) ≤ Limit)
+    (bitRoom : boolBits ((formals.map AstFormal.parameter).map storage) ≤ Limit)
+    (bufferRoom : ordinaryWidth pointerSize ((formals.map AstFormal.parameter).map storage) +
+      (boolBits ((formals.map AstFormal.parameter).map storage) + 7) / 8 ≤ capacity) :
+    (computeFromSource source actor handler pointerSize capacity formals).isSome = true := by
+  apply compute_source_complete _ _ _ _ _ _
+    ((signature_checked_exact _ _ _ _).mpr (faithful_signature_accepted _ _ _ _ _ parsed faithful))
+    pointer positive byteRoom bitRoom bufferRoom
+
 theorem AuditedLayout.ast_matches_source
     (cert : AuditedLayout source actor handler pointerSize capacity formals) :
     sourceFormals source actor handler = some formals :=
@@ -2591,5 +2659,6 @@ theorem source_layout_handler_exact (select : (a b : Frame) → Option (SourcePa
 #print axioms accepted_signature_unique
 #print axioms compute_complete
 #print axioms compute_source_complete
+#print axioms faithful_signature_certifies
 
 end AriaExecutableLayout
