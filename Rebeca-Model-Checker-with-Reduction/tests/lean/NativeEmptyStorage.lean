@@ -2613,6 +2613,46 @@ def Verified.encode (cert : Verified pointerSize capacity params) : Json :=
     ("ordinaryBytes", toJson cert.result.ordinary),
     ("packedBits", toJson cert.result.packed)]
 
+abbrev WireCertificate (source actor handler : String) (pointerSize capacity : Nat) :=
+  Σ formals : List AstFormal, AuditedLayout source actor handler pointerSize capacity formals
+
+/-- The CLI checks actual input bytes. A JSON projection cannot supply
+    proof fields or choose its own offsets. -/
+def verifyWire (source actor handler wire : String) (pointerSize capacity : Nat) :
+    Except String (WireCertificate source actor handler pointerSize capacity) :=
+  match decodeSignature wire with
+  | .error reason => .error reason
+  | .ok formals =>
+    match computeFromSource source actor handler pointerSize capacity formals with
+    | none => .error "AST signature or payload capacity disagrees with source"
+    | some cert => .ok ⟨formals, cert⟩
+
+theorem verify_wire_exact (source actor handler wire : String) (pointerSize capacity : Nat)
+    (cert : WireCertificate source actor handler pointerSize capacity)
+    (accepted : verifyWire source actor handler wire pointerSize capacity = .ok cert) :
+    decodeSignature wire = .ok cert.1 ∧ sourceFormals source actor handler = some cert.1 := by
+  refine ⟨?_, cert.2.ast_matches_source⟩
+  cases decoded : decodeSignature wire with
+  | error message => simp [verifyWire, decoded] at accepted
+  | ok formals =>
+    cases result : computeFromSource source actor handler pointerSize capacity formals with
+    | none => simp [verifyWire, decoded, result] at accepted
+    | some audit =>
+      have same : (⟨formals, audit⟩ : WireCertificate source actor handler pointerSize capacity) = cert := by
+        simpa [verifyWire, decoded, result] using accepted
+      rw [← same]
+
+theorem verify_wire_complete (source actor handler wire : String) (pointerSize capacity : Nat)
+    (formals : List AstFormal)
+    (decoded : decodeSignature wire = .ok formals)
+    (available : (computeFromSource source actor handler pointerSize capacity formals).isSome = true) :
+    ∃ cert, verifyWire source actor handler wire pointerSize capacity = .ok cert := by
+  cases h : computeFromSource source actor handler pointerSize capacity formals with
+  | none => simp [h] at available
+  | some audit => exact ⟨⟨formals, audit⟩, by simp [verifyWire, decoded, h]⟩
+
+#print axioms verify_wire_exact
+
 open AriaNativeFttsInsertion AriaCertifiedFttsHandler AriaFttsTimingCertificate
 
 /-- A comparison can only use an audited signature together with the
@@ -2623,8 +2663,9 @@ structure SourcePair (a b : Frame) where
   handler : String
   pointerSize : Nat
   capacity : Nat
-  formals : List AstFormal
-  audit : AuditedLayout source actor handler pointerSize capacity formals
+  wire : String
+  checked : WireCertificate source actor handler pointerSize capacity
+  verified : verifyWire source actor handler wire pointerSize capacity = .ok checked
   left : List UInt8
   right : List UInt8
   leftSize : left.length = capacity
@@ -2632,17 +2673,22 @@ structure SourcePair (a b : Frame) where
   leftID : Nat → Option UInt32
   rightID : Nat → Option UInt32
   leftKey : a.bytes = (comparisonChunks
-    (scan pointerSize capacity ((formals.map AstFormal.parameter).map storage) 0 0)
+    (scan pointerSize capacity ((checked.1.map AstFormal.parameter).map storage) 0 0)
     left right leftID rightID).flatMap Prod.fst
   rightKey : b.bytes = (comparisonChunks
-    (scan pointerSize capacity ((formals.map AstFormal.parameter).map storage) 0 0)
+    (scan pointerSize capacity ((checked.1.map AstFormal.parameter).map storage) 0 0)
     left right leftID rightID).flatMap Prod.snd
 
 def SourcePair.certificate {a b : Frame} (pair : SourcePair a b) :
     AriaLayoutCheckedHandler.PairLayout a b :=
-  comparisonCertificate a b pair.pointerSize pair.capacity _ pair.audit.layout.result
-    pair.audit.layout.ran pair.audit.layout.fits pair.left pair.right pair.leftSize
+  comparisonCertificate a b pair.pointerSize pair.capacity _ pair.checked.2.layout.result
+    pair.checked.2.layout.ran pair.checked.2.layout.fits pair.left pair.right pair.leftSize
     pair.rightSize pair.leftID pair.rightID pair.leftKey pair.rightKey
+
+theorem SourcePair.certificate_matches_input {a b : Frame} (pair : SourcePair a b) :
+    decodeSignature pair.wire = .ok pair.checked.1 ∧
+    sourceFormals pair.source pair.actor pair.handler = some pair.checked.1 :=
+  verify_wire_exact _ _ _ _ _ _ _ pair.verified
 
 theorem source_layout_handler_exact (select : (a b : Frame) → Option (SourcePair a b))
     (actions : List (CheckedAction lookup))

@@ -108,7 +108,7 @@ def audit_mixed_layout(model, directory, jar, lean):
     signature = export.read_text()
     analyzer = (directory / "AbstractTimedRebecaAnalyzer.cpp").read_text()
     capacity = int(re.search(r'new SinkActor\(maxRebecID\+\+, "sink", 4, (\d+),', analyzer)[1])
-    cases = [("mixed", signature, capacity, model.read_text(), "Sink", "receive")]
+    cases = [("mixed", export, capacity, model, "Sink", "receive")]
     extra = directory / "ExtraLayout.rebeca"
     extra.write_text("""
 interface Remote { msgsrv tick(); }
@@ -131,7 +131,7 @@ main { Item item():(); Probe probe():(); }
                   extra, "Probe", handler, extra_export, "--layout"],
                  directory, f"{handler}-java.log")
         # These signatures are AST-only. The mixed case alone has a native buffer.
-        cases.append((handler, extra_export.read_text(), 2147483647, extra.read_text(), "Probe", handler))
+        cases.append((handler, extra_export, 2147483647, extra, "Probe", handler))
 
     # The compiler accepts this declaration; the audit rejects it before export.
     zero = directory / "ZeroExtent.rebeca"
@@ -145,17 +145,39 @@ main { Item item():(); Probe probe():(); }
     if not failure.returncode or rejected.exists() or "requires positive array dimensions" not in failure.stderr:
         raise ValueError(f"zero-extent audit did not reject the signature: {failure.stderr}")
 
+    # Build the verifier once. Its runtime inputs are files, not Lean source.
+    proof_dir = ROOT / "tests/lean"
+    module = directory / "NativeEmptyStorage.olean"
+    run_tool([lean, "--root", proof_dir, "-o", module, proof_dir / "NativeEmptyStorage.lean"],
+             directory, "layout-module.log")
+    lean_path = os.pathsep.join(filter(None, (str(directory), os.environ.get("LEAN_PATH", ""))))
+    audit = ["env", f"LEAN_PATH={lean_path}", lean, "--run", proof_dir / "LayoutAudit.lean"]
+    results = {}
+    for name, ast_file, limit, source_file, actor, handler in cases:
+        log_name = f"{name}-layout.json"
+        run_tool([*audit, source_file, ast_file, actor, handler, str(pointer_size), str(limit)],
+                 directory, log_name)
+        results[name] = json.loads((directory / log_name).read_text())
+    (directory / "layout.json").write_text(json.dumps(results, indent=2) + "\n")
+
+    tampered = directory / "tampered.json"
+    changed = json.loads(signature)
+    changed["fields"][0]["shape"] = [3]
+    tampered.write_text(json.dumps(changed))
+    failure = subprocess.run(
+        [*map(str, audit), str(model), str(tampered), "Sink", "receive", str(pointer_size), str(capacity)],
+        cwd=directory, text=True, capture_output=True, timeout=60, check=False)
+    if not failure.returncode or failure.stdout or "disagrees with source" not in failure.stderr:
+        raise ValueError(f"the executable verifier accepted a changed AST: {failure}")
+    (directory / "tampered-layout.log").write_text(failure.stderr)
+
     fixture = directory / "LayoutFixture.lean"
     lines = []
-    for name, case, limit, source, actor, handler in cases:
-        lines.extend([f"namespace {name}", *layout_theorems(case, pointer_size, limit, source, actor, handler),
+    for name, ast_file, limit, source_file, actor, handler in cases:
+        lines.extend([f"namespace {name}",
+                      *layout_theorems(ast_file.read_text(), pointer_size, limit,
+                                       source_file.read_text(), actor, handler),
                       f"end {name}"])
-    lines.extend([
-        "def main (args : List String) : IO Unit := do",
-        '  let [output] := args | throw (IO.userError "expected output file")',
-        "  IO.FS.writeFile output (Lean.Json.mkObj ["
-        + ", ".join(f'("{name}", {name}.verified.encode)' for name, *_ in cases) + "]).compress",
-    ])
     lines.extend([
         "open AriaExecutableLayout",
         "def altered (change : AstFormal → AstFormal) := "
@@ -171,9 +193,7 @@ main { Item item():(); Probe probe():(); }
     ])
     fixture.write_text((ROOT / "tests/lean/NativeEmptyStorage.lean").read_text()
                        + "\n" + "\n".join(lines) + "\n")
-    computed = directory / "layout.json"
-    run_tool([lean, "--run", fixture, computed], directory, "layout-lean.log")
-    results = json.loads(computed.read_text())
+    run_tool([lean, fixture], directory, "layout-lean.log")
     if results["mixed"] != {
             "placements": [[0, 8], [0, 1], [8, pointer_size], [8 + pointer_size, 4]],
             "ordinaryBytes": 12 + pointer_size, "packedBits": 1}:
