@@ -69,6 +69,34 @@ def ticket(directory, jar, mode, metadata=None):
     print(mode, result, flush=True)
 
 
+def layout_theorems(data, pointer_size, capacity):
+    params, placements = [], []
+    tag = {"boolean": "bool", "byte": "byte", "short": "short", "int": "int",
+           "float": "float", "double": "double", "reference": "reference"}
+    for marker, name, kind, dimensions, offset, width in data["fields"]:
+        if marker != "field" or not name.isascii():
+            raise ValueError("invalid AST layout row")
+        params.append(f"⟨{json.dumps(name)}, .{tag[kind]}, {dimensions}⟩")
+        placements.append(f"⟨{offset}, {width}⟩")
+    arguments = f"{pointer_size} {capacity} params reported {data['ordinaryBytes']} {data['packedBits']}"
+    return [
+        "open AriaTypedFttsLayout AriaJavaLayoutLoop",
+        f"def params : List Parameter := [{', '.join(params)}]",
+        f"def reported : List Placement := [{', '.join(placements)}]",
+        f"def layout : Export := ⟨reported, {data['ordinaryBytes']}, {data['packedBits']}⟩",
+        f"theorem actualExport : loop {pointer_size} params 0 0 = some layout := by decide",
+        f"theorem accepted : check {arguments} = true := "
+        f"successful_export_checked {pointer_size} {capacity} params layout actualExport (by decide)",
+        f"#check checked_layout {arguments} accepted",
+        f"#check checked_ftts_tie {arguments} accepted",
+        f"#check fun a b => comparisonCertificate a b {pointer_size} {capacity} params layout actualExport (by decide)",
+        f"example : check {pointer_size} {capacity} params "
+        f"(⟨1, 1⟩ :: reported) "
+        f"{data['ordinaryBytes']} {data['packedBits']} = false := by decide",
+    ]
+
+
+
 def audit_mixed_layout(model, directory, jar, lean):
     classes = directory / "ast-classes"
     classes.mkdir()
@@ -81,27 +109,34 @@ def audit_mixed_layout(model, directory, jar, lean):
     data = json.loads(export.read_text())
     analyzer = (directory / "AbstractTimedRebecaAnalyzer.cpp").read_text()
     capacity = int(re.search(r'new SinkActor\(maxRebecID\+\+, "sink", 4, (\d+),', analyzer)[1])
-    params, placements = [], []
-    tag = {"boolean": "bool", "byte": "byte", "short": "short", "int": "int",
-           "float": "float", "double": "double", "reference": "reference"}
-    for marker, name, kind, dimensions, offset, width in data["fields"]:
-        if marker != "field" or not name.isascii():
-            raise ValueError("invalid AST layout row")
-        params.append(f"⟨{json.dumps(name)}, .{tag[kind]}, {dimensions}⟩")
-        placements.append(f"⟨{offset}, {width}⟩")
-    arguments = f"{pointer_size} {capacity} params reported {data['ordinaryBytes']} {data['packedBits']}"
+    cases = [("mixed", data, capacity)]
+    extra = directory / "ExtraLayout.rebeca"
+    extra.write_text("""
+reactiveclass Item(1) { Item() {} }
+reactiveclass Probe(2) {
+    Probe() {}
+    msgsrv allScalars(boolean[9] flags, byte b, short s, double d, float f,
+                      Item objectRef, boolean last, int[2][3] matrix) {}
+    msgsrv noFields() {}
+}
+main { Item item():(); Probe probe():(); }
+""")
+    for handler in ("allScalars", "noFields"):
+        extra_export = directory / f"{handler}.json"
+        run_tool(["java", "-cp", os.pathsep.join(map(str, (classes, jar))), "HandlerAstAudit",
+                  extra, "Probe", handler, extra_export, "--layout", str(pointer_size)],
+                 directory, f"{handler}-java.log")
+        extra_data = json.loads(extra_export.read_text())
+        minimum = extra_data["ordinaryBytes"] + (extra_data["packedBits"] + 7) // 8
+        cases.append((handler, extra_data, minimum))
+
     fixture = directory / "LayoutFixture.lean"
-    fixture.write_text((ROOT / "tests/lean/NativeEmptyStorage.lean").read_text() + "\n" + "\n".join([
-        "open AriaTypedFttsLayout",
-        f"def params : List Parameter := [{', '.join(params)}]",
-        f"def reported : List Placement := [{', '.join(placements)}]",
-        f"theorem accepted : check {arguments} = true := by decide",
-        f"#check checked_layout {arguments} accepted",
-        f"#check checked_ftts_tie {arguments} accepted",
-        f"example : check {pointer_size} {capacity} params "
-        f"(reported.map fun p => {{p with offset := p.offset + 1}}) "
-        f"{data['ordinaryBytes']} {data['packedBits']} = false := by decide",
-    ]) + "\n")
+    lines = []
+    for name, case, limit in cases:
+        lines.extend([f"namespace {name}", *layout_theorems(case, pointer_size, limit),
+                      f"end {name}"])
+    fixture.write_text((ROOT / "tests/lean/NativeEmptyStorage.lean").read_text()
+                       + "\n" + "\n".join(lines) + "\n")
     run_tool([lean, fixture], directory, "layout-lean.log")
 
     # Check that the actual comparator visits the offsets admitted by Lean.

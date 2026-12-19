@@ -2152,3 +2152,205 @@ theorem handler_exact (select : (a b : Frame) → Option (PairLayout a b))
 #print axioms handler_exact
 
 end AriaLayoutCheckedHandler
+
+namespace AriaJavaLayoutLoop
+
+open AriaTypedFttsLayout AriaFttsPayloadLayout
+
+abbrev Limit : Nat := 2147483647
+
+/-- The Java loop multiplies the positive extents in order, rejecting
+    an intermediate result that Math.multiplyExact cannot represent. -/
+def elements : List Nat → Nat → Option Nat
+  | [], acc => some acc
+  | d :: rest, acc =>
+    if 0 < d ∧ acc * d ≤ Limit then elements rest (acc * d) else none
+
+theorem elements_exact (shape : List Nat) (acc result : Nat)
+    (success : elements shape acc = some result) :
+    shape.foldl (· * ·) acc = result := by
+  induction shape generalizing acc with
+  | nil => simpa [elements] using success
+  | cons d rest ih =>
+    simp only [elements] at success
+    split at success
+    · exact ih _ success
+    · contradiction
+
+def unit (pointerSize : Nat) : Kind → Nat
+  | .bool | .byte => 1
+  | .short => 2
+  | .int | .float => 4
+  | .double => 8
+  | .reference => pointerSize
+
+structure Export where
+  placements : List Placement
+  ordinary : Nat
+  packed : Nat
+  deriving DecidableEq
+
+def prepend (placement : Placement) (result : Export) : Export :=
+  { result with placements := placement :: result.placements }
+
+/-- Model exportLayout's checked arithmetic over its typed AST projection. -/
+def loop (pointerSize : Nat) : List Parameter → Nat → Nat → Option Export
+  | [], bytes, bits => some ⟨[], bytes, bits⟩
+  | p :: rest, bytes, bits => do
+    let count ← elements p.shape 1
+    let size := unit pointerSize p.kind * count
+    if size > Limit then none
+    else if p.kind = .bool then
+      if bits + size > Limit then none
+      else (loop pointerSize rest bytes (bits + size)).map (prepend ⟨bits, size⟩)
+    else
+      if bytes + size > Limit then none
+      else (loop pointerSize rest (bytes + size) bits).map (prepend ⟨bytes, size⟩)
+
+def reference (pointerSize : Nat) (params : List Parameter) (bytes bits : Nat) : Export :=
+  ⟨placements pointerSize params bytes bits,
+   bytes + ordinaryWidth pointerSize (params.map storage),
+   bits + boolBits (params.map storage)⟩
+
+theorem loop_exact (pointerSize : Nat) (params : List Parameter) (bytes bits : Nat)
+    (result : Export) (success : loop pointerSize params bytes bits = some result) :
+    result = reference pointerSize params bytes bits := by
+  induction params generalizing bytes bits result with
+  | nil =>
+    simp only [loop, Option.some.injEq] at success
+    subst result
+    simp [reference, placements, ordinaryWidth, boolBits]
+  | cons p rest ih =>
+    cases h : elements p.shape 1 with
+    | none => simp [loop, h] at success
+    | some count =>
+      have ec := elements_exact p.shape 1 count h
+      obtain ⟨name, kind, shape⟩ := p
+      cases kind <;> simp [loop, h, unit] at success
+      all_goals
+        obtain ⟨_, _, suffix, ran, eq⟩ := success
+        subst result
+        rw [ih _ _ _ ran]
+        simp [prepend, reference, placements, ordinaryWidth, boolBits, storage, width, ec,
+          Nat.add_assoc, Nat.mul_comm]
+
+private theorem product_extends (shape : List Nat) (acc : Nat)
+    (positive : ∀ d ∈ shape, 0 < d) : acc ≤ shape.foldl (· * ·) acc := by
+  induction shape generalizing acc with
+  | nil => exact Nat.le_refl _
+  | cons d rest ih =>
+    exact Nat.le_trans (Nat.le_mul_of_pos_right _ (positive d (by simp)))
+      (ih _ (fun n mem => positive n (List.mem_cons_of_mem _ mem)))
+
+theorem elements_complete (shape : List Nat) (acc : Nat)
+    (positive : ∀ d ∈ shape, 0 < d) (fits : shape.foldl (· * ·) acc ≤ Limit) :
+    elements shape acc = some (shape.foldl (· * ·) acc) := by
+  induction shape generalizing acc with
+  | nil => rfl
+  | cons d rest ih =>
+    have tailPositive : ∀ n ∈ rest, 0 < n :=
+      fun n mem => positive n (List.mem_cons_of_mem _ mem)
+    have bound : acc * d ≤ Limit :=
+      Nat.le_trans (product_extends rest _ tailPositive) fits
+    simp [elements, positive d (by simp), bound, ih _ tailPositive fits]
+
+/-- Positive dimensions and representable totals suffice for every checked
+    multiply and add in the Java loop, regardless of parameter order. -/
+theorem loop_complete (pointerSize : Nat) (params : List Parameter) (bytes bits : Nat)
+    (ptr : 0 < pointerSize)
+    (positive : ∀ param ∈ params, ∀ d ∈ param.shape, 0 < d)
+    (byteRoom : bytes + ordinaryWidth pointerSize (params.map storage) ≤ Limit)
+    (bitRoom : bits + boolBits (params.map storage) ≤ Limit) :
+    loop pointerSize params bytes bits = some (reference pointerSize params bytes bits) := by
+  induction params generalizing bytes bits with
+  | nil => simp [loop, reference, placements, ordinaryWidth, boolBits]
+  | cons p rest ih =>
+    let n := p.shape.foldl (· * ·) 1
+    let size := unit pointerSize p.kind * n
+    have suffixPositive : ∀ param ∈ rest, ∀ d ∈ param.shape, 0 < d :=
+      fun param mem => positive param (List.mem_cons_of_mem _ mem)
+    have unitPositive : 0 < unit pointerSize p.kind := by cases p.kind <;> simp [unit, ptr]
+    have byteSum : ordinaryWidth pointerSize ((p :: rest).map storage) =
+        (if p.kind = .bool then 0 else size) + ordinaryWidth pointerSize (rest.map storage) := by
+      cases hk : p.kind <;> simp [hk, ordinaryWidth, storage, width, size, n, unit, Nat.mul_comm]
+    have bitSum : boolBits ((p :: rest).map storage) =
+        (if p.kind = .bool then size else 0) + boolBits (rest.map storage) := by
+      cases hk : p.kind <;> simp [hk, boolBits, storage, size, n, unit]
+    rw [byteSum] at byteRoom
+    rw [bitSum] at bitRoom
+    have sizeBound : size ≤ Limit := by
+      by_cases h : p.kind = .bool
+      · simp [h] at bitRoom; omega
+      · simp [h] at byteRoom; omega
+    have ec : elements p.shape 1 = some n :=
+      elements_complete _ _ (positive p (by simp))
+        (Nat.le_trans (Nat.le_mul_of_pos_left n unitPositive) sizeBound)
+    by_cases h : p.kind = .bool
+    · simp only [h, if_true, Nat.zero_add] at byteRoom bitRoom
+      have ran := ih bytes (bits + size) suffixPositive byteRoom (by omega)
+      have step : ¬ bits + size > Limit := by omega
+      have offsets : placements pointerSize (p :: rest) bytes bits =
+          ⟨bits, size⟩ :: placements pointerSize rest bytes (bits + size) := by
+        simp [placements, storage, h, size, n, unit]
+      have result : prepend ⟨bits, size⟩ (reference pointerSize rest bytes (bits + size)) =
+          reference pointerSize (p :: rest) bytes bits := by
+        unfold prepend reference
+        rw [offsets, byteSum, bitSum]
+        simp [h, Nat.add_assoc]
+      simp only [loop, ec, Option.bind_some]
+      change (if size > Limit then none else if p.kind = .bool then
+        if bits + size > Limit then none else
+          (loop pointerSize rest bytes (bits + size)).map (prepend ⟨bits, size⟩)
+        else _) = _
+      rw [if_neg (Nat.not_lt.mpr sizeBound), if_pos h, if_neg step, ran]
+      exact congrArg some result
+    · simp only [h, if_false, Nat.zero_add] at byteRoom bitRoom
+      have ran := ih (bytes + size) bits suffixPositive (by omega) bitRoom
+      have step : ¬ bytes + size > Limit := by omega
+      have offsets : placements pointerSize (p :: rest) bytes bits =
+          ⟨bytes, size⟩ :: placements pointerSize rest (bytes + size) bits := by
+        cases hk : p.kind <;> simp_all [placements, storage, width, size, n, unit, Nat.mul_comm]
+      have result : prepend ⟨bytes, size⟩ (reference pointerSize rest (bytes + size) bits) =
+          reference pointerSize (p :: rest) bytes bits := by
+        unfold prepend reference
+        rw [offsets, byteSum, bitSum]
+        simp [h, Nat.add_assoc]
+      simp only [loop, ec, Option.bind_some]
+      change (if size > Limit then none else if p.kind = .bool then _ else
+        if bytes + size > Limit then none else
+          (loop pointerSize rest (bytes + size) bits).map (prepend ⟨bytes, size⟩)) = _
+      rw [if_neg (Nat.not_lt.mpr sizeBound), if_neg h, if_neg step, ran]
+      exact congrArg some result
+
+/-- Successful extraction supplies the acceptance premise of the layout
+    comparison, as soon as the actual receiver buffer is large enough. -/
+theorem successful_export_checked (pointerSize capacity : Nat) (params : List Parameter)
+    (result : Export) (success : loop pointerSize params 0 0 = some result)
+    (room : result.ordinary + (result.packed + 7) / 8 ≤ capacity) :
+    check pointerSize capacity params result.placements result.ordinary result.packed = true := by
+  rw [loop_exact pointerSize params 0 0 result success] at room ⊢
+  simp_all [check, reference]
+
+open AriaNativeFttsInsertion AriaLayoutCheckedHandler
+
+/-- A successful layout export constructs the certificate consumed by the
+    handler theorem. The runtime still supplies the two payloads and IDs. -/
+def comparisonCertificate
+    (a b : Frame) (pointerSize capacity : Nat) (params : List Parameter)
+    (result : Export) (success : loop pointerSize params 0 0 = some result)
+    (room : result.ordinary + (result.packed + 7) / 8 ≤ capacity)
+    (left right : List UInt8) (leftSize : left.length = capacity) (rightSize : right.length = capacity)
+    (leftID rightID : Nat → Option UInt32)
+    (leftKey : a.bytes = (comparisonChunks (scan pointerSize capacity (params.map storage) 0 0)
+      left right leftID rightID).flatMap Prod.fst)
+    (rightKey : b.bytes = (comparisonChunks (scan pointerSize capacity (params.map storage) 0 0)
+      left right leftID rightID).flatMap Prod.snd) : PairLayout a b :=
+  ⟨pointerSize, capacity, params, result.placements, result.ordinary, result.packed,
+    successful_export_checked _ _ _ _ success room, left, right, leftSize, rightSize,
+    leftID, rightID, leftKey, rightKey⟩
+
+#print axioms loop_exact
+#print axioms loop_complete
+#print axioms successful_export_checked
+
+end AriaJavaLayoutLoop
