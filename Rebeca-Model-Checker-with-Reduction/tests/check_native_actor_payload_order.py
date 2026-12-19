@@ -79,10 +79,12 @@ def layout_theorems(signature, pointer_size, capacity, source, actor, handler):
         f"def rebecaSource := {json.dumps(source)}",
         f"theorem signatureAccepted : checkSourceSignature rebecaSource \"{actor}\" \"{handler}\" "
         "formals = true := by native_decide",
-        f"#check signature_checked_exact rebecaSource \"{actor}\" \"{handler}\" formals signatureAccepted",
+        f"#check (signature_checked_exact rebecaSource \"{actor}\" \"{handler}\" formals).mp signatureAccepted",
         "def params : List Parameter := formals.map AstFormal.parameter",
         f"def certified := (computeFromSource rebecaSource \"{actor}\" \"{handler}\" "
         f"{pointer_size} {capacity} formals).get (by native_decide)",
+        "#check certified.ast_matches_source",
+        "#check source_layout_handler_exact",
         "def verified := certified.layout",
         f"#check checked_layout {pointer_size} {capacity} params verified.result.placements "
         "verified.result.ordinary verified.result.packed verified.accepted",
@@ -135,6 +137,19 @@ main { Item item():(); Probe probe():(); }
         '  let [output] := args | throw (IO.userError "expected output file")',
         "  IO.FS.writeFile output (Lean.Json.mkObj ["
         + ", ".join(f'("{name}", {name}.verified.encode)' for name, *_ in cases) + "]).compress",
+    ])
+    lines.extend([
+        "open AriaExecutableLayout",
+        "def altered (change : AstFormal → AstFormal) := "
+        "match mixed.formals with | [] => [] | first :: rest => change first :: rest",
+        'def acceptedMixed := checkSourceSignature mixed.rebecaSource "Sink" "receive"',
+        "example : acceptedMixed mixed.formals.reverse = false := by native_decide",
+        "example : acceptedMixed (altered fun f => { f with parameter := "
+        '{ f.parameter with name := "different" } }) = false := by native_decide',
+        "example : acceptedMixed (altered fun f => { f with parameter := "
+        "{ f.parameter with kind := .reference } }) = false := by native_decide",
+        "example : acceptedMixed (altered fun f => { f with parameter := "
+        "{ f.parameter with shape := [3] } }) = false := by native_decide",
     ])
     fixture.write_text((ROOT / "tests/lean/NativeEmptyStorage.lean").read_text()
                        + "\n" + "\n".join(lines) + "\n")

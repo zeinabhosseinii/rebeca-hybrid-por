@@ -1557,6 +1557,14 @@ private def classMembers (source actor : String) : Option (List String) := do
   let _ ← capacity.toNat?
   enclosed 0 classTail []
 
+def declaresReactiveClass (source name : String) : Bool :=
+  match AriaScalarCppText.lex source with
+  | none => false
+  | some tokens =>
+    match candidates ["reactiveclass", name] 0 tokens with
+    | ["(" :: _] | ["extends" :: _] => true
+    | _ => false
+
 /-- Read the selected handler's complete formal-parameter token list.
     Array dimensions and all formal types remain visible to the audit. -/
 def handlerSignature (source actor handler : String) : Option (List String) := do
@@ -1979,6 +1987,7 @@ structure Parameter where
   name : String
   kind : Kind
   shape : List Nat
+  deriving DecidableEq
 
 structure Placement where
   offset : Nat
@@ -2385,6 +2394,7 @@ def decodeKind : String → Except String Kind
 structure AstFormal where
   parameter : Parameter
   baseName : String
+  deriving DecidableEq
 
 def decodeParameter (row : Json) : Except String AstFormal := do
   let name ← row.getObjValAs? String "name"
@@ -2401,20 +2411,63 @@ def decodeSignature (text : String) : Except String (List AstFormal) := do
   let rows ← (← root.getObjVal? "fields").getArr?
   rows.toList.mapM decodeParameter
 
-def formalTokens (formal : AstFormal) : List String :=
-  [formal.baseName] ++
-    formal.parameter.shape.flatMap (fun n => ["[", toString n, "]"]) ++
-    [formal.parameter.name]
+private def sourceKind (source base : String) : Option Kind :=
+  match decodeKind base with
+  | .ok .reference | .error _ =>
+    if AriaSendSourceAudit.declaresReactiveClass source base then some .reference else none
+  | .ok kind => some kind
+
+private def identifier (name : String) : Bool :=
+  match name.toList with
+  | [] => false
+  | head :: rest =>
+    (head.isAlpha || head == '_') &&
+      rest.all (fun c => c.isAlphanum || c == '_')
+
+private def parseShape : List String → Option (List Nat × String)
+  | "[" :: size :: "]" :: tail => do
+    let extent ← size.toNat?
+    if extent == 0 then none else
+      let (shape, name) ← parseShape tail
+      some (extent :: shape, name)
+  | [name] => if identifier name then some ([], name) else none
+  | _ => none
+
+private def parseFormal (source : String) : List String → Option AstFormal
+  | base :: tail => do
+    let kind ← sourceKind source base
+    let (shape, name) ← parseShape tail
+    some ⟨⟨name, kind, shape⟩, base⟩
+  | [] => none
+
+private def commaGroups : List String → List String → List (List String)
+  | [], current => [current.reverse]
+  | "," :: tail, current => current.reverse :: commaGroups tail []
+  | token :: tail, current => commaGroups tail (token :: current)
+
+/-- Independently parse the source signature. Classifying a reference
+    requires a reactive class declared in the model. -/
+def sourceFormals (source actor handler : String) : Option (List AstFormal) := do
+  let tokens ← AriaSendSourceAudit.handlerSignature source actor handler
+  if tokens.isEmpty then some []
+  else (commaGroups tokens []).mapM (parseFormal source)
 
 def checkSourceSignature (source actor handler : String) (formals : List AstFormal) : Bool :=
-  decide (AriaSendSourceAudit.handlerSignature source actor handler =
-    some (List.intercalate [","] (formals.map formalTokens)))
+  decide (sourceFormals source actor handler = some formals)
 
-theorem signature_checked_exact (source actor handler : String) (formals : List AstFormal)
-    (accepted : checkSourceSignature source actor handler formals = true) :
-    AriaSendSourceAudit.handlerSignature source actor handler =
-      some (List.intercalate [","] (formals.map formalTokens)) :=
-  of_decide_eq_true accepted
+theorem signature_checked_exact (source actor handler : String) (formals : List AstFormal) :
+    checkSourceSignature source actor handler formals = true ↔
+      sourceFormals source actor handler = some formals := by
+  simp [checkSourceSignature]
+
+/-- Admission is functional for every ordered AST projection: there is no
+    alternative accepted sequence of names, kinds, or dimensions. -/
+theorem accepted_signature_unique (source actor handler : String) (a b : List AstFormal)
+    (acceptedA : checkSourceSignature source actor handler a = true)
+    (acceptedB : checkSourceSignature source actor handler b = true) : a = b := by
+  have ha := (signature_checked_exact _ _ _ _).mp acceptedA
+  have hb := (signature_checked_exact _ _ _ _).mp acceptedB
+  exact Option.some.inj (ha.symm.trans hb)
 
 structure Verified (pointerSize capacity : Nat) (params : List Parameter) where
   result : Export
@@ -2477,6 +2530,11 @@ theorem compute_source_complete (source actor handler : String) (pointerSize cap
   have ran := compute_complete pointerSize capacity _ pointer positive byteRoom bitRoom bufferRoom
   simp [computeFromSource, signature, ran]
 
+theorem AuditedLayout.ast_matches_source
+    (cert : AuditedLayout source actor handler pointerSize capacity formals) :
+    sourceFormals source actor handler = some formals :=
+  (signature_checked_exact _ _ _ _).mp cert.signature
+
 def Verified.accepted (cert : Verified pointerSize capacity params) :
     check pointerSize capacity params cert.result.placements cert.result.ordinary cert.result.packed = true :=
   successful_export_checked _ _ _ _ cert.ran cert.fits
@@ -2487,6 +2545,50 @@ def Verified.encode (cert : Verified pointerSize capacity params) : Json :=
     ("ordinaryBytes", toJson cert.result.ordinary),
     ("packedBits", toJson cert.result.packed)]
 
+open AriaNativeFttsInsertion AriaCertifiedFttsHandler AriaFttsTimingCertificate
+
+/-- A comparison can only use an audited signature together with the
+    runtime payloads that realize its normalized frame keys. -/
+structure SourcePair (a b : Frame) where
+  source : String
+  actor : String
+  handler : String
+  pointerSize : Nat
+  capacity : Nat
+  formals : List AstFormal
+  audit : AuditedLayout source actor handler pointerSize capacity formals
+  left : List UInt8
+  right : List UInt8
+  leftSize : left.length = capacity
+  rightSize : right.length = capacity
+  leftID : Nat → Option UInt32
+  rightID : Nat → Option UInt32
+  leftKey : a.bytes = (comparisonChunks
+    (scan pointerSize capacity ((formals.map AstFormal.parameter).map storage) 0 0)
+    left right leftID rightID).flatMap Prod.fst
+  rightKey : b.bytes = (comparisonChunks
+    (scan pointerSize capacity ((formals.map AstFormal.parameter).map storage) 0 0)
+    left right leftID rightID).flatMap Prod.snd
+
+def SourcePair.certificate {a b : Frame} (pair : SourcePair a b) :
+    AriaLayoutCheckedHandler.PairLayout a b :=
+  comparisonCertificate a b pair.pointerSize pair.capacity _ pair.audit.layout.result
+    pair.audit.layout.ran pair.audit.layout.fits pair.left pair.right pair.leftSize
+    pair.rightSize pair.leftID pair.rightID pair.leftKey pair.rightKey
+
+theorem source_layout_handler_exact (select : (a b : Frame) → Option (SourcePair a b))
+    (actions : List (CheckedAction lookup))
+    (now maxTime priority : Int) (tag sender capacity : Nat) (state : State)
+    (clock : AriaScalarSnapshot.fitsInt now) (maximum : AriaScalarSnapshot.fitsInt maxTime) :
+    CheckedRun.execute AriaCheckedSendExpression.emitted checkedTimes nativeBytes
+      (AriaLayoutCheckedHandler.insert (fun a b => (select a b).map SourcePair.certificate))
+      now maxTime priority tag sender capacity state actions =
+    CheckedRun.execute AriaCheckedSendExpression.reference CheckedRun.referenceTimes referenceBytes
+      insertReference now maxTime priority tag sender capacity state actions :=
+  AriaLayoutCheckedHandler.handler_exact _ actions now maxTime priority tag sender capacity state clock maximum
+
+#print axioms source_layout_handler_exact
+#print axioms accepted_signature_unique
 #print axioms compute_complete
 #print axioms compute_source_complete
 
