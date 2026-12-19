@@ -231,11 +231,14 @@ def tieBefore (a b : Frame) : Bool :=
 private def nativeKey (a b : Int) (next : Bool) : Bool :=
   if a > b then false else if a = b then next else true
 
-def nativeTieBefore (a b : Frame) : Bool :=
+def nativeTieWith (a b : Frame) (payloadBefore : Bool) : Bool :=
   nativeKey a.priority b.priority
     (nativeKey (Int.ofNat a.tag) (Int.ofNat b.tag)
       (nativeKey (Int.ofNat a.sender) (Int.ofNat b.sender)
-        (nativeKey a.deadline b.deadline (compare a.bytes b.bytes == .lt))))
+        (nativeKey a.deadline b.deadline payloadBefore)))
+
+def nativeTieBefore (a b : Frame) : Bool :=
+  nativeTieWith a b (compare a.bytes b.bytes == .lt)
 
 private theorem native_key_exact (a b : Int) (next : Bool) :
     nativeKey a b next = (if a ≠ b then decide (a < b) else next) := by
@@ -250,7 +253,7 @@ private theorem native_key_exact (a b : Int) (next : Bool) :
       simp [nativeKey, gt, same, lt]
 
 theorem native_tie_before_exact (a b : Frame) : nativeTieBefore a b = tieBefore a b := by
-  simp [nativeTieBefore, tieBefore, native_key_exact, Int.ofNat_inj]
+  simp [nativeTieBefore, nativeTieWith, tieBefore, native_key_exact, Int.ofNat_inj]
 
 def blocked (self : Bool) (earlier : List Frame) : Bool := self && earlier.isEmpty
 
@@ -1710,3 +1713,71 @@ example : compare (canonical .nullActor) (canonical (.actor 0)) = .lt := by deci
 #print axioms actor_layout_independent
 
 end AriaFttsActorReferences
+
+
+namespace AriaFttsSegmentedPayload
+
+open AriaNativeFttsInsertion
+
+abbrev Chunk := List UInt8 × List UInt8
+
+def thenCompare (first rest : Ordering) : Ordering :=
+  if first = .eq then rest else first
+
+def segmented : List Chunk → Ordering
+  | [] => .eq
+  | (left, right) :: rest => thenCompare (compare left right) (segmented rest)
+
+private theorem compare_append_aligned {α : Type} [Ord α]
+    (left right tailL tailR : List α) (width : left.length = right.length) :
+    compare (left ++ tailL) (right ++ tailR) =
+      thenCompare (compare left right) (compare tailL tailR) := by
+  induction left generalizing right with
+  | nil =>
+    cases right with
+    | nil => simp [thenCompare, List.instOrd, List.compareLex]
+    | cons => simp at width
+  | cons a rest ih =>
+    cases right with
+    | nil => simp at width
+    | cons b more =>
+      have aligned : rest.length = more.length := by simpa using width
+      change List.compareLex compare (a :: (rest ++ tailL)) (b :: (more ++ tailR)) =
+        thenCompare (List.compareLex compare (a :: rest) (b :: more)) (compare tailL tailR)
+      have suffix := ih more aligned
+      change List.compareLex compare (rest ++ tailL) (more ++ tailR) =
+        thenCompare (List.compareLex compare rest more) (compare tailL tailR) at suffix
+      cases order : compare a b <;> simp [List.compareLex, order, thenCompare, suffix]
+
+/-- FTTS only compares payloads with the same message tag. Each pair of
+    chunks therefore has the same width in the receiver's parameter layout.
+    A chunk can be a scalar span, a canonical actor key, or trailing bytes. -/
+theorem segmented_exact (chunks : List Chunk)
+    (width : ∀ part ∈ chunks, part.1.length = part.2.length) :
+    segmented chunks = compare (chunks.flatMap Prod.fst) (chunks.flatMap Prod.snd) := by
+  induction chunks with
+  | nil => rfl
+  | cons first rest ih =>
+    obtain ⟨left, right⟩ := first
+    simp only [segmented, List.flatMap_cons]
+    rw [ih (fun part member => width part (List.mem_cons_of_mem _ member))]
+    exact (compare_append_aligned left right _ _ (width (left, right) (by simp))).symm
+
+/-- The generated short-circuit comparison and the reference FTTS tie
+    predicate agree for a common payload layout. -/
+theorem segmented_tie_exact (left right : Frame) (chunks : List Chunk)
+    (width : ∀ part ∈ chunks, part.1.length = part.2.length)
+    (leftBytes : left.bytes = chunks.flatMap Prod.fst)
+    (rightBytes : right.bytes = chunks.flatMap Prod.snd) :
+    nativeTieWith left right (segmented chunks == .lt) = tieBefore left right := by
+  rw [segmented_exact chunks width, ← leftBytes, ← rightBytes]
+  exact native_tie_before_exact left right
+
+-- The actor field decides even when a later scalar span favors the other message.
+example : segmented [([7], [7]),
+    (AriaFttsActorReferences.canonical (.actor 255), AriaFttsActorReferences.canonical (.actor 256)),
+    ([9], [2])] = .lt := by decide
+
+#print axioms segmented_tie_exact
+
+end AriaFttsSegmentedPayload
