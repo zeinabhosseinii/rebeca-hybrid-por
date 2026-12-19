@@ -1092,6 +1092,35 @@ The remaining implementation obligations are refinement of the actual
 Java compiler/exporter and all emitted C++ handlers, and an implementation
 proof that native graph export and every journal decision establish the
 correspondence and policy premises. Native certificate tests exercise
-specific models. Integer and clock overflows and finite deadline faults
-have separate local models; the end-to-end observation type in this file
-does not yet include them.
+specific models. The timed composition below adds integer and clock faults to the observation graph.
+
+
+### Fault-aware FTTS dispatch and journal observations
+
+`TimedJournalProof.lean` lifts checked signed arithmetic and floating-point
+casts, checked sends, and the deadline test into one graph. The graph
+distinguishes arithmetic overflow, clock overflow when computing a send
+arrival or deadline, an expired deadline at dispatch, and the previously
+modeled assertion, queue and deadlock observations. Dispatch exactly at
+the deadline is permitted. The native XML currently reports clock
+arithmetic overflow using the same result string as integer overflow.
+
+`checked_journal_observations_exact` composes the checked full rows and
+a reduction policy with reference fault reachability. It needs the
+initial state in the listed rows, closure under successful dispatches,
+and equality of all row entries including faults. The scheduler
+candidates are supplied to this model. Universal correspondence of
+Java AST extraction and generated C++ scheduling, memory, full rows,
+and journal decisions remains an implementation proof obligation.
+The native verifier stops at the first fault. Its ordinary report
+therefore does not provide complete rows on faulting inputs.
+
+After compiling the imports into the Lean proof cache, compile
+`TimedJournalProof.lean` and run `TimedJournalProofFixture.lean`.
+The fixture checks the deadline boundary and rejects rows missing a
+numeric or deadline fault. To run the generated Java/C++ controls
+with UBSan, build the ARIA and RMC JARs and run from the RMC directory:
+
+```sh
+python3 tests/check_native_timed_faults.py --output /path/to/timed-fault-audit
+```
