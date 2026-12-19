@@ -135,6 +135,21 @@ def extract(root):
         "actorReferenceKey(right, rightKey);",
         "return memcmp(leftKey, rightKey, sizeof(leftKey));",
     ])
+    layout = compact((common / "ReactiveClassCPPTemplate.vm").read_text())
+    check_sequence(after(layout, "Actor::compareMessagePayload("), [
+        "size_t offset = 0;",
+        "size_t scalarStart = 0;",
+        "offset + $TypesAnalysisUtilities.getInstance().getTypeSizeLabel($paramType);",
+        "memcmp(left + scalarStart, right + scalarStart, offset - scalarStart);",
+        "offset += REACTIVE_CLASS_SIZE",
+        "memcpy(&a, left + offset, sizeof(a));",
+        "memcpy(&b, right + offset, sizeof(b));",
+        "compareActorReferences(a, b);",
+        "scalarStart = offset;",
+        "$baseType != $typeSystem.BOOLEAN_TYPE",
+        "offset += $TypesAnalysisUtilities.getInstance().getTypeSizeLabel($paramType);",
+        "memcmp(left + scalarStart, right + scalarStart, maxParamLength - scalarStart);",
+    ])
     translator = (root / "src/main/java/org/rebecalang/rmc/corerebeca/translator/"
                   "CoreRebecaNondetExpressionTranslator.java").read_text()
     indexed = after(compact(translator), "privateStringtranslateIndexedChoice(")

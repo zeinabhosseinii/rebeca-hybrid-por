@@ -16,8 +16,8 @@ reactiveclass Item(1) {
 reactiveclass Sink(4) {
     knownrebecs { Item first; }
     Sink() {}
-    msgsrv receive(int prefix, boolean flag, Item actor, int suffix) {
-        assertion(actor != first || !flag || prefix != 7 || suffix != 9,
+    msgsrv receive(int[2] prefix, boolean flag, Item actor, int suffix) {
+        assertion(actor != first || !flag || prefix[0] != 7 || prefix[1] != 11 || suffix != 9,
                   "canonical reference dispatched first");
         assertion(false, "unexpected payload dispatched first");
     }
@@ -26,8 +26,11 @@ reactiveclass Source(2) {
     knownrebecs { Sink sink; Item first; Item second; }
     Source() { self.start(); }
     msgsrv start() {
-        sink.receive(7, false, second, 2);
-        sink.receive(7, true, first, 9);
+        int[2] prefix;
+        prefix[0] = 7;
+        prefix[1] = 11;
+        sink.receive(prefix, false, second, 2);
+        sink.receive(prefix, true, first, 9);
     }
 }
 main {

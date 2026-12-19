@@ -1781,3 +1781,175 @@ example : segmented [([7], [7]),
 #print axioms segmented_tie_exact
 
 end AriaFttsSegmentedPayload
+
+namespace AriaFttsPayloadLayout
+
+/-- Scalar widths include all array elements. Packed booleans consume no
+    offset during the ordinary-field pass and occupy bytes at the end. -/
+inductive Field where
+  | scalar (bytes : Nat)
+  | reference (count : Nat)
+  | booleans (count : Nat)
+
+def width (pointerSize : Nat) : Field → Nat
+  | .scalar bytes => bytes
+  | .reference count => count * pointerSize
+  | .booleans _ => 0
+
+def ordinaryWidth (pointerSize : Nat) (fields : List Field) : Nat :=
+  (fields.map (width pointerSize)).sum
+
+structure Span where
+  offset : Nat
+  bytes : Nat
+  isReference : Bool
+
+def referenceSpans (pointerSize offset : Nat) : Nat → List Span
+  | 0 => []
+  | count + 1 =>
+    ⟨offset, pointerSize, true⟩ :: referenceSpans pointerSize (offset + pointerSize) count
+
+/-- `offset` and `scalarStart` correspond to the C++ cursors.
+    Zero-length scalar spans represent a skipped comparison. -/
+def scan (pointerSize capacity : Nat) : List Field → Nat → Nat → List Span
+  | [], _, scalarStart => [⟨scalarStart, capacity - scalarStart, false⟩]
+  | .scalar bytes :: tail, offset, scalarStart =>
+    scan pointerSize capacity tail (offset + bytes) scalarStart
+  | .booleans _ :: tail, offset, scalarStart =>
+    scan pointerSize capacity tail offset scalarStart
+  | .reference count :: tail, offset, scalarStart =>
+    let stop := offset + count * pointerSize
+    ⟨scalarStart, offset - scalarStart, false⟩ ::
+      (referenceSpans pointerSize offset count ++ scan pointerSize capacity tail stop stop)
+
+/-- Each comparison ends exactly where the next begins. -/
+inductive Tiles : Nat → Nat → List Span → Prop where
+  | nil : Tiles pos pos []
+  | cons : Tiles (pos + bytes) finish tail →
+      Tiles pos finish (⟨pos, bytes, ref⟩ :: tail)
+
+private theorem tiles_append (first : Tiles start middle xs) (next : Tiles middle finish ys) :
+    Tiles start finish (xs ++ ys) := by
+  induction first with
+  | nil => exact next
+  | cons _ ih => exact .cons (ih next)
+
+private theorem reference_tiles (pointerSize offset count : Nat) :
+    Tiles offset (offset + count * pointerSize) (referenceSpans pointerSize offset count) := by
+  induction count generalizing offset with
+  | zero => simpa [referenceSpans] using (Tiles.nil (pos := offset))
+  | succ count ih =>
+    have step := Tiles.cons (ref := true) (ih (offset + pointerSize))
+    simpa [referenceSpans, Nat.succ_mul, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using step
+
+theorem scan_tiles (pointerSize capacity : Nat) (fields : List Field)
+    (offset scalarStart : Nat) (cursor : scalarStart ≤ offset)
+    (room : offset + ordinaryWidth pointerSize fields ≤ capacity) :
+    Tiles scalarStart capacity (scan pointerSize capacity fields offset scalarStart) := by
+  induction fields generalizing offset scalarStart with
+  | nil =>
+    have bound : scalarStart ≤ capacity := by simp [ordinaryWidth] at room; omega
+    simpa [scan, Nat.add_sub_of_le bound] using (Tiles.cons (ref := false)
+      (Tiles.nil (pos := scalarStart + (capacity - scalarStart))))
+  | cons field tail ih =>
+    have room' : offset + width pointerSize field + ordinaryWidth pointerSize tail ≤ capacity := by
+      simpa [ordinaryWidth, Nat.add_assoc] using room
+    cases field with
+    | scalar bytes =>
+      exact ih (offset + bytes) scalarStart (by omega) (by simpa [width] using room')
+    | booleans count =>
+      exact ih offset scalarStart cursor (by simpa [width] using room')
+    | reference count =>
+      have suffix := ih (offset + count * pointerSize) (offset + count * pointerSize)
+        (Nat.le_refl _) (by simpa [width] using room')
+      have rest := tiles_append (reference_tiles pointerSize offset count) suffix
+      apply Tiles.cons
+      simpa [Nat.add_sub_of_le cursor] using rest
+
+def referenceOffsets (pointerSize : Nat) : List Field → Nat → List Nat
+  | [], _ => []
+  | field :: tail, offset =>
+    let next := referenceOffsets pointerSize tail (offset + width pointerSize field)
+    match field with
+    | .reference count => (List.range count).map (fun i => offset + i * pointerSize) ++ next
+    | _ => next
+
+private theorem reference_spans_offsets (pointerSize offset count : Nat) :
+    (referenceSpans pointerSize offset count).map Span.offset =
+      (List.range count).map (fun i => offset + i * pointerSize) := by
+  induction count generalizing offset with
+  | zero => rfl
+  | succ count ih =>
+    simp [referenceSpans, List.range_succ_eq_map, ih, Nat.succ_mul,
+      Nat.add_assoc, Nat.add_comm, Nat.add_left_comm]
+
+theorem scan_reference_offsets (pointerSize capacity : Nat) (fields : List Field)
+    (offset scalarStart : Nat) :
+    ((scan pointerSize capacity fields offset scalarStart).filter Span.isReference).map Span.offset =
+      referenceOffsets pointerSize fields offset := by
+  induction fields generalizing offset scalarStart with
+  | nil => rfl
+  | cons field tail ih =>
+    cases field with
+    | scalar bytes => exact ih _ _
+    | booleans count => simpa [scan, referenceOffsets, width] using ih offset scalarStart
+    | reference count =>
+      have allRefs : (referenceSpans pointerSize offset count).filter Span.isReference =
+          referenceSpans pointerSize offset count := by
+        induction count generalizing offset with
+        | zero => rfl
+        | succ count ih => simp [referenceSpans, ih]
+      simp [scan, referenceOffsets, width, List.filter_append, allRefs, reference_spans_offsets, ih]
+
+theorem Tiles.starts_le_finish (tiled : Tiles start finish spans) : start ≤ finish := by
+  induction tiled with
+  | nil => exact Nat.le_refl _
+  | cons _ ih => omega
+
+theorem Tiles.span_in_bounds (tiled : Tiles start finish spans) (span : Span)
+    (member : span ∈ spans) : start ≤ span.offset ∧ span.offset + span.bytes ≤ finish := by
+  induction tiled with
+  | nil => simp at member
+  | @cons pos bytes finish tail ref next ih =>
+    rcases List.mem_cons.mp member with rfl | member
+    · exact ⟨Nat.le_refl _, next.starts_le_finish⟩
+    · have bound := ih member
+      exact ⟨by omega, bound.2⟩
+
+open AriaFttsActorReferences AriaFttsSegmentedPayload
+
+def comparisonBytes (payload : List UInt8) (identity : Nat → Option UInt32)
+    (span : Span) : List UInt8 :=
+  if span.isReference then canonical ((identity span.offset).elim .nullActor .actor)
+  else (payload.drop span.offset).take span.bytes
+
+def comparisonChunks (spans : List Span) (left right : List UInt8)
+    (leftID rightID : Nat → Option UInt32) : List Chunk :=
+  spans.map fun span => (comparisonBytes left leftID span, comparisonBytes right rightID span)
+
+theorem layout_supports_segmented_comparison (pointerSize capacity : Nat) (fields : List Field)
+    (room : ordinaryWidth pointerSize fields ≤ capacity)
+    (left right : List UInt8) (leftSize : left.length = capacity) (rightSize : right.length = capacity)
+    (leftID rightID : Nat → Option UInt32) :
+    let chunks := comparisonChunks (scan pointerSize capacity fields 0 0) left right leftID rightID
+    segmented chunks = compare (chunks.flatMap Prod.fst) (chunks.flatMap Prod.snd) := by
+  dsimp only
+  apply segmented_exact
+  intro chunk member
+  obtain ⟨span, inside, rfl⟩ := List.mem_map.mp member
+  have bounds := (scan_tiles pointerSize capacity fields 0 0 (by omega)
+    (by simpa using room)).span_in_bounds span inside
+  simp only [comparisonBytes]
+  split
+  · cases leftID span.offset <;> cases rightID span.offset <;> rfl
+  · have fits : span.bytes ≤ capacity - span.offset := by omega
+    simp [List.length_take, List.length_drop, leftSize, rightSize, Nat.min_eq_left fits]
+
+example : referenceOffsets 8 [.scalar 12, .booleans 9, .reference 2, .scalar 4] 0 =
+    [12, 20] := by decide
+
+#print axioms scan_tiles
+#print axioms scan_reference_offsets
+#print axioms layout_supports_segmented_comparison
+
+end AriaFttsPayloadLayout
