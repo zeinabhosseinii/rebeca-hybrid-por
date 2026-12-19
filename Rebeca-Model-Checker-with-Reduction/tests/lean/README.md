@@ -1057,3 +1057,41 @@ python3 tests/check_native_actor_ids.py --output /path/to/actor-id-audit
 The universal refinement still requires a connection between the
 generated Java/C++ code and the reference semantics for all supported
 handler bodies, memory accesses and inputs.
+
+### From native expansion to a checked journal verdict
+
+`JournalProofChain.lean` puts nonreturning dispatches and drained queues
+on explicit terminal edges. Its observations cover assertion failures,
+queue overflows and empty-queue deadlocks in the untimed reference. The
+closed-worklist theorem requires the checked policy to preserve the error
+category being reported. Traversal order and the identity of the first
+reported fault may differ between full and reduced exploration.
+
+`native_journal_observations_exact` composes checked slot expansion,
+snapshot restoration and capacity bounds with the reduction theorem.
+`finite_certificate_observations_exact` uses the finite decision
+checker. It additionally requires a graph correspondence that includes
+and reflects every native outgoing edge at reachable states and preserves
+the observation labels. A decision checker alone cannot detect an omitted
+native outcome. `JournalProofChainFixture.lean` exercises all three
+observations and checks this composition on a finite initial-deadlock
+certificate.
+
+To build and run the fixture after the existing reference dependencies
+are compiled into `$proof_cache`:
+
+```sh
+cd tests/lean
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/PorActionSets.olean" PorActionSets.lean
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/FinitePorPolicy.olean" FinitePorPolicy.lean
+LEAN_PATH="$proof_cache" lean -o "$proof_cache/JournalProofChain.olean" JournalProofChain.lean
+LEAN_PATH="$proof_cache" lean JournalProofChainFixture.lean
+```
+
+The remaining implementation obligations are refinement of the actual
+Java compiler/exporter and all emitted C++ handlers, and an implementation
+proof that native graph export and every journal decision establish the
+correspondence and policy premises. Native certificate tests exercise
+specific models. Integer and clock overflows and finite deadline faults
+have separate local models; the end-to-end observation type in this file
+does not yet include them.
