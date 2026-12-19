@@ -12,8 +12,10 @@ import com.google.gson.JsonPrimitive;
 import org.rebecalang.compiler.CompilerConfig;
 import org.rebecalang.compiler.modelcompiler.RebecaModelCompiler;
 import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaLabelUtility;
+import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.*;
 import org.rebecalang.compiler.utils.CompilerExtension;
+import org.rebecalang.rmc.utils.TypesAnalysisUtilities;
 import org.rebecalang.compiler.modelcompiler.timedrebeca.objectmodel.TimedRebecaParentSuffixPrimary;
 import org.rebecalang.compiler.utils.CoreVersion;
 import org.rebecalang.compiler.utils.ExceptionContainer;
@@ -246,9 +248,47 @@ public final class HandlerAstAudit {
         return result;
     }
 
+    private static JsonObject exportLayout(MsgsrvDeclaration handler, int pointerSize) throws Exception {
+        require(pointerSize == 4 || pointerSize == 8, "unsupported pointer width");
+        var types = TypesAnalysisUtilities.getInstance();
+        var rows = new JsonArray();
+        int bytes = 0;
+        int bits = 0;
+        for (var parameter : handler.getFormalParameters()) {
+            var type = parameter.getType();
+            var base = TypesAnalysisUtilities.getBaseType(type);
+            var shape = new JsonArray();
+            int elements = 1;
+            if (type instanceof ArrayType array) {
+                for (int dimension : array.getDimensions()) {
+                    require(dimension > 0, "nonpositive array extent");
+                    elements = Math.multiplyExact(elements, dimension);
+                    shape.add(dimension);
+                }
+            }
+            boolean packed = base == CoreRebecaTypeSystem.BOOLEAN_TYPE;
+            boolean reference = types.isActorReference(type);
+            String kind = reference ? "reference" : base.getTypeName();
+            require(Set.of("reference", "boolean", "byte", "short", "int", "float", "double").contains(kind),
+                "unsupported payload type: " + kind);
+            int unit = packed ? 1 : reference ? pointerSize : types.getTypeSize(base);
+            int width = Math.multiplyExact(unit, elements);
+            rows.add(node("field", new JsonPrimitive(parameter.getName()), new JsonPrimitive(kind), shape,
+                new JsonPrimitive(packed ? bits : bytes), new JsonPrimitive(width)));
+            if (packed) bits = Math.addExact(bits, width);
+            else bytes = Math.addExact(bytes, width);
+        }
+        var result = new JsonObject();
+        result.add("fields", rows);
+        result.addProperty("ordinaryBytes", bytes);
+        result.addProperty("packedBits", bits);
+        return result;
+    }
+
     public static void main(String[] args) throws Exception {
-        require(args.length == 4 || (args.length == 5 && "--sends".equals(args[4])),
-            "usage: HandlerAstAudit model.rebeca class handler output.json [--sends]");
+        require(args.length == 4 || (args.length == 5 && "--sends".equals(args[4])) ||
+            (args.length == 6 && "--layout".equals(args[4])),
+            "usage: HandlerAstAudit model.rebeca class handler output.json [--sends | --layout pointerBytes]");
         try (var context = new AnnotationConfigApplicationContext(CompilerConfig.class)) {
             var compiler = context.getBean(RebecaModelCompiler.class);
             var errors = context.getBean(ExceptionContainer.class);
@@ -261,6 +301,10 @@ public final class HandlerAstAudit {
             require(actor.getExtends() == null, "inherited fields are outside this adapter");
             var handler = actor.getMsgsrvs().stream().filter(item -> item.getName().equals(args[2]))
                 .findFirst().orElseThrow();
+            if (args.length == 6) {
+                Files.writeString(Path.of(args[3]), exportLayout(handler, Integer.parseInt(args[5])) + "\n");
+                return;
+            }
             if (args.length == 5) {
                 Files.writeString(Path.of(args[3]), exportSends(actor, handler) + "\n");
                 return;

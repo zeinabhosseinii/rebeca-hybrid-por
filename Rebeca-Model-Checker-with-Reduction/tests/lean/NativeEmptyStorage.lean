@@ -1953,3 +1953,202 @@ example : referenceOffsets 8 [.scalar 12, .booleans 9, .reference 2, .scalar 4] 
 #print axioms layout_supports_segmented_comparison
 
 end AriaFttsPayloadLayout
+
+namespace AriaTypedFttsLayout
+
+open AriaFttsPayloadLayout AriaFttsSegmentedPayload
+
+inductive Kind where
+  | bool | byte | short | int | float | double | reference
+  deriving DecidableEq
+
+structure Parameter where
+  name : String
+  kind : Kind
+  shape : List Nat
+
+structure Placement where
+  offset : Nat
+  width : Nat
+  deriving DecidableEq
+
+def storage (param : Parameter) : Field :=
+  let count := param.shape.foldl (· * ·) 1
+  match param.kind with
+  | .bool => .booleans count
+  | .reference => .reference count
+  | .byte => .scalar count
+  | .short => .scalar (count * 2)
+  | .int | .float => .scalar (count * 4)
+  | .double => .scalar (count * 8)
+
+def placements (pointerSize : Nat) : List Parameter → Nat → Nat → List Placement
+  | [], _, _ => []
+  | param :: tail, bytes, bits =>
+    match storage param with
+    | .booleans count => ⟨bits, count⟩ :: placements pointerSize tail bytes (bits + count)
+    | field =>
+      let n := width pointerSize field
+      ⟨bytes, n⟩ :: placements pointerSize tail (bytes + n) bits
+
+def boolBits (fields : List Field) : Nat :=
+  (fields.map fun f => match f with | .booleans bits => bits | _ => 0).sum
+
+def check (pointerSize capacity : Nat) (params : List Parameter)
+    (exported : List Placement) (ordinary packed : Nat) : Bool :=
+  let fields := params.map storage
+  decide (exported = placements pointerSize params 0 0 ∧
+    ordinary = ordinaryWidth pointerSize fields ∧ packed = boolBits fields ∧
+    ordinary + (packed + 7) / 8 ≤ capacity)
+
+theorem checked_layout (pointerSize capacity : Nat) (params : List Parameter)
+    (exported : List Placement) (ordinary packed : Nat)
+    (accepted : check pointerSize capacity params exported ordinary packed = true) :
+    exported = placements pointerSize params 0 0 ∧
+    Tiles 0 capacity (scan pointerSize capacity (params.map storage) 0 0) ∧
+    ((scan pointerSize capacity (params.map storage) 0 0).filter
+      Span.isReference).map Span.offset =
+      referenceOffsets pointerSize (params.map storage) 0 := by
+  obtain ⟨offsets, bytes, _, room⟩ := of_decide_eq_true accepted
+  have fits : ordinaryWidth pointerSize (params.map storage) ≤ capacity := by omega
+  exact ⟨offsets, scan_tiles _ _ _ 0 0 (by omega) (by simpa using fits),
+    scan_reference_offsets _ _ _ 0 0⟩
+
+/-- A checked layout supplies the payload comparison used at the FTTS tie
+    inside a handler. Actor identities are supplied by the runtime model. -/
+theorem checked_payload_comparison (pointerSize capacity : Nat) (params : List Parameter)
+    (exported : List Placement) (ordinary packed : Nat)
+    (accepted : check pointerSize capacity params exported ordinary packed = true)
+    (left right : List UInt8) (leftSize : left.length = capacity) (rightSize : right.length = capacity)
+    (leftID rightID : Nat → Option UInt32) :
+    let chunks := comparisonChunks (scan pointerSize capacity (params.map storage) 0 0)
+      left right leftID rightID
+    segmented chunks = compare (chunks.flatMap Prod.fst) (chunks.flatMap Prod.snd) := by
+  obtain ⟨_, bytes, _, room⟩ := of_decide_eq_true accepted
+  apply layout_supports_segmented_comparison _ _ _ _ _ _ leftSize rightSize
+  omega
+
+theorem checked_ftts_tie (pointerSize capacity : Nat) (params : List Parameter)
+    (exported : List Placement) (ordinary packed : Nat)
+    (accepted : check pointerSize capacity params exported ordinary packed = true)
+    (left right : List UInt8) (leftSize : left.length = capacity) (rightSize : right.length = capacity)
+    (leftID rightID : Nat → Option UInt32) (leftHeader rightHeader : AriaNativeFttsInsertion.Frame) :
+    let chunks := comparisonChunks (scan pointerSize capacity (params.map storage) 0 0)
+      left right leftID rightID
+    let a := { leftHeader with bytes := chunks.flatMap Prod.fst }
+    let b := { rightHeader with bytes := chunks.flatMap Prod.snd }
+    AriaNativeFttsInsertion.nativeTieWith a b (segmented chunks == .lt) =
+      AriaNativeFttsInsertion.tieBefore a b := by
+  dsimp only
+  rw [checked_payload_comparison _ _ _ _ _ _ accepted _ _ leftSize rightSize leftID rightID]
+  exact AriaNativeFttsInsertion.native_tie_before_exact _ _
+
+#print axioms checked_ftts_tie
+#print axioms checked_layout
+#print axioms checked_payload_comparison
+
+end AriaTypedFttsLayout
+
+namespace AriaLayoutCheckedHandler
+
+open AriaNativeFttsInsertion AriaFttsPayloadLayout AriaFttsSegmentedPayload
+open AriaTypedFttsLayout AriaCertifiedFttsHandler AriaFttsTimingCertificate
+
+/-- A same-tag comparison uses one checked layout and two payloads.
+    The frame keys retain the logical identity of the actual references. -/
+structure PairLayout (a b : Frame) where
+  pointerSize : Nat
+  capacity : Nat
+  params : List Parameter
+  reported : List Placement
+  ordinary : Nat
+  packed : Nat
+  accepted : check pointerSize capacity params reported ordinary packed = true
+  left : List UInt8
+  right : List UInt8
+  leftSize : left.length = capacity
+  rightSize : right.length = capacity
+  leftID : Nat → Option UInt32
+  rightID : Nat → Option UInt32
+  leftKey : a.bytes = (comparisonChunks (scan pointerSize capacity (params.map storage) 0 0)
+    left right leftID rightID).flatMap Prod.fst
+  rightKey : b.bytes = (comparisonChunks (scan pointerSize capacity (params.map storage) 0 0)
+    left right leftID rightID).flatMap Prod.snd
+
+def tie (select : (a b : Frame) → Option (PairLayout a b)) (a b : Frame) : Bool :=
+  match select a b with
+  | none => nativeTieBefore a b
+  | some pair =>
+    let chunks := comparisonChunks
+      (scan pair.pointerSize pair.capacity (pair.params.map storage) 0 0)
+      pair.left pair.right pair.leftID pair.rightID
+    nativeTieWith a b (segmented chunks == .lt)
+
+theorem tie_exact (select : (a b : Frame) → Option (PairLayout a b)) (a b : Frame) :
+    tie select a b = nativeTieBefore a b := by
+  unfold tie
+  split
+  · rfl
+  · rename_i pair _
+    unfold nativeTieBefore
+    rw [pair.leftKey, pair.rightKey]
+    have agreement := checked_payload_comparison pair.pointerSize pair.capacity pair.params
+      pair.reported pair.ordinary pair.packed pair.accepted pair.left pair.right
+      pair.leftSize pair.rightSize pair.leftID pair.rightID
+    dsimp only at agreement ⊢
+    rw [agreement]
+
+private def tiesWith (before : Frame → Frame → Bool) (frame : Frame) : List Frame → List Frame
+  | [] => [frame]
+  | prev :: earlier =>
+    if frame.time == prev.time && before frame prev then prev :: tiesWith before frame earlier
+    else frame :: prev :: earlier
+
+private def policyWith (before : Frame → Frame → Bool) (frame : Frame) : List Frame → List Frame
+  | [] => [frame]
+  | prev :: earlier =>
+    if frame.time < prev.time then prev :: policyWith before frame earlier
+    else tiesWith before frame (prev :: earlier)
+
+private theorem policy_exact (frame : Frame) (pending : List Frame) :
+    policyWith nativeTieBefore frame pending = nativePolicy false frame pending := by
+  have ties (rest : List Frame) :
+      tiesWith nativeTieBefore frame rest = nativeTies false frame rest := by
+    induction rest with
+    | nil => rfl
+    | cons prev earlier ih => simp [tiesWith, nativeTies, blocked, ih]
+  induction pending with
+  | nil => rfl
+  | cons prev earlier ih =>
+    simp [policyWith, nativePolicy, blocked, ih, ties]
+
+def insert (select : (a b : Frame) → Option (PairLayout a b))
+    (frame : Frame) (pending : Pending) : Pending :=
+  ⟨policyWith (tie select) frame pending.val, by
+    have ht : tie select = nativeTieBefore := funext fun a => funext (tie_exact select a)
+    rw [ht, policy_exact]
+    exact pending_insertion_preserves_time_order frame pending.val pending.property⟩
+
+theorem insert_agrees (select : (a b : Frame) → Option (PairLayout a b)) :
+    insert select = insertNative := by
+  funext frame pending
+  apply Subtype.ext
+  change policyWith (tie select) frame pending.val = nativePolicy false frame pending.val
+  rw [show tie select = nativeTieBefore from funext fun a => funext (tie_exact select a), policy_exact]
+
+/-- Replace the insertion step in the checked-send handler by comparison
+    through the accepted AST layout certificates. -/
+theorem handler_exact (select : (a b : Frame) → Option (PairLayout a b))
+    (actions : List (CheckedAction lookup))
+    (now maxTime priority : Int) (tag sender capacity : Nat) (state : State)
+    (clock : AriaScalarSnapshot.fitsInt now) (maximum : AriaScalarSnapshot.fitsInt maxTime) :
+    CheckedRun.execute AriaCheckedSendExpression.emitted checkedTimes nativeBytes (insert select)
+      now maxTime priority tag sender capacity state actions =
+    CheckedRun.execute AriaCheckedSendExpression.reference CheckedRun.referenceTimes referenceBytes
+      insertReference now maxTime priority tag sender capacity state actions := by
+  rw [insert_agrees]
+  exact CheckedRun.handler_exact actions now maxTime priority tag sender capacity state clock maximum
+
+#print axioms handler_exact
+
+end AriaLayoutCheckedHandler
