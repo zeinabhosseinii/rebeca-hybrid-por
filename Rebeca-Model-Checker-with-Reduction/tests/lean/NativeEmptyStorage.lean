@@ -1607,3 +1607,97 @@ theorem source_checked_handler_exact
 #print axioms source_checked_handler_exact
 
 end AriaSendSourceAudit
+
+namespace AriaFttsActorReferences
+
+open AriaNativeFttsInsertion AriaFttsHandlerQueue
+
+inductive Value where
+  | scalarBytes (bytes : List UInt8)
+  | actor (id : UInt32)
+
+inductive Stored where
+  | scalarBytes (bytes : List UInt8)
+  | pointer (address : Nat)
+
+/-- A typed projection of one queue payload, after identifying fields
+    using the handler signature. The actor address is local to one run. -/
+def storeValue (address : UInt32 → Nat) : Value → Stored
+  | .scalarBytes bytes => .scalarBytes bytes
+  | .actor id => .pointer (address id)
+
+def loadValue (identify : Nat → Option UInt32) : Stored → Option Value
+  | .scalarBytes bytes => some (.scalarBytes bytes)
+  | .pointer address => (identify address).map Value.actor
+
+theorem load_payload (address : UInt32 → Nat) (identify : Nat → Option UInt32)
+    (inverse : ∀ id, identify (address id) = some id) (fields : List Value) :
+    (fields.map (storeValue address)).mapM (loadValue identify) = some fields := by
+  induction fields with
+  | nil => rfl
+  | cons first rest ih =>
+    cases first with
+    | scalarBytes bytes => simp [storeValue, loadValue, ih]
+    | actor id => simp [storeValue, loadValue, inverse, ih]
+
+/-- Canonical comparison bytes. Existing scalar bytes are unchanged.
+    References use the logical ID in fixed-width big-endian order. -/
+def canonical : Value → List UInt8
+  | .scalarBytes bytes => bytes
+  | .actor id =>
+    let n := id.toNat
+    [UInt8.ofNat (n / 16777216), UInt8.ofNat (n / 65536),
+     UInt8.ofNat (n / 256), UInt8.ofNat n]
+
+structure Message where
+  header : Frame
+  fields : List Value
+
+def key (message : Message) : Frame :=
+  { message.header with bytes := message.fields.flatMap canonical }
+
+def normalize (identify : Nat → Option UInt32) (header : Frame) (payload : List Stored) :
+    Option Frame := do
+  let fields ← payload.mapM (loadValue identify)
+  pure (key ⟨header, fields⟩)
+
+theorem normalize_exact (address : UInt32 → Nat) (identify : Nat → Option UInt32)
+    (inverse : ∀ id, identify (address id) = some id) (message : Message) :
+    normalize identify message.header (message.fields.map (storeValue address)) =
+      some (key message) := by
+  simp [normalize, load_payload address identify inverse]
+
+def normalizeRun (address : UInt32 → Nat) (identify : Nat → Option UInt32)
+    (head : Frame) (pending : List Frame) (messages : List Message) : Option (List Frame) := do
+  let frames ← messages.mapM fun m => normalize identify m.header (m.fields.map (storeValue address))
+  pure (nativeSends head pending frames)
+
+theorem normalized_run_exact (address : UInt32 → Nat) (identify : Nat → Option UInt32)
+    (inverse : ∀ id, identify (address id) = some id)
+    (head : Frame) (pending : List Frame) (ordered : Ordered pending) (messages : List Message) :
+    normalizeRun address identify head pending messages =
+      some (referenceSends head pending (messages.map key)) := by
+  have decoded : (messages.mapM fun m =>
+      normalize identify m.header (m.fields.map (storeValue address))) = some (messages.map key) := by
+    induction messages with
+    | nil => rfl
+    | cons m tail ih =>
+      rw [List.mapM_cons, ih, normalize_exact address identify inverse]
+      rfl
+  simp [normalizeRun, decoded, sends_exact head pending _ ordered]
+
+/-- With stable reference encoding, changes in addresses cannot change
+    the resulting FTTS order of pending sends. -/
+theorem actor_layout_independent
+    (addressA addressB : UInt32 → Nat) (identifyA identifyB : Nat → Option UInt32)
+    (inverseA : ∀ id, identifyA (addressA id) = some id)
+    (inverseB : ∀ id, identifyB (addressB id) = some id)
+    (head : Frame) (pending : List Frame) (ordered : Ordered pending) (messages : List Message) :
+    normalizeRun addressA identifyA head pending messages =
+      normalizeRun addressB identifyB head pending messages := by
+  rw [normalized_run_exact addressA identifyA inverseA head pending ordered,
+      normalized_run_exact addressB identifyB inverseB head pending ordered]
+
+#print axioms actor_layout_independent
+
+end AriaFttsActorReferences
