@@ -1171,8 +1171,16 @@ lean /path/to/audit-regression/waiting-time/Audit.lean
 ```
 
 `checked_dispatch_audit` compares the finite audit rows, including
-fault edges, against the reference dispatch model. It verifies that
-live targets are covered and invokes the finite POR policy checker.
+fault edges, against the reference dispatch model. Acceptance requires
+the initial state and checks closure under successful dispatches. Lean
+proves that paths from the initial state correspond in both directions
+between the checked graph and the unrestricted reference transition
+relation, with exact decoding of live vertices and terminal faults.
+The finite POR checker then preserves the chosen observation.
+`checked_audit_safe` additionally checks a completed reduced worklist:
+if its visited set contains the initial state, is closed under retained
+edges and contains no rejected observation, the reference cannot reach
+that observation.
 Fault observations are separate from live-state observations and from
 each other. The fixture includes a partial policy that preserves a
 reachable fault and negative checks that detect an omitted reference

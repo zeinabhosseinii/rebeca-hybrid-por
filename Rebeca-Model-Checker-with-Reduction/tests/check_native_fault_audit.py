@@ -135,11 +135,11 @@ def emit_lean(path, rows, frames, case):
                       "waiting-time": "waiting"}.get(case)
     reference_check = f"""
 theorem accepted :
-    checkAudit states {reference_name}Reference emitted emitted (fun _ => 0) (fun _ => 0)
+    checkAudit 0 states {reference_name}Reference emitted emitted (fun _ => 0) (fun _ => 0)
       (fun _ => .full) 0 = true := by decide
 
 example (bad : Nat → Prop) :=
-  checked_dispatch_audit {reference_name}Schedule {reference_name}Drained noLayout accepted 0 bad
+  checked_dispatch_audit {reference_name}Schedule {reference_name}Drained noLayout accepted bad
 """ if reference_name else ""
     path.write_text(f"""import FaultAuditCertificateFixture
 
