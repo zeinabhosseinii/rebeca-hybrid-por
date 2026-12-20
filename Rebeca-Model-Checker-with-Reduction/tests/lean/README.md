@@ -1164,6 +1164,7 @@ cd tests/lean
 export LEAN_PATH="$proof_cache"
 lean -o "$proof_cache/FaultAuditCertificate.olean" FaultAuditCertificate.lean
 lean -o "$proof_cache/FaultAuditCertificateFixture.olean" FaultAuditCertificateFixture.lean
+lean -o "$proof_cache/VerifiedJournalResult.olean" VerifiedJournalResult.lean
 lean /path/to/audit-regression/late/Audit.lean
 lean /path/to/audit-regression/siblings/Audit.lean
 lean /path/to/audit-regression/delay/Audit.lean
@@ -1272,3 +1273,21 @@ lean /path/to/por-audit/scalarsPolicy.lean
 This checks concrete emitted artifacts and proves the consequences of
 acceptance without assuming that all Java ASTs, generated C++ programs,
 or production journal decisions admit those certificates.
+
+
+### Selecting a verified result
+
+`VerifiedJournalResult.lean` checks the emitted full rows against the
+reference expansion before returning any graph. It accepts a proposed
+journal graph only when its worklist is closed, its recorded commits
+match the selected actions and retained targets, and its finite POR
+policy passes. Unvisited rows are completed with full expansion inside
+the policy proof and remain unreachable in the returned journal graph.
+An invalid journal proposal returns the checked full graph. An
+incomplete or inconsistent full expansion is rejected entirely.
+
+`verified_dispatch_result_exact` proves observation preservation for
+every graph returned by this checker. The checker is exercised against
+real native fault-audit rows and by a separate partial-policy fixture.
+Native graph capture and reference-model extraction remain inputs, and
+the checker is not invoked by the production journal search.

@@ -140,10 +140,25 @@ theorem accepted :
 
 example (bad : Nat → Prop) :=
   checked_dispatch_audit {reference_name}Schedule {reference_name}Drained noLayout accepted bad
+
+def incompleteProposal : Proposal :=
+  ⟨[], [], [], fun _ => 0, fun _ => .full, 0⟩
+
+theorem verifiedFallback :
+    selectVerified 0 states {reference_name}Reference emitted (fun _ => 0)
+      incompleteProposal = some emitted := by decide
+
+example : selectVerified 0 states {reference_name}Reference emitted.dropLast (fun _ => 0)
+      incompleteProposal = none := by decide
+
+example (bad : Nat → Prop) :=
+  verified_dispatch_result_exact {reference_name}Schedule {reference_name}Drained
+    noLayout verifiedFallback bad
 """ if reference_name else ""
     path.write_text(f"""import FaultAuditCertificateFixture
+import VerifiedJournalResult
 
-open AriaFinitePor AriaFaultAuditCertificate AriaFaultAuditCertificateFixture
+open AriaFinitePor AriaFaultAuditCertificate AriaFaultAuditCertificateFixture AriaVerifiedJournalResult
 
 def states : List Nat := {list(numbered.values())}
 def emitted : List Edge := [{", ".join(edges)}]
