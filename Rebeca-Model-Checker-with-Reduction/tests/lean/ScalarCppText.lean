@@ -260,27 +260,39 @@ private theorem matched_segment (sig expected items : List String)
       exact ⟨token :: before, after, congrArg (List.cons token) tail⟩
 
 
+/-- Require exactly one matching signature and check its full definition. -/
+def matchesTokens (source : String) (sig expected : List String) : Bool :=
+  match lex source with
+  | some items => matching sig expected items == (1, true)
+  | none => false
+
+theorem checked_tokens_segment {source : String} {sig expected : List String}
+    (checked : matchesTokens source sig expected = true) :
+    ∃ items before after, lex source = some items ∧ items = before ++ expected ++ after := by
+  cases parsed : lex source with
+  | none => simp [matchesTokens, parsed] at checked
+  | some items =>
+    have uniqueAndExact : matching sig expected items = (1, true) := by
+      simpa only [matchesTokens, parsed, beq_iff_eq] using checked
+    obtain ⟨before, after, split⟩ := matched_segment sig expected items (congrArg Prod.snd uniqueAndExact)
+    exact ⟨items, before, after, rfl, split⟩
+
 def matchesSource (source actor handler : String) (names : Names) (body : Statement) : Bool :=
-  match lex source, handlerTokens actor handler names body with
-  | some items, some expected => matching (signature actor handler) expected items == (1, true)
-  | _, _ => false
+  match handlerTokens actor handler names body with
+  | some expected => matchesTokens source (signature actor handler) expected
+  | none => false
 
 theorem checked_handler_segment {source actor handler : String} {names : Names} {body : Statement}
     (checked : matchesSource source actor handler names body = true) :
     ∃ items expected before after, lex source = some items ∧
       handlerTokens actor handler names body = some expected ∧ items = before ++ expected ++ after := by
-  cases parsed : lex source with
-  | none => simp [matchesSource, parsed] at checked
-  | some items =>
-    cases rendered : handlerTokens actor handler names body with
-    | none => simp [matchesSource, parsed, rendered] at checked
-    | some expected =>
-      have uniqueAndExact : matching (signature actor handler) expected items = (1, true) := by
-        simpa only [matchesSource, parsed, rendered, beq_iff_eq] using checked
-      obtain ⟨before, after, split⟩ :=
-        matched_segment (signature actor handler) expected items (congrArg Prod.snd uniqueAndExact)
-      exact ⟨items, expected, before, after, rfl, rfl, split⟩
-
+  cases rendered : handlerTokens actor handler names body with
+  | none => simp [matchesSource, rendered] at checked
+  | some expected =>
+    obtain ⟨items, before, after, lexical, split⟩ :=
+      checked_tokens_segment (sig := signature actor handler) (expected := expected)
+        (by simpa only [matchesSource, rendered] using checked)
+    exact ⟨items, expected, before, after, lexical, rfl, split⟩
 
 def check (source actor handler : String) (names : Names) (typed : Body) (body : Statement) : Bool :=
   matchesSource source actor handler names body &&

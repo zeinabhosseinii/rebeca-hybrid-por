@@ -30,7 +30,14 @@ def run(directory, use_por):
     states, rows, _ = collect(directory)
     if len(expanded) != len(states) or set(expanded) != states.keys():
         raise ValueError((directory, "incomplete native worklist"))
-    return states, rows
+    commits = []
+    if use_por:
+        for line in diagnostics.splitlines():
+            if line.startswith("POR_COMMIT "):
+                _, source, actor, indices, *targets = line.split()
+                slots = [int(index) for index in indices.rstrip(",").split(",")]
+                commits.append((source, actor, slots, targets))
+    return states, rows, commits
 
 
 def reachable_without(source, selected, successors):
@@ -45,8 +52,8 @@ def reachable_without(source, selected, successors):
 
 
 def certificate(full, journal):
-    full_states, full_rows = full
-    journal_states, journal_rows = journal
+    full_states, full_rows, _ = full
+    journal_states, journal_rows, commits = journal
     states = {signature: i for i, signature in enumerate(full_states.values())}
     views = {}
     view = []
@@ -103,17 +110,29 @@ def certificate(full, journal):
     initial = states[full_states["1_0"]]
     if initial != states[journal_states["1_0"]]:
         raise ValueError("The initial states do not match")
+    transcript = []
+    for source, actor, slots, targets in commits:
+        signature = journal_states[source]
+        queue, = [queue for name, _, _, queue in signature[1] if name == actor]
+        chosen = sorted({action_id((actor, (queue[slot],))) for slot in slots})
+        transcript.append((states[signature], chosen,
+                           [states[journal_states[target]] for target in targets]))
     return (sorted(full_edges), sorted(online_edges), sorted(seen), decisions,
-            [ranks[s] for s in range(len(states))], view, initial, sorted(enabled))
+            [ranks[s] for s in range(len(states))], view, initial, sorted(enabled), transcript)
 
 
 def emit(output, module, data):
-    full, online, seen, decisions, ranks, view, initial, enabled = data
+    full, online, seen, decisions, ranks, view, initial, enabled, transcript = data
+    import_name = module.replace("FinitePorPolicy", "OnlineCommitCertificate")
+    rows = ", ".join(f"⟨{source}, {chosen}, {targets}⟩"
+                     for source, chosen, targets in transcript)
+    choices = ", ".join(f"({source}, {chosen})"
+                        for source, (chosen, _) in decisions.items())
     cases = "\n".join(f"  | {s} => .reduced {chosen} {avoiding}"
                       for s, (chosen, avoiding) in sorted(decisions.items()))
-    output.write_text(f"""import {module}
+    output.write_text(f"""import {import_name}
 
-open AriaFinitePor AriaCond AriaPorSafety
+open AriaFinitePor AriaCond AriaPorSafety AriaOnlineCommitCertificate
 
 def full : List Edge := {full}
 def online : List Edge := {online}
@@ -127,6 +146,22 @@ def decision : Nat → Decision
 
 def extended : List Edge := completeOutside full online seen
 def enabled : List (Nat × Nat) := {enabled}
+def partialChoices : List (Nat × List Nat) := [{choices}]
+def nativeCommits : List Row := [{rows}]
+
+theorem commitTranscriptChecked : checkTranscript nativeCommits online partialChoices rank = true := by decide
+
+def nativeCommitTargetsExact :=
+  checked_transcript_exact commitTranscriptChecked
+
+def nativePartialGraphAcyclic :=
+  checked_partial_acyclic commitTranscriptChecked
+
+example : checkTranscript [] online partialChoices rank = false := by decide
+example : checkTranscript (nativeCommits.map (fun row => {{ row with targets := [] }}))
+    online partialChoices rank = false := by decide
+example : checkTranscript (nativeCommits.map (fun row => {{ row with chosen := [] }}))
+    online partialChoices rank = false := by decide
 
 theorem allEnabledFramesDispatched :
     ∀ s a, (s, a) ∈ enabled → ∃ t, step full s a t := by

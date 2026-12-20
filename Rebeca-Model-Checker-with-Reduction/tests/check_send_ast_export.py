@@ -86,6 +86,9 @@ def main():
     actions = []
     wire_entries = []
     wire_calls = []
+    receiver_lines = ast["receiverLines"]
+    if len(receiver_lines) != len(spans):
+        raise ValueError("C++ send count disagrees with Java receiver locations")
     for index, ((declarations, timing_cpp, target), (tag, name, args, after, deadline)) in enumerate(
             zip(spans, ast["sends"], strict=True)):
         after_term = "none" if after is None else f"some ({after})"
@@ -200,9 +203,30 @@ def main():
         'example : checkSourceProjection originalSource "Probe" "start" '
         "sourceParameters [.scalar \"count\", .scalar \"spare\", .array \"values\" 3, .array \"unused\" 2] wireEntries = false := by native_decide",
     ])
+    native_calls = [f"⟨{line}, wireCalls[{i}]⟩" for i, line in enumerate(receiver_lines)]
+    lines.extend([
+        "open AriaNativeSendText",
+        f"def nativeCalls : List Call := [{', '.join(native_calls)}]",
+        f"def generatedCpp := {quote(source)}",
+        'theorem nativeAccepted : checkNativeHandler generatedCpp "Probe" "start" '
+        "sourceParameters wireEntries nativeCalls = true := by native_decide",
+        "#check accepted_handler_run sourceAccepted nativeAccepted sourceBuilt",
+        'def swapped := generatedCpp.replace "myID, __aria_send_arg_0, __aria_send_arg_1" '
+        '"myID, __aria_send_arg_1, __aria_send_arg_0"',
+        'example : checkNativeHandler swapped "Probe" "start" sourceParameters wireEntries '
+        "nativeCalls = false := by native_decide",
+        'def wrongReceiver := generatedCpp.replace "(temp0=_ref_self," "(temp0=_ref_sender,"',
+        'example : checkNativeHandler wrongReceiver "Probe" "start" sourceParameters wireEntries '
+        "nativeCalls = false := by native_decide",
+        'def wrongSender := generatedCpp.replace "myID, __aria_send_arg_0" "0, __aria_send_arg_0"',
+        'example : checkNativeHandler wrongSender "Probe" "start" sourceParameters wireEntries '
+        "nativeCalls = false := by native_decide",
+        'def extra := generatedCpp.replace "_RETURN_POINT_START:" "assertion(false); _RETURN_POINT_START:"',
+        'example : checkNativeHandler extra "Probe" "start" sourceParameters wireEntries '
+        "nativeCalls = false := by native_decide",
+    ])
     fixture = out / "SendAstFixture.lean"
-    fixture.write_text((ROOT / "lean/NativeEmptyStorage.lean").read_text()
-                       + "\n" + "\n".join(lines) + "\n")
+    fixture.write_text("import NativeSendText\n\n" + "\n".join(lines) + "\n")
     subprocess.run([str(options.lean.resolve()), str(fixture)], check=True)
 
 

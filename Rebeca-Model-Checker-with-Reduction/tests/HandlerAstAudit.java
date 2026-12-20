@@ -213,12 +213,14 @@ public final class HandlerAstAudit {
             }
         }
         var sends = new JsonArray();
+        var receiverLines = new JsonArray();
         for (var statement : handler.getBlock().getStatements()) {
             require(statement.getClass() == DotPrimary.class, "expected straight-line self sends");
             var dot = (DotPrimary) statement;
             require(dot.getLeft().getClass() == TermPrimary.class &&
                 "self".equals(((TermPrimary) dot.getLeft()).getName()) &&
                 dot.getRight().getClass() == TermPrimary.class, "expected self send");
+            receiverLines.add(dot.getLeft().getLineNumber());
             var send = (TermPrimary) dot.getRight();
             require(CoreRebecaLabelUtility.MSGSRV.equals(send.getLabel()) &&
                 send.getParentSuffixPrimary() != null, "expected message server call");
@@ -244,6 +246,7 @@ public final class HandlerAstAudit {
         result.add("parameters", parameters);
         result.add("bindings", bindings);
         result.add("sends", sends);
+        result.add("receiverLines", receiverLines);
         return result;
     }
 

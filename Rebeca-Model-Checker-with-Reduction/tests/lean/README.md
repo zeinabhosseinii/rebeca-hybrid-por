@@ -1223,3 +1223,44 @@ Lean checker, including the expected terminal clock faults.
 python3 tests/check_priority_floor.py --output /path/to/priority-regression
 python3 tests/check_native_timed_faults.py --output /path/to/timed-regression
 ```
+
+
+### Checking the emitted send handler and the native POR commit records
+
+`NativeSendText.lean` checks the complete generated C++ definition for
+the supported straight-line self-send handlers. It verifies the receiver,
+sender ID expression, argument and timing order, and return sequence.
+The original model text independently checks the Java AST projection.
+The resulting theorem holds for any accepted definition in the fragment
+and any state and clock values satisfying the reference model's premises.
+The runtime audit checks the generated handler's sender, payload bytes,
+and queue effect. Negative tests reject changes to the receiver, sender,
+argument order, or handler body. The lexical proof concerns the emitted
+definition. General C++ preprocessing, dispatch, and memory semantics
+are outside this check.
+
+When built with `POR_DIAGNOSTICS`, C++ now writes a `POR_COMMIT` record
+after each accepted partial expansion. It records which actor and queue
+slots were retained and all committed successor identifiers. The audit
+decodes these records independently of the trial events and exported graph.
+`OnlineCommitCertificate.lean` checks that both sources give the same
+choices and targets. It verifies a strictly decreasing rank on committed
+partial edges. The existing policy checker separately checks the
+persistence and coverage conditions for the finite exported graph.
+Missing commit records, missing targets and changed choices are rejected.
+
+Rebuild the RMC JAR. With `$proof_cache` containing the compiled imports,
+compile `NativeSendText.lean` and `OnlineCommitCertificate.lean` into that
+cache, then run from the RMC directory:
+
+```sh
+export LEAN_PATH="$proof_cache"
+python3 tests/check_send_ast_export.py --output /path/to/send-audit   --jar target/rmc-2.14.jar --lean "$(command -v lean)"
+python3 tests/certify_native_por_policy.py --output /path/to/por-audit
+lean /path/to/por-audit/localPolicy.lean
+lean /path/to/por-audit/scalarsPolicy.lean
+```
+
+This checks concrete emitted artifacts and proves the consequences of
+acceptance without assuming that all Java ASTs, generated C++ programs,
+or production journal decisions admit those certificates.

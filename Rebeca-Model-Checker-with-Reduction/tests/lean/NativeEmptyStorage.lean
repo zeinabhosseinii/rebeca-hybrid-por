@@ -1190,7 +1190,7 @@ def literalCpp (value : Int) : String :=
 def initializer (offset : Option Int) (otherwise : String) : String :=
   match offset with
   | none => otherwise
-  | some value => "ariaCheckedIntAdd({" ++ literalCpp value ++ ", _ref_now})"
+  | some value => "ariaCheckedClockAdd({" ++ literalCpp value ++ ", _ref_now})"
 
 def declarations (timing : Timing) : String :=
   "auto __aria_send_after = " ++ initializer timing.after "_ref_now" ++ "; " ++

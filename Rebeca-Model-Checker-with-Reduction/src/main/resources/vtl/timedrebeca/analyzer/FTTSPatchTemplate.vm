@@ -36,6 +36,9 @@
 #end
 	byte _porResult;
 	TimedBFSState* _porResultState;
+    #ifdef POR_DIAGNOSTICS
+    int porResultBundle;
+    #endif
 	#end
 #end
 
@@ -851,6 +854,9 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                      << " exhaustive=" << candidateIsFull << endl;
 #endif
                 long nonDetTrans;
+#ifdef POR_DIAGNOSTICS
+                std::vector<std::pair<long, int>> diagnosticTargets;
+#endif
                 bool provisoSatisfied = true;
 #if($cycleBarriersAllowed && !$ariaPropertyFilterEnabled)
 #ifndef POR_LEGACY_PROVISO
@@ -876,6 +882,9 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                              << " action=" << rebecs[r]->activeAction() << endl;
 #endif
                         nonDetTrans = executeRebec(r);
+#ifdef POR_DIAGNOSTICS
+                        diagnosticTargets.emplace_back(_porResultState->stateID, porResultBundle);
+#endif
                         unmarshalRebecs(current.state->rebsIndex, current.state->shiftTimes[current.stateActiveBundleNumber].shift);
                         #ifdef DEBUG_LEVEL_2
                             out << "<state>" << endl;
@@ -925,6 +934,14 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #end
                 if (reductionApplied && candidateIsFull) fullExpansion = true;
 #ifdef POR_DIAGNOSTICS
+                if (reductionApplied && !candidateIsFull) {
+                    cerr << "POR_COMMIT " << current.state->stateID << '_'
+                         << current.stateActiveBundleNumber << ' ' << rebecs[r]->getName() << ' ';
+                    for (int slot : candidate.alternatives) cerr << slot << ',';
+                    for (const auto& target : diagnosticTargets)
+                        cerr << ' ' << target.first << '_' << target.second;
+                    cerr << endl;
+                }
                 cerr << "POR_TRIAL state=" << current.state->stateID
                      << " actor=" << rebecs[r]->getName() << " accepted=" << reductionApplied
                      << " scope=" << (candidate.messageId > 0 ? "action" : "actor_union")
@@ -1073,6 +1090,9 @@ long TimedModelChecker::executeRebec(int rebecId) {
     #if ($fileGeneratorProperties.isReduction())
     _porResult = result;
     _porResultState = newState.state;
+    #ifdef POR_DIAGNOSTICS
+    porResultBundle = newState.stateActiveBundleNumber;
+    #endif
     #end
     #ifdef ARIA_FTTS_FAULT_AUDIT
     auditSuccessor = newState;
