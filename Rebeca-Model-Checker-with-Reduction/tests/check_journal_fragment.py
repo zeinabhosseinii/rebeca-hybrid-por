@@ -69,6 +69,43 @@ main {{ Probe probe():(); }}
             raise ValueError((name, result))
         print(name, result["result"], flush=True)
 
+
+def check_native_time_boundary(jar, output):
+    source = output / "TimeBoundary.rebeca"
+    source.write_text("""
+reactiveclass Probe(2) {
+    Probe() { self.run(); }
+    msgsrv run() {}
+}
+main { Probe probe():(); }
+""")
+    cases = (
+        ("normal", None, None, None, "deadlock"),
+        ("bad-send-stamp", "ProbeActor.cpp", "__aria_send_after = _ref_now;",
+         "__aria_send_after = 1;", "journal boundary mismatch"),
+        ("bad-restored-clock", "AbstractTimedActor.cpp", "_ref_now = frame.now + shiftTime;",
+         "_ref_now = frame.now + shiftTime + 1;", "journal boundary mismatch"),
+        ("bad-queue-gap", "AbstractTimedActor.cpp", "_ref_now = frame.now + shiftTime;",
+         "_ref_now = frame.now + shiftTime; if (messageQueue[0]) {"
+         " messageQueue[1] = messageQueue[0]; messageQueue[0] = 0; }",
+         "journal boundary mismatch"),
+    )
+    for name, file, old, new, expected in cases:
+        directory = output / name
+        generation = generate(jar, source, directory, "--aria")
+        if generation.returncode or not (directory / "TimedModelChecker.cpp").exists():
+            raise ValueError((name, generation.stdout))
+        if file:
+            generated = directory / file
+            text = generated.read_text()
+            if text.count(old) != 1:
+                raise ValueError((name, "missing or ambiguous mutation anchor"))
+            generated.write_text(text.replace(old, new))
+        result = compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+        if result["result"] != expected:
+            raise ValueError((name, result, expected))
+        print(name, result["result"], flush=True)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -98,6 +135,7 @@ def main():
     rejected(jar, output, "tts", "self.run();", "requires Rebeca 2.3 FTTS", "--tts")
     print(f"{len(models)} admitted models and six rejection cases")
     check_indexed_arithmetic(jar, output)
+    check_native_time_boundary(jar, output)
 
 
 if __name__ == "__main__":

@@ -61,6 +61,9 @@ public:
 		#if (!$methodDeclaration.isAbstract())
     void ${reactiveClassDeclaration.getName()}Actor::_timed_msg_$methodDeclaration.getName() (ActorId senderId
 	        #putParameters($methodDeclaration.getFormalParameters() true), TIME_TYPE executionTime, TIME_TYPE deadline){
+	    #ifdef ARIA_JOURNAL_FRAGMENT
+        requireJournalStamp(executionTime, deadline);
+    #endif
 	    _msg_$methodDeclaration.getName() (senderId
 	        #putParametersValues($methodDeclaration.getFormalParameters() true));
 	    addTimedBundles(senderId, executionTime, deadline);

@@ -13,11 +13,37 @@ AbstractTimedRebecaAnalyzer::AbstractTimedRebecaAnalyzer(ostream &outStream, int
 }
 
 
+#ifdef ARIA_JOURNAL_FRAGMENT
+void AbstractTimedRebecaAnalyzer::requireJournalState() const {
+    for (auto* actor : rebecs) {
+        if (actor->getNow() != 0)
+            throw JournalBoundaryException("nonzero actor clock in --journal-fragment");
+        bool seenEmpty = false;
+        for (int i = 0; i < actor->maxQueueLength; ++i) {
+            if (!actor->messageQueue[i]) {
+                seenEmpty = true;
+                continue;
+            }
+            if (seenEmpty)
+                throw JournalBoundaryException("nonempty slot past the queue terminator in --journal-fragment");
+            requireJournalStamp(actor->executionTime[i], actor->deadline[i]);
+        }
+    }
+}
+#endif
+
 void AbstractTimedRebecaAnalyzer::unmarshalRebecs(TimedRebecStateIndexType* node, TIME_TYPE *shift) {
 	int i;
 	for (i = 0; i < REBEC_COUNT; i++) {
+        #ifdef ARIA_JOURNAL_FRAGMENT
+        if (shift[i] != 0)
+            throw JournalBoundaryException("nonzero snapshot offset in --journal-fragment");
+        #endif
         rebecs[i]->unmarshalActor(node[i], shift[i]);   // uncompress all states of all rebecs
     }
+    #ifdef ARIA_JOURNAL_FRAGMENT
+    requireJournalState();
+    #endif
 }
 
 void AbstractTimedRebecaAnalyzer::marshalRebecs(TimedRebecStateIndexType* node, TIME_TYPE *shift) {

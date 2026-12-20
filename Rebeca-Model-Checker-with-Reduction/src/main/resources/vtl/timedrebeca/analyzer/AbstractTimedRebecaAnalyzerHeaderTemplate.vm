@@ -56,6 +56,9 @@ protected:
 	OpenBorderNode storeRecentlyCreatedState(byte &result, TIME_TYPE &shift,
 		TimedBFSState *parent, int parentBundleIndex, int executedRebecIndex);
 
+    #ifdef ARIA_JOURNAL_FRAGMENT
+    void requireJournalState() const;
+    #endif
     virtual void marshalRebecs(TimedRebecStateIndexType* node, TIME_TYPE *shift);
     virtual void unmarshalRebecs(TimedRebecStateIndexType* node, TIME_TYPE *shift);
 

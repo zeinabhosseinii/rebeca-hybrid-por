@@ -7,6 +7,10 @@
 \#define ARIA_FTTS_FAULT_AUDIT
 #end
 
+#if($fileGeneratorProperties.isJournalFragment())
+\#define ARIA_JOURNAL_FRAGMENT
+#end
+
 \#include <cstdint>
 \#include <exception>
 \#include <limits>
@@ -95,6 +99,18 @@ public:
 		this->causedBy = causedBy;
 	}
 };
+
+#ifdef ARIA_JOURNAL_FRAGMENT
+class JournalBoundaryException : public Exception {
+public:
+    explicit JournalBoundaryException(const char* message) : Exception(message) {}
+};
+
+inline void requireJournalStamp(int arrival, int deadline) {
+    if (arrival != 0 || deadline != std::numeric_limits<int>::max())
+        throw JournalBoundaryException("nonzero arrival or finite deadline in --journal-fragment");
+}
+#endif
 
 class IntOverflowException : public Exception {
 public:

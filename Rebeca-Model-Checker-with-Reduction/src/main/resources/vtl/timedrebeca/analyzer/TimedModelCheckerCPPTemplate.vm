@@ -116,6 +116,7 @@ void TimedModelChecker::exportModelCheckingResult(string userSelectedPropertyNam
 	exportModelCheckingReportExtraDetails();
     out  <<  "<counter-example-trace>"  <<  std::endl;
 	if (result != HEAP_OVERFLOW && result != SATISFIED && result != FTTS_AUDIT_COMPLETE
+        && result != JOURNAL_BOUNDARY_MISMATCH
     )
 		printCounterExample(result, causedBy);
     out  <<  "</counter-example-trace>"  <<  std::endl;
@@ -162,6 +163,11 @@ void TimedModelChecker::doModelChecking(string userSelectedPropertyName, string 
             SATISFIED, "", null);
             #endif
 	    	
+    #ifdef ARIA_JOURNAL_FRAGMENT
+    } catch (JournalBoundaryException &e) {
+        exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
+            JOURNAL_BOUNDARY_MISMATCH, e.getMessage(), null);
+    #endif
     } catch (IntOverflowException &e) {
         exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
             INT_OVERFLOW, e.getMessage(), e.getCausedBy());

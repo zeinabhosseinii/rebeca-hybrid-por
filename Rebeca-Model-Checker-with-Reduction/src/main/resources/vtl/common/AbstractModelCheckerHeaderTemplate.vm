@@ -20,6 +20,7 @@
 \#define INT_OVERFLOW 11
 \#define INVALID_INT_OPERATION 12
 \#define FTTS_AUDIT_COMPLETE 13
+\#define JOURNAL_BOUNDARY_MISMATCH 14
 
 class AbstractModelChecker {
 protected:

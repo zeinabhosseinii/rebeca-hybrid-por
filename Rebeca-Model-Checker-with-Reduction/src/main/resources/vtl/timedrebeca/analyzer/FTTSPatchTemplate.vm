@@ -706,7 +706,12 @@ void TimedModelChecker::auditExpansion(TIME_TYPE clock, int highestPriority) {
 #endif
 
 void TimedModelChecker::storeInitialState() {
+    #ifdef ARIA_JOURNAL_FRAGMENT
+    requireJournalState();
+    TIME_TYPE currentTime = 0;
+    #[[#else]]#
 	TIME_TYPE currentTime = MAX_TIME;
+    #endif
 	bool hasPending = false;
 	for (int r = 0; r < REBEC_COUNT; r++) {
 		if (!rebecs[r]->messageQueue[0])
@@ -757,6 +762,10 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
     while(!openBorderQueue.empty()) {
 
         TIME_TYPE currentTime = prepareWithNewState();
+        #ifdef ARIA_JOURNAL_FRAGMENT
+        if (currentTime != 0)
+            throw JournalBoundaryException("nonzero scheduler clock in --journal-fragment");
+        #endif
         current.state->openCount--;
 	    #ifdef DEBUG
 	        out << "State is unmarshalled and try to find an enabled rebec." << endl;
@@ -1060,7 +1069,12 @@ long TimedModelChecker::executeRebec(int rebecId) {
         	<< "and the return value is \"" << (long)nonDetTrans << "\"." << endl;
     #endif
 
+    #ifdef ARIA_JOURNAL_FRAGMENT
+    requireJournalState();
+    int nextRebecTime = 0;
+    #[[#else]]#
     int nextRebecTime = MAX_TIME;
+    #endif
     bool hasPending = false;
     for (int r2 = 0; r2 < REBEC_COUNT; r2++) {
     	int index = (rebecId == r2 ? 1 : 0);

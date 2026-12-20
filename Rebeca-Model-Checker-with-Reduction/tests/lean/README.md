@@ -1331,3 +1331,22 @@ admission. Java lowering and C++ state updates still need an
 implementation proof establishing the zero-time invariant, handler
 semantics, and validity of each online reduction on every admitted
 model.
+
+### Runtime boundary in the journal fragment
+
+When `--journal-fragment` is enabled, the generated FTTS checker checks
+message arrival and deadline before enqueueing. It checks occupied
+frames, queue density and actor clocks at initialization, after snapshot restoration,
+and before storing successful successors. Snapshot offsets and the
+worklist clock are checked separately. Draining the last queue leaves
+the fragment's clock at zero. An invariant violation reports
+`journal boundary mismatch`, distinct from a model fault or satisfaction.
+
+`JournalRuntimeBoundary.lean` proves that a snapshot accepted by the
+modeled check consists of the original zero-stamped messages, and
+composes the packed-prefix invariant with the selector and deadline theorems.
+Semantic correctness of restored fields, Java handler lowering,
+and validity of arbitrary online POR decisions are separate obligations.
+The native regression includes an ordinary deadlock and deliberately
+incorrect send and restore timestamps and an invalid queue gap to exercise
+the generated checks.
