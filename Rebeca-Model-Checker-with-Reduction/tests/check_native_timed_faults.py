@@ -17,6 +17,10 @@ CASES = (
      "self.target() after(2147483647);", "integer overflow"),
     ("deadline-overflow", "self.start() after(1);",
      "self.target() deadline(2147483647);", "integer overflow"),
+    ("delay-overflow", "self.start() after(1);",
+     "delay(2147483647); assertion(false);", "integer overflow"),
+    ("delay-boundary", "self.start() after(1);",
+     "delay(2147483646); assertion(false);", "assertion failed"),
     ("handler-overflow", "self.start();",
      "int value = 2147483647; value *= 2;", "integer overflow"),
 )

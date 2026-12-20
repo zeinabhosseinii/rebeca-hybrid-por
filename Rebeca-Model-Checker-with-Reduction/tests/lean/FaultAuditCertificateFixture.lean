@@ -13,6 +13,23 @@ def lateSchedule (_ : Nat) : List (Candidate noBinding Nat) :=
 def lateDrained (_ : Nat) : Bool := false
 def lateReference := batch (nativeDispatch noLayout) lateSchedule lateDrained
 
+def delaySchedule (_ : Nat) : List (Candidate noBinding Nat) :=
+  [⟨1, 1, 2147483647, .delay 1 2147483647 (fun _ => .terminal (.fault .assertion))⟩]
+
+def delayDrained (_ : Nat) : Bool := false
+def delayReference := batch (nativeDispatch noLayout) delaySchedule delayDrained
+
+def waitingSchedule : Nat → List (Candidate noBinding Nat)
+  | 0 =>
+    [⟨1, -2, 2147483647, .delay (-2) 2147483647 fun now =>
+      .delay (Int32.ofInt now) 2 fun _ => .terminal (.advance 1)⟩]
+  | _ =>
+    [⟨2, 2147483647, 2147483647, .waitingTime 2147483647 (-1)
+      (fun _ => .terminal (.fault .assertion))⟩]
+
+def waitingDrained (_ : Nat) : Bool := false
+def waitingReference := batch (nativeDispatch noLayout) waitingSchedule waitingDrained
+
 def startBody (target : Nat) : Handler noBinding Nat :=
   let success := .terminal (.advance target)
   let overflow := .arithmetic .add 2147483647 1 fun _ => success

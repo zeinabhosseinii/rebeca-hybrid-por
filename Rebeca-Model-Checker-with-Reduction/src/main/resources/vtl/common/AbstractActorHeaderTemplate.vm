@@ -69,6 +69,7 @@ public:
     
     char ** messageNames;
     int *messagePriorities;
+    int messageTableSize;
 
     virtual int compareMessagePayload(MessageId tag, const byte* left, const byte* right) const;
 

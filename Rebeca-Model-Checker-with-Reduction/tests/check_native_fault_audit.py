@@ -29,6 +29,13 @@ CASES = (
     ("clock", "self.start() after(2147483646);", """
         msgsrv start() { self.start() after(1); }
         """, {"clockOverflow": 1}),
+    ("delay", "self.start() after(1);", """
+        msgsrv start() { delay(2147483647); assertion(false); }
+        """, {"clockOverflow": 1}),
+    ("waiting-time", "self.start() after(-2); self.target() after(-1);", """
+        msgsrv start() { delay(2147483647); delay(2); }
+        msgsrv target() { assertion(false); }
+        """, {"clockOverflow": 1}),
     ("queue", "self.start();", """
         msgsrv start() {
             self.other(); self.other(); self.other(); self.other();
@@ -124,7 +131,8 @@ def emit_lean(path, rows, frames, case):
                 action = labels.setdefault(frames[state, actor, slot], len(labels) + 1)
             target = f"live {numbered[value]}" if outcome == "advance" else f"fault .{value}"
             edges.append(f"(live {numbered[state]}, {action}, {target})")
-    reference_name = {"late": "late", "siblings": "siblings"}.get(case)
+    reference_name = {"late": "late", "siblings": "siblings", "delay": "delay",
+                      "waiting-time": "waiting"}.get(case)
     reference_check = f"""
 theorem accepted :
     checkAudit states {reference_name}Reference emitted emitted (fun _ => 0) (fun _ => 0)

@@ -204,6 +204,7 @@ public class TimedRebecaFileGenerator extends CoreRebecaFileGenerator {
 						: org.rebecalang.rmc.PORSafetyAnalyzer.analyze(rebecaModel);
 		context.put("safeActionsTable", porResult.safeActionsTable);
 		context.put("maxMsgIdPlusOne", porResult.maxMsgId + 1);
+        context.put("globalSchedulingPriority", getPriorityType() == PriorityType.global);
         context.put("ariaPropertyFilterEnabled", fileGeneratorProperties.isAriaPropertyFilter());
         if (fileGeneratorProperties.isAriaPropertyFilter()) {
             if (org.rebecalang.rmc.PropertyObservationMetadata.hasModelAnnotations(rebecaModel))

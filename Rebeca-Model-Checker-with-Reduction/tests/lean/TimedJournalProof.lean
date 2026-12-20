@@ -45,6 +45,8 @@ structure SendContext where
 inductive Handler (lookup : String → Option AriaResolvedSend.Binding) (S : Type) where
   | terminal (outcome : Outcome S)
   | arithmetic (op : Op) (left right : Int32) (resume : Int → Handler lookup S)
+  | delay (now offset : Int32) (resume : Int → Handler lookup S)
+  | waitingTime (now arrival : Int32) (resume : Int → Handler lookup S)
   | cast (target : AriaNativeCheckedFloatCast.Target) (value : AriaNativeCheckedFloatCast.Value)
       (resume : Int → Handler lookup S)
   | sends (context : SendContext) (actions : List (CheckedAction lookup)) (resume : State → Handler lookup S)
@@ -66,6 +68,14 @@ def nativeBody (select : SelectLayouts) : Handler lookup S → List (Outcome S)
     match (AriaNativeCheckedIntOps.execute op left right).map Int32.toInt with
     | .ok value => nativeBody select (resume value)
     | .error fault => [.fault (integerFailure fault)]
+  | .delay now offset resume =>
+    match AriaNativeCheckedIntAdd.referenceResult (AriaNativeCheckedIntAdd.execute offset now) with
+    | some result => nativeBody select (resume result)
+    | none => [.fault .clockOverflow]
+  | .waitingTime now arrival resume =>
+    match (AriaNativeCheckedIntOps.execute .subtract now arrival).map Int32.toInt with
+    | .ok result => nativeBody select (resume result)
+    | .error _ => [.fault .clockOverflow]
   | .cast target value resume =>
     match AriaNativeCheckedFloatCast.observedFor target
         (AriaNativeCheckedFloatCast.executeFor target value) with
@@ -84,6 +94,14 @@ def referenceBody : Handler lookup S → List (Outcome S)
     match AriaNativeCheckedIntOps.reference op left.toInt right.toInt with
     | .ok value => referenceBody (resume value)
     | .error fault => [.fault (integerFailure fault)]
+  | .delay now offset resume =>
+    match AriaScalarAst.checkedInt (offset.toInt + now.toInt) with
+    | some result => referenceBody (resume result)
+    | none => [.fault .clockOverflow]
+  | .waitingTime now arrival resume =>
+    match AriaNativeCheckedIntOps.reference .subtract now.toInt arrival.toInt with
+    | .ok result => referenceBody (resume result)
+    | .error _ => [.fault .clockOverflow]
   | .cast target value resume =>
     match AriaNativeCheckedFloatCast.referenceFor target value with
     | some result => referenceBody (resume result)
@@ -99,6 +117,12 @@ theorem body_exact (select : SelectLayouts) (body : Handler lookup S) :
   induction body with
   | terminal => rfl
   | arithmetic op left right resume ih =>
+    rw [nativeBody, referenceBody, AriaNativeCheckedIntOps.execute_matches_reference]
+    split <;> simp_all
+  | delay now offset resume ih =>
+    rw [nativeBody, referenceBody, AriaNativeCheckedIntAdd.execute_matches_reference]
+    split <;> simp_all
+  | waitingTime now arrival resume ih =>
     rw [nativeBody, referenceBody, AriaNativeCheckedIntOps.execute_matches_reference]
     split <;> simp_all
   | cast target value resume ih =>

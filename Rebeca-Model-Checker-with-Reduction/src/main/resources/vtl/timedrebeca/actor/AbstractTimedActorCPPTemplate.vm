@@ -31,7 +31,8 @@ void AbstractTimedActor::preMessageExecutionInitialization() {
 
 	_ref_currentMessageArrival = executionTime[0];
 	_ref_currentMessageDeadline = deadline[0];
-	_ref_currentMessageWaitingTime = _ref_now - _ref_currentMessageArrival;
+	_ref_currentMessageWaitingTime = ariaNarrowClock(
+        static_cast<std::int64_t>(_ref_now) - _ref_currentMessageArrival);
 	
 }
 

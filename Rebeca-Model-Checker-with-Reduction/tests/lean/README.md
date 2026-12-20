@@ -1157,8 +1157,7 @@ python3 tests/check_native_fault_audit.py --output /path/to/audit-regression
 ```
 
 With the preceding imports built in `$proof_cache`, check the Lean
-certificate and the runtime evidence for the two independently modeled
-fixtures:
+certificate and the runtime evidence for the independently modeled fixtures:
 
 ```sh
 cd tests/lean
@@ -1167,6 +1166,8 @@ lean -o "$proof_cache/FaultAuditCertificate.olean" FaultAuditCertificate.lean
 lean -o "$proof_cache/FaultAuditCertificateFixture.olean" FaultAuditCertificateFixture.lean
 lean /path/to/audit-regression/late/Audit.lean
 lean /path/to/audit-regression/siblings/Audit.lean
+lean /path/to/audit-regression/delay/Audit.lean
+lean /path/to/audit-regression/waiting-time/Audit.lean
 ```
 
 `checked_dispatch_audit` compares the finite audit rows, including
@@ -1185,3 +1186,40 @@ refinement of the Java compiler to the reference schedule and handlers,
 refinement of runtime snapshot and dispatch semantics, and an
 implementation proof that the online decisions meet the policy
 conditions. An accepted finite certificate concerns its supplied graph.
+
+
+### Scheduling priority and checked clock operations
+
+The strongest ready priority can be weaker than the strongest priority
+in the generated model. An independent send can then activate a stronger
+actor and make an omitted, previously legal error path unschedulable.
+The regression reproduces this with both actor priorities and global
+message priorities. The fault was lost by the previous journal selection.
+
+Before trialing a partial FTTS row, the generated checker now requires the
+ready priority to equal the strongest priority in the initialized
+scheduler tables, including inactive actors or message servers. Otherwise
+the worklist performs full expansion. The restriction can increase the
+state count for priority-bearing models. Static JSON candidate ordering
+still orders candidates that pass the runtime checks.
+
+`SchedulingPriorityGate.lean` proves that a persistent set at the global
+priority floor stays persistent under priority filtering. In particular,
+commuting an omitted step across a selected one preserves eligibility.
+The theorem takes persistence in the underlying transition system and
+coverage of the priority table as premises. The composition also requires
+retained-edge coverage and a cycle rank. It does not verify arbitrary
+Java AST extraction, native execution, or those other premises for each
+existing online candidate.
+
+The translator widens and checks `delay` arithmetic, and dispatch checks
+the difference used to prepare `currentMessageWaitingTime`. Both surface
+clock overflow in the audit and integer overflow in the normal XML
+report. `TimedJournalProof.lean` now includes both operations in its handler
+equality theorem. The delay and waiting-time audits provide actual generated rows to the
+Lean checker, including the expected terminal clock faults.
+
+```sh
+python3 tests/check_priority_floor.py --output /path/to/priority-regression
+python3 tests/check_native_timed_faults.py --output /path/to/timed-regression
+```

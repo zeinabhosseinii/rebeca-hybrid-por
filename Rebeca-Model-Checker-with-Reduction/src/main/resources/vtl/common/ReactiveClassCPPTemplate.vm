@@ -118,8 +118,9 @@ ${reactiveClassName}Actor::${reactiveClassName}Actor(ActorId myID, char* myName,
     #if ($reactiveClassDeclaration.getExtends())	
 		delete [] messageNames;
     #end	
-    messageNames = new char *[$reactiveClassDeclaration.getMsgsrvs().size() + $parentMSGSRVCount];
-    messagePriorities = new int[$reactiveClassDeclaration.getMsgsrvs().size() + $parentMSGSRVCount];
+    messageTableSize = $reactiveClassDeclaration.getMsgsrvs().size() + $parentMSGSRVCount;
+    messageNames = new char *[messageTableSize];
+    messagePriorities = new int[messageTableSize];
 	messageNames[0] = (char*)"Empty";
 
 	#set($counter = 1)

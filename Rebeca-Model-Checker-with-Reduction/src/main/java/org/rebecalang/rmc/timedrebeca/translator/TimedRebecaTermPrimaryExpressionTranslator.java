@@ -41,11 +41,13 @@ public class TimedRebecaTermPrimaryExpressionTranslator extends CoreRebecaTermPr
 		if (termPrimary.getParentSuffixPrimary() != null &&
 				termPrimary.getLabel() == TimedRebecaLabelUtility.DELAY) {
 			numberOfDelays++;
+			String offset = statementTranslatorContainer.translate(
+					termPrimary.getParentSuffixPrimary().getArguments().get(0), "");
+			String nextClock = "ariaCheckedClockAdd({" + offset + ", _ref_now})";
 			if (((TimedRebecaFileGeneratorProperties)statementTranslatorContainer.getFileGenerationProperties()).isTTS()) {
 				TimedRebecaNondetExpressionTranslator ndTranslator = (TimedRebecaNondetExpressionTranslator)
 					statementTranslatorContainer.getTranslator(NonDetExpression.class);
-				retValue += TAB + "__res = _ref_now + " + 
-					statementTranslatorContainer.translate(termPrimary.getParentSuffixPrimary().getArguments().get(0), "") + ";" + NEW_LINE + 
+				retValue += TAB + "__res = " + nextClock + ";" + NEW_LINE +
 					TAB + "__pc = " + numberOfDelays + ";" + NEW_LINE + TAB +
 					"shift = 0;" + NEW_LINE + ndTranslator.getNonDetTailString() + TAB + "return 0;" + NEW_LINE +
 					TAB + "__jumpPoint" + numberOfDelays + ":" + NEW_LINE;
@@ -59,8 +61,7 @@ public class TimedRebecaTermPrimaryExpressionTranslator extends CoreRebecaTermPr
 				}
 				return retValue;
 			} else
-				return "_ref_now += " + 
-				statementTranslatorContainer.translate(termPrimary.getParentSuffixPrimary().getArguments().get(0), "");
+				return tab + "_ref_now = " + nextClock;
 		} else {
 			if (termPrimary.getParentSuffixPrimary() == null &&
 					termPrimary.getLabel() == CoreRebecaLabelUtility.LOCAL_VARIABLE &&

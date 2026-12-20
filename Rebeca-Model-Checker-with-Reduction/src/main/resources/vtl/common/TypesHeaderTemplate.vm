@@ -123,13 +123,16 @@ constexpr int ariaCheckedIntAdd(AriaIntAddOperands operands) {
 
 class AriaClockOverflowException : public IntOverflowException {
 public:
-    AriaClockOverflowException() : IntOverflowException("FTTS send clock overflow") {}
+    AriaClockOverflowException() : IntOverflowException("Rebeca clock arithmetic overflow") {}
 };
 
+constexpr int ariaNarrowClock(std::int64_t value) {
+    return value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()
+        ? throw AriaClockOverflowException() : static_cast<int>(value);
+}
+
 constexpr int ariaCheckedClockAdd(AriaIntAddOperands operands) {
-    return static_cast<std::int64_t>(operands.left) + operands.right < std::numeric_limits<int>::min()
-        || static_cast<std::int64_t>(operands.left) + operands.right > std::numeric_limits<int>::max()
-        ? throw AriaClockOverflowException() : operands.left + operands.right;
+    return ariaNarrowClock(static_cast<std::int64_t>(operands.left) + operands.right);
 }
 
 #ifdef ARIA_FTTS_FAULT_AUDIT
