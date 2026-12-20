@@ -13,6 +13,10 @@ public class FileGeneratorProperties {
     private String ariaJsonPath;
     private String ariaModelSha256;
     public String getAriaJsonPath() { return ariaJsonPath; }
+    private boolean journalFragment;
+    public boolean isJournalFragment() { return journalFragment; }
+    public void setJournalFragment(boolean enabled) { journalFragment = enabled; }
+
     private boolean fttsFaultAudit;
     public boolean isFttsFaultAudit() { return fttsFaultAudit; }
     public void setFttsFaultAudit(boolean enabled) { fttsFaultAudit = enabled; }

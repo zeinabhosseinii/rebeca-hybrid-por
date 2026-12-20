@@ -6,6 +6,8 @@ import java.util.ListIterator;
 
 import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.ArrayType;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Expression;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.TermPrimary;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.FieldDeclaration;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.FormalParameterDeclaration;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.GenericTypeInstance;
@@ -158,6 +160,15 @@ public class TypesAnalysisUtilities {
 	public boolean isActorReference(Type type) {
 		return getBaseType(type).canTypeUpCastTo(CoreRebecaTypeSystem.REACTIVE_CLASS_TYPE);
 	}
+
+    /** The compiler can retain the array type on a fully indexed term. */
+    public static Type expressionValueType(Expression expression) {
+        Type type = expression.getType();
+        if (type instanceof ArrayType array && expression instanceof TermPrimary term
+                && term.getIndices().size() == array.getDimensions().size())
+            return array.getOrdinaryPrimitiveType();
+        return type;
+    }
 
 	public static Type getBaseType(Type inputType) {
 		if (inputType instanceof ArrayType)

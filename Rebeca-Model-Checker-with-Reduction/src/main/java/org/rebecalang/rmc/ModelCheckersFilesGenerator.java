@@ -59,6 +59,7 @@ public class ModelCheckersFilesGenerator {
 			return;
 		}
 		RebecaModel rebecaModel = compilationResult.getFirst();
+		if (fileGenerationProperties.isJournalFragment()) JournalFragment.validate(rebecaModel);
 		if (propertyFile != null) {
 			propertyModel = propertyCompiler.compilePropertyFile(propertyFile, rebecaModel, extension);
 			if (!exceptionContainer.exceptionsIsEmpty()) {

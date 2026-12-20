@@ -7,6 +7,7 @@ import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
 import org.rebecalang.rmc.AbstractStatementTranslator;
 import org.rebecalang.rmc.StatementTranslationException;
 import org.rebecalang.rmc.StatementTranslatorContainer;
+import org.rebecalang.rmc.utils.TypesAnalysisUtilities;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
@@ -32,7 +33,7 @@ public class BinaryExpressionTranslator extends AbstractStatementTranslator {
 		String operation = checkedOperation(compound ? operator.substring(0, operator.length() - 1) : operator);
 		if (operation != null && isIntegral(bExpression.getLeft()) && isIntegral(bExpression.getRight())) {
 			// Braced operands evaluate in source order under C++11.
-			if (compound && bExpression.getLeft().getType() == CoreRebecaTypeSystem.INT_TYPE)
+			if (compound && TypesAnalysisUtilities.expressionValueType(bExpression.getLeft()) == CoreRebecaTypeSystem.INT_TYPE)
 				return tab + "ariaUpdateInt({ariaIntTarget(" + left + "), " + right + "}, AriaIntOp::" + operation + ")";
 			if (!compound) {
 				if ("+".equals(operator))
@@ -44,7 +45,8 @@ public class BinaryExpressionTranslator extends AbstractStatementTranslator {
 	}
 
 	private static boolean isIntegral(Expression operand) {
-		return operand.getType() != null && operand.getType().canTypeUpCastTo(CoreRebecaTypeSystem.INT_TYPE);
+		var type = TypesAnalysisUtilities.expressionValueType(operand);
+		return type != null && type.canTypeUpCastTo(CoreRebecaTypeSystem.INT_TYPE);
 	}
 
 	private static String checkedOperation(String operator) {

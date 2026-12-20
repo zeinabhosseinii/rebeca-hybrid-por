@@ -1291,3 +1291,43 @@ every graph returned by this checker. The checker is exercised against
 real native fault-audit rows and by a separate partial-policy fixture.
 Native graph capture and reference-model extraction remain inputs, and
 the checker is not invoked by the production journal search.
+
+### Journal benchmark source fragment
+
+The opt-in `--journal-fragment` gate checks the typed compiler AST before
+generating C++. Use Rebeca 2.3 and the timed extension's FTTS backend.
+The source language in this mode has no explicit timing or clock reads.
+Scheduling priorities and inline assertions are supported. External
+properties require separate semantics.
+
+```sh
+java -jar target/rmc-2.14.jar -s ../ARIA/benchmarks/SlotGuard.rebeca \
+  -e TIMED_REBECA -v 2.3 --aria --journal-fragment -o generated
+python3 tests/check_journal_fragment.py --output /path/to/fragment-checks
+```
+
+The fragment permits a static set of concrete actors, positive-capacity
+queues, statically bound known rebecs, constructors and message servers.
+It includes Boolean and signed integral values, actor references,
+fixed one-dimensional primitive arrays, local declarations, assignment,
+conditionals, while loops, nondeterministic literal choices, and sends.
+It permits scalar/reference casts and checks supported operators and
+annotations on the typed AST. Inline assertions take one expression.
+Inheritance, synchronous methods, features, records, timed clauses,
+trace generation and symmetry are outside this admission mode.
+
+The regression covers all models in `ARIA/benchmarks`, including
+`SlotGuard` with indexed updates and loops and `TicketService3` with
+sender casts. It rejects timed and unsupported constructs before native
+generation and tests signed overflow in indexed int updates and
+arithmetic. The translator uses the element type for a fully indexed
+term even when the compiler AST retains the entire array type.
+
+`JournalZeroTime.lean` relates zero-stamped queue entries to the untimed
+priority-prefix scan. It proves that the ready test, deadline dispatch and
+waiting-time initialization agree at zero. This theorem uses zero-time
+premises in the modeled scheduler. The AST gate enforces source
+admission. Java lowering and C++ state updates still need an
+implementation proof establishing the zero-time invariant, handler
+semantics, and validity of each online reduction on every admitted
+model.

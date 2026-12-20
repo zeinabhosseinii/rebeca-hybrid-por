@@ -7,6 +7,7 @@ import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.UnaryExpress
 import org.rebecalang.rmc.AbstractStatementTranslator;
 import org.rebecalang.rmc.StatementTranslationException;
 import org.rebecalang.rmc.StatementTranslatorContainer;
+import org.rebecalang.rmc.utils.TypesAnalysisUtilities;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
@@ -29,7 +30,7 @@ public class UnaryExpressionTranslator extends AbstractStatementTranslator {
 		if ("-".equals(operator) && uExpression.getExpression() instanceof Literal
 				&& "2147483648".equals(operand))
 			return tab + "(-2147483647 - 1)";
-		if (uExpression.getExpression().getType() == CoreRebecaTypeSystem.INT_TYPE) {
+		if (TypesAnalysisUtilities.expressionValueType(uExpression.getExpression()) == CoreRebecaTypeSystem.INT_TYPE) {
 			switch (operator) {
 			case "-": return tab + "ariaCheckedInt({0, " + operand + "}, AriaIntOp::subtract)";
 			case "++": return tab + "ariaUpdateInt({ariaIntTarget(" + operand + "), 1}, AriaIntOp::add)";

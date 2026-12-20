@@ -98,7 +98,9 @@ public class RMC {
 			options.addOption(new Option(null, "tracegenerator", false, "Instead of model checking, some traces of the model is generated."));
 			options.addOption(new Option(null, "compactdtg", false, "Using this feature, compact DTG is generated on-the-fly from TTS."));
 			options.addOption(new Option(null, "por", false, "Enable partial order reduction."));
-			options.addOption(new Option(null, "aria-fault-audit", false,
+			options.addOption(new Option(null, "journal-fragment", false,
+                    "Require the journal benchmark source fragment before generating FTTS C++."));
+            options.addOption(new Option(null, "aria-fault-audit", false,
                     "Record all FTTS dispatch outcomes, including faults, without stopping at the first fault."));
 			options.addOption(new Option(null, "aria-json", true, "Read ARIA v2/v3 action dependencies (requires --aria, timed FTTS)."));
 			options.addOption(new Option(null, "aria-property-filter", false, "Experimental AST visibility filter; requires --aria, external property, unprioritized timed FTTS. Unsupported metadata retains full choices."));
@@ -198,6 +200,16 @@ public class RMC {
 			fileGenerationProperties.setReduction(commandLine.hasOption("por"));
 			fileGenerationProperties.setAriaReduction(commandLine.hasOption("aria"));
 			fileGenerationProperties.setSymmetry(commandLine.hasOption("symm"));
+            if (commandLine.hasOption("journal-fragment")) {
+                if (!"TIMED_REBECA".equals(commandLine.getOptionValue("extension"))
+                        || fileGenerationProperties.getCoreVersion() != CoreVersion.CORE_2_3
+                        || commandLine.hasOption("tts") || commandLine.hasOption("tracegenerator")
+                        || commandLine.hasOption("nosafemode") || commandLine.hasOption("symm")
+                        || propertyFile != null)
+                    throw new PropertyObservationMetadata.ConfigurationException(
+                            "--journal-fragment requires Rebeca 2.3 FTTS with safety checks, original actor identities and no external property");
+                fileGenerationProperties.setJournalFragment(true);
+            }
             if (commandLine.hasOption("aria-fault-audit")) {
                 if (!"TIMED_REBECA".equals(commandLine.getOptionValue("extension")) ||
                         commandLine.hasOption("tts") || commandLine.hasOption("tracegenerator") ||
