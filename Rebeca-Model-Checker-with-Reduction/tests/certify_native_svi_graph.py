@@ -20,7 +20,7 @@ def instrument(directory, record_errors=False):
     path = directory / "TimedModelChecker.cpp"
     cpp = path.read_text()
     chosen = "TIME_TYPE currentTime = prepareWithNewState();"
-    stopped = ('if (nextRebecTime == MAX_TIME) {\n'
+    stopped = ('if (!hasPending) {\n'
                '        current = newState;\n'
                '        throw DeadlockException("Deadlock");\n'
                '    }')
@@ -29,7 +29,7 @@ def instrument(directory, record_errors=False):
     cpp = cpp.replace(chosen, chosen + '''
         std::cerr << "CERT_EXPANDED " << current.state->stateID << "_"
                   << current.stateActiveBundleNumber << std::endl;''')
-    cpp = cpp.replace(stopped, '''if (nextRebecTime == MAX_TIME) {
+    cpp = cpp.replace(stopped, '''if (!hasPending) {
         std::cerr << "CERT_DEADLOCK " << newState.state->stateID << "_"
                   << newState.stateActiveBundleNumber << std::endl;
     }''')

@@ -6,6 +6,11 @@
 
 	virtual void storeInitialState();
 	virtual long executeRebec(int rebecId);
+    #ifdef ARIA_FTTS_FAULT_AUDIT
+    OpenBorderNode auditSuccessor;
+    static const char* auditFaultName(Exception& error);
+    void auditExpansion(TIME_TYPE clock, int highestPriority);
+    #endif
 	#if ($fileGeneratorProperties.isReduction())
 	bool areActiveActionsSafe(byte* state, int r, int messageId);
     bool areAllActiveAlternativesSafe(int r, TIME_TYPE execTime);
@@ -598,6 +603,90 @@ void TimedModelChecker::exportModelCheckingReportExtraDetails() {
 }
 
 
+#ifdef ARIA_FTTS_FAULT_AUDIT
+#ifdef SYMM
+#error FTTS fault audit requires original actor identities
+#endif
+
+const char* TimedModelChecker::auditFaultName(Exception& error) {
+    if (dynamic_cast<AriaClockOverflowException*>(&error)) return "clockOverflow";
+    if (dynamic_cast<IntOverflowException*>(&error)) return "numericOverflow";
+    if (dynamic_cast<InvalidIntOperationException*>(&error))
+        return error.getMessage() == "Integer division or remainder by zero"
+            ? "zeroDivisor" : "invalidShift";
+    if (dynamic_cast<QueueOverflowException*>(&error)) return "queueOverflow";
+    if (dynamic_cast<AssertionFailedException*>(&error))
+        return error.getMessage().find("Array index out of bound: ") == 0
+            ? "arrayBounds" : "assertion";
+    return nullptr;
+}
+
+void TimedModelChecker::auditExpansion(TIME_TYPE clock, int highestPriority) {
+    const string source = std::to_string(current.state->stateID) + "_"
+        + std::to_string(current.stateActiveBundleNumber);
+    cerr << "FTTS_AUDIT ROW " << source << endl;
+    bool ready = false;
+    for (int actor = 0; actor < REBEC_COUNT; ++actor) {
+        auto* rebec = rebecs[actor];
+        if (!rebec->messageQueue[0] || rebec->getPriority() != highestPriority) continue;
+        const TIME_TYPE start = max(rebec->getNow(), rebec->executionTime[0]);
+        if (start > clock) continue;
+        ready = true;
+        const int slots = getNumberOfAlternatives(actor, start);
+        cerr << "FTTS_AUDIT SLOTS " << source << ' ' << actor << ' ' << slots << endl;
+        for (int slot = 0; slot < slots; ++slot) {
+            cerr << "FTTS_AUDIT FRAME " << source << ' ' << actor << ' ' << slot << ' '
+                 << rebec->messageQueue[slot] << ' ' << rebec->senderQueue[slot] << ' '
+                 << rebec->executionTime[slot] << ' ' << rebec->deadline[slot] << ' ';
+            const char* digits = "0123456789abcdef";
+            if (rebec->maxParamLength == 0) cerr << '-';
+            for (int b = 0; b < rebec->maxParamLength; ++b) {
+                unsigned char value = rebec->paramQueue[slot][b];
+                cerr << digits[value >> 4] << digits[value & 15];
+            }
+            cerr << endl;
+            bool more;
+            size_t attempt = 0;
+            do {
+                ariaAuditHasMoreChoices() = false;
+                changeOrder(actor, slot);
+                const char* fault = nullptr;
+                more = false;
+                if (rebec->deadline[0] < clock) {
+                    fault = "deadlineMissed";
+                } else {
+                    try {
+                        more = executeRebec(actor) > 0;
+                    } catch (Exception& error) {
+                        fault = auditFaultName(error);
+                        if (!fault) throw;
+                    }
+                }
+                if (fault) more = more || ariaAuditHasMoreChoices();
+                cerr << "FTTS_AUDIT ATTEMPT " << source << ' ' << actor << ' '
+                     << slot << ' ' << attempt++ << ' ' << more << ' ';
+                if (fault) {
+                    cerr << "fault " << fault << endl;
+                } else {
+                    cerr << "advance " << auditSuccessor.state->stateID << '_'
+                         << auditSuccessor.stateActiveBundleNumber << endl;
+                }
+                unmarshalRebecs(current.state->rebsIndex,
+                    current.state->shiftTimes[current.stateActiveBundleNumber].shift);
+            } while (more);
+        }
+    }
+    if (!ready) {
+        for (int actor = 0; actor < REBEC_COUNT; ++actor) {
+            if (rebecs[actor]->messageQueue[0])
+                throw std::logic_error("No eligible FTTS actor with a pending message");
+        }
+        cerr << "FTTS_AUDIT QUIESCENT " << source << endl;
+    }
+    cerr << "FTTS_AUDIT END_ROW " << source << endl;
+}
+#endif
+
 void TimedModelChecker::storeInitialState() {
 	TIME_TYPE currentTime = MAX_TIME;
 	bool hasPending = false;
@@ -627,9 +716,11 @@ void TimedModelChecker::storeInitialState() {
     #endif
 
     current.currentTime = currentTime;
+    #ifndef ARIA_FTTS_FAULT_AUDIT
     if (!hasPending) {
         throw DeadlockException("Deadlock");
     }
+    #endif
 	current.state->openCount++;
 	openBorderQueue.push(current);
 }
@@ -661,6 +752,9 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
             highestPriority = min(rebecs[r]->getPriority(), highestPriority);
 		}
 
+        #ifdef ARIA_FTTS_FAULT_AUDIT
+        auditExpansion(currentTime, highestPriority);
+        #[[#else]]#
         #ifdef PO
 #ifdef POR_DIAGNOSTICS
         cerr << "POR_STATE state=" << current.state->stateID << endl;
@@ -868,7 +962,11 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #endif
         }
         #endif
+        #[[#endif]]# // ARIA_FTTS_FAULT_AUDIT
     }
+    #ifdef ARIA_FTTS_FAULT_AUDIT
+    cerr << "FTTS_AUDIT COMPLETE" << endl;
+    #endif
 }
 
 long TimedModelChecker::executeRebec(int rebecId) {
@@ -918,9 +1016,11 @@ long TimedModelChecker::executeRebec(int rebecId) {
     #endif
 
     int nextRebecTime = MAX_TIME;
+    bool hasPending = false;
     for (int r2 = 0; r2 < REBEC_COUNT; r2++) {
     	int index = (rebecId == r2 ? 1 : 0);
-		if (rebecs[r2]->messageQueue[index]) {
+		if (index < rebecs[r2]->maxQueueLength && rebecs[r2]->messageQueue[index]) {
+            hasPending = true;
             TIME_TYPE rebecNextMessageTime = max(rebecs[r2]->getNow(), rebecs[r2]->executionTime[index]);
             nextRebecTime = min(rebecNextMessageTime ,nextRebecTime);
         }
@@ -930,11 +1030,25 @@ long TimedModelChecker::executeRebec(int rebecId) {
     	if (rebecs[r2]->getNow() < nextRebecTime)
         	rebecs[r2]->setNow(nextRebecTime);
     }
+    #ifdef ARIA_FTTS_FAULT_AUDIT
+    try {
+	#foreach($assertion in $propertyAssertions)
+		_propAssert_$assertion.getName() ();
+	#end
+    } catch (AssertionFailedException &e) {
+        e.setCausedBy(rebecs[rebecId]);
+        ariaAuditHasMoreChoices() = nonDetTrans > 0;
+        throw;
+	}
+    #endif
     OpenBorderNode newState = storeRecentlyCreatedState(result, shift, current.state, current.stateActiveBundleNumber, rebecId);
     #if ($fileGeneratorProperties.isReduction())
     _porResult = result;
     _porResultState = newState.state;
     #end
+    #ifdef ARIA_FTTS_FAULT_AUDIT
+    auditSuccessor = newState;
+    #[[#else]]#
     try {
 	#foreach($assertion in $propertyAssertions)
 		_propAssert_$assertion.getName() ();
@@ -944,10 +1058,11 @@ long TimedModelChecker::executeRebec(int rebecId) {
     	throw;
 	}
 
-    if (nextRebecTime == MAX_TIME) {
+    if (!hasPending) {
         current = newState;
         throw DeadlockException("Deadlock");
     }
+    #endif
 
     if (result & NEW_STATE) {
         newState.currentTime = nextRebecTime;

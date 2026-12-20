@@ -30,6 +30,12 @@ class ChoiceReplay {
 public:
     explicit ChoiceReplay(std::vector<ChoiceCursor>& path) : path(path) {}
 
+    #ifdef ARIA_FTTS_FAULT_AUDIT
+    ~ChoiceReplay() noexcept {
+        if (std::uncaught_exception()) ariaAuditHasMoreChoices() = advance();
+    }
+    #endif
+
     size_t select(size_t width) {
         if (depth == path.size()) path.push_back({0, width});
         return path[depth++].index;

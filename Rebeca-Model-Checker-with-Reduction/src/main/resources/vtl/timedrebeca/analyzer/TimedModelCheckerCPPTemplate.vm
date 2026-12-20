@@ -115,7 +115,7 @@ void TimedModelChecker::exportModelCheckingResult(string userSelectedPropertyNam
 	exportModelCheckingDetails(userSelectedPropertyName, userSelectedPropertyType, result, message);
 	exportModelCheckingReportExtraDetails();
     out  <<  "<counter-example-trace>"  <<  std::endl;
-	if (result != HEAP_OVERFLOW && result != SATISFIED
+	if (result != HEAP_OVERFLOW && result != SATISFIED && result != FTTS_AUDIT_COMPLETE
     )
 		printCounterExample(result, causedBy);
     out  <<  "</counter-example-trace>"  <<  std::endl;
@@ -132,11 +132,35 @@ void TimedModelChecker::doModelChecking(string userSelectedPropertyName, string 
 	    	out << "State space storage is created successfully." << endl;
 	    #endif
 
-		instantiationPart();	    
+        #ifdef ARIA_FTTS_FAULT_AUDIT
+        try {
+            instantiationPart();
+        } catch (Exception& error) {
+            const char* fault = auditFaultName(error);
+            if (!fault) throw;
+            cerr << "FTTS_AUDIT ROW 1_0" << endl
+                 << "FTTS_AUDIT INITIAL_FAULT 1_0 " << fault << endl
+                 << "FTTS_AUDIT END_ROW 1_0" << endl
+                 << "FTTS_AUDIT COMPLETE" << endl;
+            exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
+                FTTS_AUDIT_COMPLETE, "", null);
+            #ifdef EXPORT_STATE_SPACE
+                statespace << "<transitionsystem/>" << endl;
+                statespace.flush();
+            #endif
+            return;
+        }
+        #[[#else]]#
+        instantiationPart();
+        #endif
 
 		doTimedModelChecking(userSelectedPropertyName, userSelectedPropertyType);
 	    exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
+            #[[#if defined(ARIA_FTTS_FAULT_AUDIT) && !defined(TTS)]]#
+            FTTS_AUDIT_COMPLETE, "", null);
+            #[[#else]]#
             SATISFIED, "", null);
+            #endif
 	    	
     } catch (IntOverflowException &e) {
         exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,

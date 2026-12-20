@@ -98,6 +98,8 @@ public class RMC {
 			options.addOption(new Option(null, "tracegenerator", false, "Instead of model checking, some traces of the model is generated."));
 			options.addOption(new Option(null, "compactdtg", false, "Using this feature, compact DTG is generated on-the-fly from TTS."));
 			options.addOption(new Option(null, "por", false, "Enable partial order reduction."));
+			options.addOption(new Option(null, "aria-fault-audit", false,
+                    "Record all FTTS dispatch outcomes, including faults, without stopping at the first fault."));
 			options.addOption(new Option(null, "aria-json", true, "Read ARIA v2/v3 action dependencies (requires --aria, timed FTTS)."));
 			options.addOption(new Option(null, "aria-property-filter", false, "Experimental AST visibility filter; requires --aria, external property, unprioritized timed FTTS. Unsupported metadata retains full choices."));
 			options.addOption(new Option(null, "aria", false, "Enable ERDG-based partial order reduction (Aria's method)."));
@@ -196,6 +198,15 @@ public class RMC {
 			fileGenerationProperties.setReduction(commandLine.hasOption("por"));
 			fileGenerationProperties.setAriaReduction(commandLine.hasOption("aria"));
 			fileGenerationProperties.setSymmetry(commandLine.hasOption("symm"));
+            if (commandLine.hasOption("aria-fault-audit")) {
+                if (!"TIMED_REBECA".equals(commandLine.getOptionValue("extension")) ||
+                        commandLine.hasOption("tts") || commandLine.hasOption("tracegenerator") ||
+                        commandLine.hasOption("por") || commandLine.hasOption("aria") ||
+                        commandLine.hasOption("symm") || commandLine.hasOption("nosafemode"))
+                    throw new PropertyObservationMetadata.ConfigurationException(
+                            "--aria-fault-audit requires timed FTTS with safety checks and full expansion");
+                fileGenerationProperties.setFttsFaultAudit(true);
+            }
             if (commandLine.hasOption("aria-property-filter")) {
                 if (!commandLine.hasOption("aria") || propertyFile == null || commandLine.hasOption("symm") || commandLine.hasOption("aria-json") ||
                         !(fileGenerationProperties instanceof TimedRebecaFileGeneratorProperties) ||

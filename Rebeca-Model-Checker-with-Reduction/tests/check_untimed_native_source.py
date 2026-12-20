@@ -53,10 +53,12 @@ def extract(root):
     dispatch = after(checker, "longTimedModelChecker::executeRebec(")
     check_sequence(dispatch, [
         "int nextRebecTime = MAX_TIME;",
+        "bool hasPending = false;",
         "int index = (rebecId == r2 ? 1 : 0);",
-        "if (rebecs[r2]->messageQueue[index]) {",
+        "if (index < rebecs[r2]->maxQueueLength && rebecs[r2]->messageQueue[index]) {",
+        "hasPending = true;",
         "nextRebecTime = min(rebecNextMessageTime, nextRebecTime);",
-        'if (nextRebecTime == MAX_TIME) { current = newState; throw DeadlockException("Deadlock"); }',
+        'if (!hasPending) { current = newState; throw DeadlockException("Deadlock"); }',
     ])
     storage = compact((root / "src/main/resources/vtl/common/StorableActorPatchTemplate.vm").read_text())
     check_sequence(after(storage, "longAbstractActor::marshalActor()"), [

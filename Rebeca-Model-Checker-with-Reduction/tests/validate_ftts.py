@@ -18,8 +18,9 @@ index = ''.join(json.loads(x) for x in literals)
 ftts = (root / 'src/main/resources/vtl/timedrebeca/analyzer/FTTSPatchTemplate.vm').read_text()
 safety = ftts.split('    int rMsgId = ', 1)[1].split('#else', 1)[0]
 safety = ('    int rMsgId = ' + safety).replace('$maxMsgIdPlusOne', '3')
-terminal = ftts.split('    if (nextRebecTime == MAX_TIME) {', 1)[1].split('\n    if (result & NEW_STATE)', 1)[0]
-terminal = '    if (nextRebecTime == MAX_TIME) {' + terminal
+dispatch = ftts.split('long TimedModelChecker::executeRebec', 1)[1]
+terminal = dispatch.split('    if (!hasPending) {', 1)[1].split('\n    #endif', 1)[0]
+terminal = '    if (!hasPending) {' + terminal
 access = lambda i: 'q' + index.replace('INDEX', i)
 source = r'''
 #define POR_DISABLE_QUIESCENCE
@@ -30,7 +31,7 @@ source = r'''
 using namespace std;
 void assertion(bool ok, string) { if (!ok) throw out_of_range("index"); }
 const string reactiveClassName="Test", methodName="array";
-const int REBEC_COUNT=2, MAX_TIME=999;
+const int REBEC_COUNT=2;
 struct Actor { unsigned char messageQueue[1]; const char* getName() { return "Test"; } } actors[2];
 Actor* rebecs[2]={&actors[0], &actors[1]};
 bool sdiPairs[2][3][2][3]={};
@@ -41,7 +42,7 @@ struct Node { State* state; };
 Node current={&oldState};
 bool safe(int r, int messageId=0) { SAFETY }
 
-long finish(int nextRebecTime) {
+long finish(bool hasPending) {
     Node newState={&nextState}; (void)newState;
     long nonDetTrans=2; (void)nonDetTrans;
     TERMINAL_BLOCK
@@ -66,9 +67,9 @@ int main() {
     assert(safe(0));
     sdiPairs[0][1][1][2]=true;
     assert(!safe(0)); // Future dependent action, even with an empty queue.
-    assert(finish(0)==3);
+    assert(finish(true)==3);
     bool thrown=false;
-    try { finish(MAX_TIME); } catch (DeadlockException&) { thrown=true; }
+    try { finish(false); } catch (DeadlockException&) { thrown=true; }
     assert(thrown && current.state==&nextState);
 }
 '''.replace('SAFETY', safety).replace('TERMINAL_BLOCK', terminal)

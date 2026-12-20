@@ -19,6 +19,7 @@
 \#define SEGMENTATION_FAULT 9
 \#define INT_OVERFLOW 11
 \#define INVALID_INT_OPERATION 12
+\#define FTTS_AUDIT_COMPLETE 13
 
 class AbstractModelChecker {
 protected:

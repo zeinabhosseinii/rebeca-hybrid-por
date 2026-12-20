@@ -92,10 +92,11 @@ public class CoreRebecaMethodBodyConvertor {
 		statementTranslatorContainer.initialize(fileGenerationProperties);
 		// A loop may visit the same syntactic site repeatedly. Use one dynamic
 		// path for the entire handler, including choices before and after the loop.
+		// The FTTS fault audit also needs to advance the reached prefix on exceptions.
 		boolean timedResume = fileGenerationProperties instanceof TimedRebecaFileGeneratorProperties
 				&& ((TimedRebecaFileGeneratorProperties) fileGenerationProperties).isTTS();
 		if (!timedResume && statementTranslatorContainer.getTranslator(ProbabilisticExpression.class) == null
-				&& containsLoop(methodDeclaration.getBlock())) {
+				&& (fileGenerationProperties.isFttsFaultAudit() || containsLoop(methodDeclaration.getBlock()))) {
 			CoreRebecaNondetExpressionTranslator choiceTranslator =
 					(CoreRebecaNondetExpressionTranslator) statementTranslatorContainer.getTranslator(NonDetExpression.class);
 			choiceTranslator.useDynamicReplay();

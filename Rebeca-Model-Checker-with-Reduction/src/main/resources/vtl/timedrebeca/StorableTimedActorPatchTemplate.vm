@@ -98,6 +98,7 @@
 	    if (!hashtableTimeExtension[stateNum]) {
 	    	hashtableTimeExtension[stateNum] = new vector<TimeFrame>();
 	    }
+	    #ifdef TTS
 	    if (!messageQueue[0] && !hashtableTimeExtension[stateNum]->empty()) {
 	        TimedRebecStateIndexType retValue;
 	        shiftTime = _ref_now - (*(hashtableTimeExtension[stateNum]->begin())).now;
@@ -105,16 +106,23 @@
 	        retValue.bundleIndex = 0;
 	        return retValue;
 	    }
+	    #endif
 		for (vector<TimeFrame>::iterator it = hashtableTimeExtension[stateNum]->begin();
 				it != hashtableTimeExtension[stateNum]->end(); it++, cnt++) {
-	        TIME_TYPE diff = _ref_now - (*it).now;
-	        bool mismatch = false;
+	        #ifndef TTS
+	            // A time shift can change the outcome of checked FTTS clock arithmetic.
+	            TIME_TYPE diff = 0;
+	            bool mismatch = _ref_now != (*it).now;
+	        #[[#else]]#
+	            TIME_TYPE diff = _ref_now - (*it).now;
+	            bool mismatch = false;
+	        #endif
 	        #ifdef TTS
 	        	if (__res != 0)
 		        	mismatch = (diff != (__res - (*it).res));
 			#endif
 	        for (int cnt2 = shift; cnt2 < maxQueueLength && !mismatch && messageQueue[cnt2]; cnt2++) {
-	            if ((diff != executionTime[cnt2] - (*it).executionTime[cnt2 - shift]) || 
+	            if ((diff != static_cast<long long>(executionTime[cnt2]) - (*it).executionTime[cnt2 - shift]) ||
 	                !deadlineMatchesShift(deadline[cnt2], (*it).deadline[cnt2 - shift], diff)) {
 	                mismatch = true;
 	                break;
@@ -265,6 +273,7 @@
 	    if (!hashtableTimeExtension[stateNum]) {
 	        hashtableTimeExtension[stateNum] = new vector<TimeFrame>();
 	    }
+	    #ifdef TTS
 	    // Empty queue: any shift is a valid match; use the first stored frame.
 	    if (!src->messageQueue[0] && !hashtableTimeExtension[stateNum]->empty()) {
 	        TimedRebecStateIndexType retValue;
@@ -273,13 +282,15 @@
 	        retValue.bundleIndex = 0;
 	        return retValue;
 	    }
+	    #[[#endif]]#
 	    for (vector<TimeFrame>::iterator it = hashtableTimeExtension[stateNum]->begin();
 	            it != hashtableTimeExtension[stateNum]->end(); it++, cnt++) {
-	        TIME_TYPE diff = src->_ref_now - (*it).now;
-	        bool mismatch = false;
 	        #ifdef TTS
-	            if (src->__res != 0)
-	                mismatch = (diff != (src->__res - (*it).res));
+	            TIME_TYPE diff = src->_ref_now - (*it).now;
+	            bool mismatch = src->__res != 0 && (diff != (src->__res - (*it).res));
+	        #[[#else]]#
+	            TIME_TYPE diff = 0;
+	            bool mismatch = src->_ref_now != (*it).now;
 	        #[[#endif]]#
 	        for (int cnt2 = src->shift; cnt2 < maxQueueLength && !mismatch && src->messageQueue[cnt2]; cnt2++) {
 	            if ((diff != src->executionTime[cnt2] - (*it).executionTime[cnt2 - src->shift]) ||

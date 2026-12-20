@@ -3,6 +3,10 @@
 #ifndef __MODERE_TYPES_H__
 \#define __MODERE_TYPES_H__
 
+#if($fileGeneratorProperties.isFttsFaultAudit())
+\#define ARIA_FTTS_FAULT_AUDIT
+#end
+
 \#include <cstdint>
 \#include <exception>
 \#include <limits>
@@ -116,6 +120,25 @@ constexpr int ariaCheckedIntAdd(AriaIntAddOperands operands) {
     return ariaNarrowInt(static_cast<std::int64_t>(operands.left) + operands.right,
                          "Signed 32-bit integer addition overflow");
 }
+
+class AriaClockOverflowException : public IntOverflowException {
+public:
+    AriaClockOverflowException() : IntOverflowException("FTTS send clock overflow") {}
+};
+
+constexpr int ariaCheckedClockAdd(AriaIntAddOperands operands) {
+    return static_cast<std::int64_t>(operands.left) + operands.right < std::numeric_limits<int>::min()
+        || static_cast<std::int64_t>(operands.left) + operands.right > std::numeric_limits<int>::max()
+        ? throw AriaClockOverflowException() : operands.left + operands.right;
+}
+
+#ifdef ARIA_FTTS_FAULT_AUDIT
+// Set by choice replay while unwinding a failed message-server attempt.
+inline bool& ariaAuditHasMoreChoices() {
+    static thread_local bool more = false;
+    return more;
+}
+#endif
 
 // Float-to-double promotion is exact. The open bounds accept a
 // fractional part precisely when truncation toward zero fits.

@@ -1124,3 +1124,64 @@ with UBSan, build the ARIA and RMC JARs and run from the RMC directory:
 ```sh
 python3 tests/check_native_timed_faults.py --output /path/to/timed-fault-audit
 ```
+
+
+### Complete FTTS fault audit
+
+Generate the separate audit checker with the normal RMC JAR:
+
+```sh
+java -jar target/rmc-2.14.jar -s model.rebeca -e TIMED_REBECA -v 2.3   --aria-fault-audit -o audit-output
+cd audit-output
+c++ -std=c++11 -pthread -O2 *.cpp -o audit
+./audit > report.xml 2> audit.log
+```
+
+The audit uses full expansion with safety checks and original actor IDs.
+FTTS records absolute time in state identity because shifting a clock
+can change whether a subsequent int32 addition overflows. A queued
+message arriving at `MAX_TIME` is still a real dispatch. The regression
+checks these boundaries in ordinary full search and with ARIA as well. It emits queue
+slot identities, all handler attempts and their outcomes, startup
+faults and drained-queue deadlocks. It restores the source state before
+the next attempt. An exception in a nondeterministic handler ends one
+attempt and advances the choice prefix reached by that attempt.
+`FTTS_AUDIT COMPLETE` and the XML result `audit completed` indicate
+that the worklist drained. Model faults are reported as separate log
+entries. The audit does not produce a satisfaction verdict.
+
+Run the native regression from the RMC directory:
+
+```sh
+python3 tests/check_native_fault_audit.py --output /path/to/audit-regression
+```
+
+With the preceding imports built in `$proof_cache`, check the Lean
+certificate and the runtime evidence for the two independently modeled
+fixtures:
+
+```sh
+cd tests/lean
+export LEAN_PATH="$proof_cache"
+lean -o "$proof_cache/FaultAuditCertificate.olean" FaultAuditCertificate.lean
+lean -o "$proof_cache/FaultAuditCertificateFixture.olean" FaultAuditCertificateFixture.lean
+lean /path/to/audit-regression/late/Audit.lean
+lean /path/to/audit-regression/siblings/Audit.lean
+```
+
+`checked_dispatch_audit` compares the finite audit rows, including
+fault edges, against the reference dispatch model. It verifies that
+live targets are covered and invokes the finite POR policy checker.
+Fault observations are separate from live-state observations and from
+each other. The fixture includes a partial policy that preserves a
+reachable fault and negative checks that detect an omitted reference
+fault or a reduction that drops it.
+
+The reference schedule, state correspondence and handler representations
+are inputs to the certificate. The native audit records full C++
+expansion, and does not certify the production journal's online
+decisions by itself. A universal implementation theorem still requires
+refinement of the Java compiler to the reference schedule and handlers,
+refinement of runtime snapshot and dispatch semantics, and an
+implementation proof that the online decisions meet the policy
+conditions. An accepted finite certificate concerns its supplied graph.

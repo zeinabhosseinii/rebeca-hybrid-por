@@ -36,6 +36,7 @@ string AbstractModelChecker::getModelCheckingResultName(int id) {
         id == QUEUE_OVERFLOW ? "queue overflow" :
         id == INT_OVERFLOW ? "integer overflow" :
         id == INVALID_INT_OPERATION ? "invalid integer operation" :
+        id == FTTS_AUDIT_COMPLETE ? "audit completed" :
         id == HEAP_OVERFLOW ? "state space explosion (heap overflow)" :
         id == ASSERTION_FAILED ? "assertion failed" :
         id == SEGMENTATION_FAULT ? "Runtime segmentation fault" :
