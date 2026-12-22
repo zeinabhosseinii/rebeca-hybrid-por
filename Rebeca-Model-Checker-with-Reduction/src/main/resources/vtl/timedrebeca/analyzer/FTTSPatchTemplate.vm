@@ -6,6 +6,12 @@
 
 	virtual void storeInitialState();
 	virtual long executeRebec(int rebecId);
+    #ifdef ARIA_JOURNAL_FRAGMENT
+    using JournalWords = std::vector<std::vector<byte>>;
+    JournalWords journalWords(int consume = -1) const;
+    bool checkInactiveTrial = false;
+    static constexpr long inactiveTrialMismatch = -2; // no state was stored
+    #endif
     #ifdef ARIA_FTTS_FAULT_AUDIT
     OpenBorderNode auditSuccessor;
     static const char* auditFaultName(Exception& error);
@@ -22,6 +28,7 @@
         int messageId; // zero explicitly denotes an unsplit actor union
         const char* proof;
         std::vector<int> alternatives; // retain every parameter/nondeterministic branch
+        bool inactiveGuard;
     };
     std::vector<PorCandidate> collectPorCandidates(int r, TIME_TYPE execTime);
 #if($ariaPropertyFilterEnabled && $tokenQueueCertified)
@@ -366,7 +373,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     while (true) {
         int k = chooseIsolatedLocalAlternative(r, execTime, cursor);
         if (k < 0) break;
-        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "isolated_local", {k}};
+        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "isolated_local", {k}, false};
         choices.push_back(c);
         cursor = k + 1;
     }
@@ -380,7 +387,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     while (true) {
         int k = choosePassiveSendAlternative(r, execTime, cursor);
         if (k < 0) break;
-        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "passive_send", {k}};
+        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "passive_send", {k}, false};
         choices.push_back(c);
         cursor = k + 1;
     }
@@ -437,7 +444,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
                      << " truth=" << (active ? "true" : "false") << endl;
 #endif
                 if (!active) {
-                    choices.push_back({r, message, "cond_inactive_local_svi", {k}});
+                    choices.push_back({r, message, "cond_inactive_local_svi", {k}, true});
                     return choices;
                 }
             }
@@ -467,7 +474,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
                  << " truth=" << (active ? "true" : "false") << endl;
 #endif
             if (!active) {
-                choices.push_back({r, message, "cond_inactive_closed_region", {0}});
+                choices.push_back({r, message, "cond_inactive_closed_region", {0}, true});
                 return choices;
             }
         }
@@ -482,9 +489,9 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     int count = getNumberOfAlternatives(r, execTime);
     int id = rebecs[r]->messageQueue[0];
 #if($ariaPropertyFilterEnabled && $tokenQueueCertified)
-    PorCandidate c = {r, id, "nullary_queue_closure", {}};
+    PorCandidate c = {r, id, "nullary_queue_closure", {}, false};
 #else
-    PorCandidate c = {r, id, "global_dependency_check", {}};
+    PorCandidate c = {r, id, "global_dependency_check", {}, false};
 #end
     for (int k = 0; k < count; k++) {
         c.alternatives.push_back(k);
@@ -813,12 +820,13 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
         // Unsupported same-actor splitting stays an explicitly labelled actor union.
         bool reductionApplied = false;
         bool fullExpansion = false;
+        bool tryMoreCandidates = true;
 #if ($ampSetOrder)
         static const int _por_order[] = {#foreach($oi in $ampSetOrder)${oi}#if($foreach.hasNext), #end#end};
-        for (int _ri = 0; _ri < REBEC_COUNT && !reductionApplied; _ri++) {
+        for (int _ri = 0; _ri < REBEC_COUNT && !reductionApplied && tryMoreCandidates; _ri++) {
             int r = _por_order[_ri];
 #else
-        for (int r = 0; r < REBEC_COUNT && !reductionApplied; r++) {
+        for (int r = 0; r < REBEC_COUNT && !reductionApplied && tryMoreCandidates; r++) {
 #end
             if (!rebecs[r]->messageQueue[0]) continue;
             if (rebecs[r]->getPriority() != highestPriority) continue;
@@ -830,7 +838,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                  << " alternatives=" << getNumberOfAlternatives(r, execTime) << endl;
 #endif
             std::vector<PorCandidate> candidates = collectPorCandidates(r, execTime);
-            for (size_t ci = 0; ci < candidates.size() && !reductionApplied; ci++) {
+            for (size_t ci = 0; ci < candidates.size() && !reductionApplied && tryMoreCandidates; ci++) {
                 const PorCandidate& candidate = candidates[ci];
                 bool candidateIsFull = isPorCandidateFull(candidate, currentTime, highestPriority);
                 // A send can activate a stronger priority and disable an omitted
@@ -883,7 +891,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                 std::vector<TimedBFSState*> successors;
 #endif
 #end
-                for (size_t ai = 0; ai < candidate.alternatives.size(); ai++) {
+                for (size_t ai = 0; ai < candidate.alternatives.size() && tryMoreCandidates; ai++) {
                     int alternativesCounter = candidate.alternatives[ai];
                     // The preceding equivalent frame must also belong to this candidate.
                     // If that frame was skipped, its selected predecessor represents both.
@@ -901,7 +909,23 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                              << " msg=" << (int)rebecs[r]->messageQueue[0]
                              << " action=" << rebecs[r]->activeAction() << endl;
 #endif
+                        #ifdef ARIA_JOURNAL_FRAGMENT
+                        checkInactiveTrial = !candidateIsFull && candidate.inactiveGuard;
+                        #endif
                         nonDetTrans = executeRebec(r);
+                        #ifdef ARIA_JOURNAL_FRAGMENT
+                        if (nonDetTrans == inactiveTrialMismatch) {
+                            unmarshalRebecs(current.state->rebsIndex,
+                                current.state->shiftTimes[current.stateActiveBundleNumber].shift);
+                            provisoSatisfied = false;
+                            tryMoreCandidates = false;
+#ifdef POR_DIAGNOSTICS
+                            cerr << "POR_INACTIVE_REJECT state=" << current.state->stateID
+                                 << " actor=" << rebecs[r]->getName() << endl;
+#endif
+                            break;
+                        }
+                        #endif
 #ifdef POR_DIAGNOSTICS
                         diagnosticTargets.emplace_back(_porResultState->stateID, porResultBundle);
 #endif
@@ -1039,6 +1063,22 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
     #endif
 }
 
+#ifdef ARIA_JOURNAL_FRAGMENT
+TimedModelChecker::JournalWords TimedModelChecker::journalWords(int consume) const {
+    JournalWords words;
+    words.reserve(REBEC_COUNT);
+    for (int a = 0; a < REBEC_COUNT; ++a) {
+        auto* actor = rebecs[a];
+        words.emplace_back(ariaStorageLength(actor->getStateSize()), 0);
+        const int savedShift = actor->shift;
+        if (a == consume) actor->shift = 1;
+        actor->marshalActorToArray(words.back().data());
+        actor->shift = savedShift;
+    }
+    return words;
+}
+#endif
+
 long TimedModelChecker::executeRebec(int rebecId) {
 
 	long nonDetTrans;
@@ -1067,6 +1107,13 @@ long TimedModelChecker::executeRebec(int rebecId) {
 #end
     #endif
 
+    #ifdef ARIA_JOURNAL_FRAGMENT
+    const bool checkInactive = checkInactiveTrial;
+    checkInactiveTrial = false;
+    // The chosen occurrence is already the head. Model consumption before running it.
+    const JournalWords expected = checkInactive ? journalWords(rebecId) : JournalWords{};
+    #endif
+
     try {
 		nonDetTrans = rebecs[rebecId]->execute();
 	} catch (IntOverflowException &e) {
@@ -1087,6 +1134,13 @@ long TimedModelChecker::executeRebec(int rebecId) {
 
     #ifdef ARIA_JOURNAL_FRAGMENT
     requireJournalState(rebecId);
+    if (checkInactive) {
+        // A more-choices result would leave a cursor live. Treat it as a
+        // generator boundary failure instead of retrying at that cursor.
+        if (nonDetTrans != 0)
+            throw JournalBoundaryException("inactive trial did not produce exactly one outcome");
+        if (journalWords() != expected) return inactiveTrialMismatch;
+    }
     int nextRebecTime = 0;
     #[[#else]]#
     int nextRebecTime = MAX_TIME;

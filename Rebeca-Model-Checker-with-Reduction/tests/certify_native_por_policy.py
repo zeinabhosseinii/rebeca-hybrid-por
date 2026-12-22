@@ -10,7 +10,7 @@ from pathlib import Path
 
 from certify_native_svi_graph import instrument as complete_worklist
 from run_cycle_barriers import ROOT, compile_run
-from validate_expansion_coverage import collect, instrument
+from validate_expansion_coverage import collect, instrument, parse_graph
 from validate_local_svi_gate import prepare_case, scalar_expression_variant
 
 
@@ -224,6 +224,37 @@ theorem observationsPreserved (bad : Nat → Prop) :
 """)
 
 
+def check_inactive_trial_fallback(output, fixture, jar):
+    journal, full = prepare_case(output, fixture, jar, journal_fragment=True)
+    for directory in (journal, full):
+        actor = directory / "CellActor.cpp"
+        original = actor.read_text()
+        anchor = "if ((_ref_requested>0)) {"
+        if original.count(anchor) != 1:
+            raise ValueError("Missing or ambiguous generated conditional handler")
+        actor.write_text(original.replace(anchor, "if (_ref_requested == 0) _ref_x = 41; " + anchor))
+
+    def initial_successors(directory, use_por):
+        _, rows, _ = run(directory, use_por)
+        _, _, edges = parse_graph(directory)
+        count = sum(edge.get("source") == "1_0" for edge in edges)
+        return rows["1_0"], count
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        full_result = pool.submit(initial_successors, full, False)
+        journal_result = pool.submit(initial_successors, journal, True)
+        full_row, full_count = full_result.result()
+        journal_row, journal_count = journal_result.result()
+
+    log = (journal / "errors.log").read_text()
+    if "POR_INACTIVE_REJECT state=1 " not in log or journal_row["decision"] != "fallback":
+        raise ValueError(("Effectful trial did not fall back", log))
+    if ("POR_COMMIT 1_0 " in log or full_row["fallback"] != journal_row["fallback"]
+            or full_count != journal_count):
+        raise ValueError(("Rejected trial changed the initial expansion", full_count, journal_count))
+    print("effectful inactive trial rejected before publication; initial expansion matches full search", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -237,6 +268,8 @@ def main():
     output.mkdir()
     os.environ.update(ARIA_PRUNE="1", ARIA_EXPORT="1")
     fixture = (ROOT / "tests/fixtures/ConditionalLocalSvi.rebeca").read_text()
+    if args.journal_fragment:
+        check_inactive_trial_fallback(output / "effectful-inactive", fixture, args.rmc_jar.resolve())
     for name, model in {"local": fixture, "scalars": scalar_expression_variant(fixture)}.items():
         journal, full = prepare_case(output / name, model, args.rmc_jar.resolve(), journal_fragment=args.journal_fragment)
         with ThreadPoolExecutor(max_workers=2) as pool:

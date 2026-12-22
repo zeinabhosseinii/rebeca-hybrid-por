@@ -5,7 +5,6 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -26,11 +25,14 @@ def instrument(path):
                      << " actor=" << rebecs[r]->getName() << " slots=";
                 for (int position : candidate.alternatives) cerr << position << ",";
                 cerr << endl;''')
-    pattern = r"nonDetTrans = executeRebec\(r\);"
-    assert len(re.findall(pattern, code)) == 2
-    code = re.sub(pattern, '''cerr << "EXP_STEP state=" << current.state->stateID
+    # Record successful executions after the candidate's boundary check, so a
+    # rejected inactive trial cannot consume an edge from the exported graph.
+    restore = ("unmarshalRebecs(current.state->rebsIndex, "
+               "current.state->shiftTimes[current.stateActiveBundleNumber].shift);")
+    assert code.count(restore) == 2
+    code = code.replace(restore, '''cerr << "EXP_STEP state=" << current.state->stateID
                         << " actor=" << rebecs[r]->getName() << " slot=" << alternativesCounter << endl;
-                    nonDetTrans = executeRebec(r);''', code)
+                    ''' + restore)
     path.write_text(code)
 
 

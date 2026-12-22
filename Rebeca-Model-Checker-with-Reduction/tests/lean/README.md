@@ -1465,3 +1465,23 @@ rewrite. The model takes leaf evaluation, guard evaluation, and
 dispatch schedules as inputs. Universal correspondence of those
 inputs to the rest of Java/C++ and validity of all online candidate
 rules remain open.
+
+### Native checks for inactive trials
+
+Before a partial false-guard dispatch is interned, the journal compares
+the successful C++ result with the expected packed configuration after
+removing the promoted frame. The comparison covers every actor,
+including fields, pending message IDs, sender IDs and payload bytes.
+The ordinary journal boundary checks the zero-time bundles. A
+deterministic trial with different bytes is discarded before creating
+an edge, the saved state is restored, and this source is fully expanded.
+An unexpected replay cursor result reports a boundary failure.
+
+`JournalInactiveTrial.lean` proves exactness of equal native actor
+buffers under the layout contract and gives the isolated-queue error
+preservation theorem for policies with matching outcomes at every
+omitted prefix. The production check directly covers the current
+trial. Universal coverage of the omitted prefixes still depends on
+the typed handler and dependency analyses. The mutation test inserts
+a write in the generated inactive handler and checks equality of the
+initial fallback expansion against unreduced exploration.
