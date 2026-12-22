@@ -176,6 +176,31 @@ theorem allEnabledFramesDispatched :
 
 theorem eachDecisionChecked : check vertices full extended rank view decision = true := by decide
 
+theorem nativeChoicesMatch :
+    nativeCommits.all (matchesDecision vertices decision) = true := by decide
+
+theorem eachRecordedDecisionValid (row : Row) (recordedRow : row ∈ nativeCommits)
+    (bad : Nat → Prop) :
+    AriaPorActionSets.PersistentSet (step full) (fun s => bad (view s))
+      row.source (fun a => a ∈ row.chosen) ∧
+    (∀ {{s a t}}, AriaPorActionSets.AvoidsSet (step full) (fun c => c ∈ row.chosen) row.source s →
+      a ∈ row.chosen → step full s a t → view s = view t) ∧
+    (∀ {{a t}}, a ∈ row.chosen → step full row.source a t →
+      step online row.source a t ∧ rank t < rank row.source) := by
+  obtain ⟨persistent, invisible, retained⟩ :=
+    checked_native_commit_obligations eachDecisionChecked nativeChoicesMatch recordedRow bad
+  have sources : nativeCommits.all (fun r => decide (r.source ∈ seen)) = true := by decide
+  have explored := of_decide_eq_true (List.all_eq_true.mp sources row recordedRow)
+  refine ⟨persistent, invisible, ?_⟩
+  intro a t selected edge
+  obtain ⟨kept, decreases⟩ := retained selected edge
+  simp only [extended, completeOutside, step, List.mem_append, List.mem_filter,
+    decide_eq_true_eq] at kept
+  exact ⟨kept.resolve_right (fun extra => extra.2 explored), decreases⟩
+
+example : (nativeCommits.map (fun row => {{ row with chosen := [] }})).all
+    (matchesDecision vertices decision) = false := by decide
+
 theorem observationsPreserved (bad : Nat → Prop) :
     (∃ t, Path (Erase (step full)) {initial} t ∧ bad (view t)) ↔
     (∃ t, Path (Erase (step online)) {initial} t ∧ bad (view t)) := by
@@ -194,6 +219,7 @@ theorem observationsPreserved (bad : Nat → Prop) :
     simp only [extended, completion_keeps_paths full online seen closed (by decide : {initial} ∈ seen)])
 
 #print axioms allEnabledFramesDispatched
+#print axioms eachRecordedDecisionValid
 #print axioms observationsPreserved
 """)
 

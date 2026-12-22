@@ -24,6 +24,32 @@ example : publish { proposal with seen := [live 0, live 1, live 3] } = some comp
 example : publish { proposal with edges := proposal.edges.dropLast } = some complete := by decide
 example : selectVerified 0 allStates commuting complete.dropLast (fun _ => 0) proposal = none := by decide
 
+-- A log row can have no targets yet still claim a spurious reduction source.
+-- The old transcript check alone did not rule that out.
+def spuriousSource : Proposal :=
+  { proposal with
+      seen := proposal.seen ++ [live 100]
+      decision := fun s => if s = live 100 then .reduced [1] [s] else proposal.decision s
+      commits := proposal.commits ++ [⟨live 100, [1], []⟩] }
+
+example :
+    AriaOnlineCommitCertificate.checkTranscript spuriousSource.commits spuriousSource.edges
+      spuriousSource.choices spuriousSource.rank = true := by decide
+
+example : publish spuriousSource = some complete := by decide
+
+-- A genuine observation change requires full search even if the steps commute.
+example : selectVerified 0 allStates commuting complete id proposal = some complete := by decide
+
+-- A genuine dependency also requires full search even with constant observations.
+def nonCommuting : Expansion Nat
+  | 2 => [(1, .advance 2)]
+  | s => commuting s
+
+example :
+    selectVerified 0 allStates nonCommuting (edgesOf allStates nonCommuting) (fun _ => 0) proposal =
+      some (edgesOf allStates nonCommuting) := by decide
+
 example (bad : Nat → Prop) :
     (∃ t, Path (Erase (graph commuting)) (.live 0) t ∧ bad (view (fun _ => 0) (encode t))) ↔
      ∃ t, Path (Erase (step proposal.edges)) (live 0) t ∧ bad (view (fun _ => 0) t) :=

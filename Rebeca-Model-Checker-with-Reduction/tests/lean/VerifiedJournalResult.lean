@@ -27,6 +27,7 @@ def checkProposal (initial : Nat) (states : List Nat) (reference : Expansion Nat
     (full : List Edge) (observe : Nat → Nat) (p : Proposal) : Bool :=
   checkCompleted initial p.edges p.seen observe (fun _ => false) &&
     p.edges.all (fun edge => decide (edge.1 ∈ p.seen)) &&
+    p.seen.all (fun source => decide (source ∈ auditVertices states)) &&
     checkTranscript p.commits p.edges p.choices p.rank &&
     checkAudit initial states reference full (completeOutside full p.edges p.seen)
       p.rank observe p.atVisited p.ceiling
@@ -46,7 +47,7 @@ theorem accepted_proposal_exact
     (∃ t, Path (Erase (graph reference)) (.live initial) t ∧ bad (view observe (encode t))) ↔
       ∃ t, Path (Erase (step p.edges)) (live initial) t ∧ bad (view observe t) := by
   simp only [checkProposal, Bool.and_eq_true] at accepted
-  obtain ⟨⟨⟨finished, sources⟩, _⟩, policy⟩ := accepted
+  obtain ⟨⟨⟨⟨finished, sources⟩, _⟩, _⟩, policy⟩ := accepted
   have reached := (accepted_audit_preserves_observations policy bad).2
   simp only [checkCompleted, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at finished
   have paths (t : Nat) :
@@ -83,6 +84,57 @@ theorem verified_result_exact
     · cases accepted
       exact (accepted_audit_preserves_observations fullOK bad).2
   · contradiction
+
+/-- The selected actions in each accepted commit satisfy the persistence
+    and visibility conditions against the independently enumerated reference.
+    Coverage concerns the online edges themselves, including at the boundary
+    where full rows are used for states outside the online exploration. -/
+theorem accepted_proposal_commit_valid
+    (accepted : checkProposal initial states reference full observe p = true)
+    {row : Row} (recordedRow : row ∈ p.commits) (bad : Nat → Prop) :
+    let referenceEdges := edgesOf states reference
+    AriaPorActionSets.PersistentSet (step referenceEdges) (fun s => bad (view observe s))
+      row.source (fun a => a ∈ row.chosen) ∧
+    (∀ {s a t}, AriaPorActionSets.AvoidsSet (step referenceEdges) (fun c => c ∈ row.chosen)
+      row.source s → a ∈ row.chosen → step referenceEdges s a t → view observe s = view observe t) ∧
+    (∀ {a t}, a ∈ row.chosen → step referenceEdges row.source a t →
+      step p.edges row.source a t ∧ p.rank t < p.rank row.source) := by
+  simp only [checkProposal, Bool.and_eq_true] at accepted
+  obtain ⟨⟨⟨_, seenListed⟩, transcript⟩, audit⟩ := accepted
+  simp only [checkTranscript, Bool.and_eq_true, decide_eq_true_eq] at transcript
+  simp only [checkAudit, Bool.and_eq_true, decide_eq_true_eq] at audit
+  obtain ⟨⟨⟨⟨_, exactFull⟩, _⟩, _⟩, policy⟩ := audit
+  have rowChoice : ∀ r ∈ p.commits, ∃ avoiding,
+      r.source ∈ p.seen ∧ p.atVisited r.source = .reduced r.chosen avoiding := by
+    intro r recorded
+    have listed : (r.source, r.chosen) ∈ p.choices :=
+      transcript.1.1.1 ▸ List.mem_map.mpr ⟨r, recorded, rfl⟩
+    obtain ⟨s, visited, selected⟩ := List.mem_filterMap.mp listed
+    cases mode : p.decision s with
+    | full => simp [mode] at selected
+    | reduced chosen avoiding =>
+      simp only [mode, Option.some.injEq, Prod.mk.injEq] at selected
+      obtain ⟨origin, chosenEq⟩ := selected
+      subst s
+      subst chosen
+      exact ⟨avoiding, visited, by simp [Proposal.atVisited, visited, mode]⟩
+  have aligned : p.commits.all (matchesDecision (auditVertices states) p.atVisited) = true := by
+    apply List.all_eq_true.mpr
+    intro r recorded
+    obtain ⟨_, visited, mode⟩ := rowChoice r recorded
+    have listed := of_decide_eq_true (List.all_eq_true.mp seenListed r.source visited)
+    simp [matchesDecision, mode, listed]
+  obtain ⟨persistent, invisible, retained⟩ :=
+    checked_native_commit_obligations policy aligned recordedRow bad
+  obtain ⟨_, visited, _⟩ := rowChoice row recordedRow
+  subst full
+  refine ⟨persistent, invisible, ?_⟩
+  intro a t selected edge
+  obtain ⟨kept, decreases⟩ := retained selected edge
+  simp only [completeOutside, step, List.mem_append, List.mem_filter, decide_eq_true_eq] at kept
+  exact ⟨kept.resolve_right (fun extra => extra.2 visited), decreases⟩
+
+#print axioms accepted_proposal_commit_valid
 
 /-- Check modeled native expansion, while stating the result in terms of
     the unrestricted reference handler relation. -/

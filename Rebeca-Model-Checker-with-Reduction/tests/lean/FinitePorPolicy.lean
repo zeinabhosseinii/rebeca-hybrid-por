@@ -102,6 +102,33 @@ theorem checked_avoid_cert {edges : List Edge} {view : Nat → Nat} {bad : Nat �
     simp only [selected, if_true, beq_iff_eq] at same
     simpa [← same] using error
 
+/-- The selected actions remain enabled and commute backwards along omitted
+    work; each selected edge preserves the observation at every such state. -/
+theorem checked_decision_obligations {vertices : List Nat} {edges reduced : List Edge}
+    {rank view : Nat → Nat} {decision : Nat → Decision} {source : Nat}
+    {chosen avoiding : List Nat}
+    (passed : check vertices edges reduced rank view decision = true)
+    (listed : source ∈ vertices) (mode : decision source = .reduced chosen avoiding)
+    (bad : Nat → Prop) :
+    PersistentSet (step edges) (fun s => bad (view s)) source (fun a => a ∈ chosen) ∧
+    (∀ {s a t}, AvoidsSet (step edges) (fun c => c ∈ chosen) source s →
+      a ∈ chosen → step edges s a t → view s = view t) ∧
+    (∀ {a t}, a ∈ chosen → step edges source a t →
+      step reduced source a t ∧ rank t < rank source) := by
+  simp only [check, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at passed
+  have row := passed.2 source listed
+  rw [mode] at row
+  simp only [checkDecision, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at row
+  refine ⟨checked_avoid_cert row.1.1 row.1.2, ?_, ?_⟩
+  · intro s a t path selected step
+    have facts := row.1.2 s (avoids_stays_inside row.1.1 row.1.2 path)
+    simp only [checkAvoid, Bool.and_eq_true, List.all_eq_true] at facts
+    have same := facts.2 (s, a, t) (outgoing_exact.mpr step)
+    simpa only [selected, if_true, beq_iff_eq] using same
+  · intro a t selected step
+    have retained := row.2 (source, a, t) (outgoing_exact.mpr step)
+    simpa only [selected, if_true, decide_eq_true_eq] using retained
+
 def boundedRank (rank : Nat → Nat) (ceiling : Nat) (s : Nat) : Nat := min ceiling (rank s)
 
 def checked_policy {vertices : List Nat} {edges reduced : List Edge}

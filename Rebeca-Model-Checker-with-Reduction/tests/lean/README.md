@@ -1313,6 +1313,11 @@ fixed one-dimensional primitive arrays, local declarations, assignment,
 conditionals, while loops, nondeterministic literal choices, and sends.
 It permits scalar/reference casts and checks supported operators and
 annotations on the typed AST. Inline assertions take one expression.
+Assignments and int updates are standalone statements. A literal choice
+may be the complete right-hand side of an assignment or initializer.
+Nested effects and choice-cursor updates in guards, indices and send
+arguments are rejected at admission, including forms whose evaluation
+order is unspecified in generated C++.
 Inheritance, synchronous methods, features, records, timed clauses,
 trace generation and symmetry are outside this admission mode.
 
@@ -1376,7 +1381,12 @@ for two runs in the fragment:
 python3 tests/certify_native_por_policy.py --journal-fragment --output /path/to/commit-log
 ```
 
-The remaining refinement still concerns Java handler lowering and C++
-implementation semantics for all inputs. Acyclicity is the cycle
-proviso, while justifying the underlying independence and visibility
-checks for every online choice needs a separate proof.
+For each recorded row that passes this independent audit, Lean checks
+that the native choice matches the checked row. The theorem covers
+enabledness, backward commutation and preservation of the observation
+along every prefix omitting the selected actions. It also checks that
+the actual retained graph includes every selected successor at the
+committed source. This audit uses the fully explored graph of the tested
+model. It does not establish that the C++ scheduler always produces valid
+choices or that native graph capture agrees with the reference semantics
+for every admitted Java AST.

@@ -14,7 +14,7 @@ final class JournalFragment {
     private static final Set<String> TIMERS = Set.of("now", "currentMessageArrival",
             "currentMessageDeadline", "currentMessageWaitingTime");
     private static final Set<String> BINARY = Set.of(
-            "=", "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||");
+            "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||");
 
     private final Set<String> actors;
 
@@ -90,7 +90,7 @@ final class JournalFragment {
             if (initializer == null) continue;
             require(initializer.getClass() == OrdinaryVariableInitializer.class,
                     "unsupported variable initializer");
-            expression(((OrdinaryVariableInitializer) initializer).getValue());
+            valueOrChoice(((OrdinaryVariableInitializer) initializer).getValue());
         }
     }
 
@@ -109,12 +109,69 @@ final class JournalFragment {
             expression(loop.getCondition());
             statement(loop.getStatement());
         } else if (node instanceof Expression expression) {
-            expression(expression);
+            effect(expression);
         } else {
             require(false, "unsupported statement " + node.getClass().getSimpleName());
         }
     }
 
+    private void effect(Expression node) {
+        if (node.getClass() == BinaryExpression.class && "=".equals(((BinaryExpression) node).getOperator())) {
+            var assignment = (BinaryExpression) node;
+            expression(assignment.getLeft());
+            valueOrChoice(assignment.getRight());
+        } else if (node.getClass() == PlusSubExpression.class) {
+            var update = (PlusSubExpression) node;
+            validateUpdate(update.getValue(), update.getOperator());
+        } else if (node.getClass() == UnaryExpression.class
+                && Set.of("++", "--").contains(((UnaryExpression) node).getOperator())) {
+            var update = (UnaryExpression) node;
+            validateUpdate(update.getExpression(), update.getOperator());
+        } else if (node.getClass() == DotPrimary.class) {
+            var member = (DotPrimary) node;
+            require(member.getRight().getClass() == TermPrimary.class
+                    && CoreRebecaLabelUtility.MSGSRV.equals(((TermPrimary) member.getRight()).getLabel()),
+                    "only message sends may use actor member access");
+            expression(member.getLeft());
+            call((TermPrimary) member.getRight());
+        } else if (node.getClass() == TermPrimary.class
+                && ((TermPrimary) node).getParentSuffixPrimary() != null) {
+            call((TermPrimary) node);
+        } else {
+            expression(node);
+        }
+    }
+
+    private void validateUpdate(Expression operand, String operator) {
+        var type = TypesAnalysisUtilities.expressionValueType(operand);
+        require(Set.of("++", "--").contains(operator)
+                && type != null && "int".equals(type.getTypeName()), "only int updates");
+        expression(operand);
+    }
+
+    private void call(TermPrimary term) {
+        var suffix = term.getParentSuffixPrimary();
+        require(suffix != null && PropertyObservationMetadata.untimed(suffix), "timed message " + term.getName());
+        require(CoreRebecaLabelUtility.MSGSRV.equals(term.getLabel())
+                || ("assertion".equals(term.getName()) && suffix.getArguments().size() == 1
+                    && CoreRebecaLabelUtility.BUILT_IN_METHOD.equals(term.getLabel())),
+                "unsupported call " + term.getName());
+        require(term.getIndices().isEmpty(), "indexed call");
+        suffix.getArguments().forEach(this::expression);
+    }
+
+    private void valueOrChoice(Expression node) {
+        if (node.getClass() == NonDetExpression.class) {
+            var choices = ((NonDetExpression) node).getChoices();
+            require(!choices.isEmpty() && choices.stream().allMatch(e -> e.getClass() == Literal.class),
+                    "choices must have literal alternatives");
+            choices.forEach(this::expression);
+        } else {
+            expression(node);
+        }
+    }
+
+    // Value operands have no writes, sends, or choice-cursor updates.
     private void expression(Expression node) {
         var kind = node.getClass();
         if (kind == Literal.class) {
@@ -123,21 +180,7 @@ final class JournalFragment {
             var term = (TermPrimary) node;
             require(!TIMERS.contains(term.getName()), "clock observation " + term.getName());
             term.getIndices().forEach(this::expression);
-            if (term.getParentSuffixPrimary() == null) return;
-            var suffix = term.getParentSuffixPrimary();
-            require(PropertyObservationMetadata.untimed(suffix), "timed message " + term.getName());
-            require(CoreRebecaLabelUtility.MSGSRV.equals(term.getLabel())
-                    || ("assertion".equals(term.getName()) && suffix.getArguments().size() == 1
-                        && CoreRebecaLabelUtility.BUILT_IN_METHOD.equals(term.getLabel())),
-                    "unsupported call " + term.getName());
-            suffix.getArguments().forEach(this::expression);
-        } else if (kind == DotPrimary.class) {
-            var member = (DotPrimary) node;
-            require(member.getRight().getClass() == TermPrimary.class
-                    && CoreRebecaLabelUtility.MSGSRV.equals(((TermPrimary) member.getRight()).getLabel()),
-                    "only message sends may use actor member access");
-            expression(member.getLeft());
-            expression(member.getRight());
+            require(term.getParentSuffixPrimary() == null, "call inside a value expression");
         } else if (kind == BinaryExpression.class) {
             var binary = (BinaryExpression) node;
             require(BINARY.contains(binary.getOperator()), "unsupported operator " + binary.getOperator());
@@ -145,24 +188,14 @@ final class JournalFragment {
             expression(binary.getRight());
         } else if (kind == UnaryExpression.class) {
             var unary = (UnaryExpression) node;
-            require(Set.of("!", "-", "+", "++", "--").contains(unary.getOperator()), "unsupported unary operator");
+            require(Set.of("!", "-", "+").contains(unary.getOperator()),
+                    "unsupported unary operator in a value expression " + unary.getOperator());
             expression(unary.getExpression());
-        } else if (kind == PlusSubExpression.class) {
-            var update = (PlusSubExpression) node;
-            var baseType = TypesAnalysisUtilities.expressionValueType(update.getValue());
-            require(Set.of("++", "--").contains(update.getOperator())
-                    && "int".equals(baseType.getTypeName()), "only int postfix updates");
-            expression(update.getValue());
         } else if (kind == CastExpression.class) {
             type(node.getType());
             expression(((CastExpression) node).getExpression());
-        } else if (kind == NonDetExpression.class) {
-            var choices = ((NonDetExpression) node).getChoices();
-            require(!choices.isEmpty() && choices.stream().allMatch(e -> e.getClass() == Literal.class),
-                    "choices must have literal alternatives");
-            choices.forEach(this::expression);
         } else {
-            require(false, "unsupported expression " + kind.getSimpleName());
+            require(false, "unsupported value expression " + kind.getSimpleName());
         }
     }
 

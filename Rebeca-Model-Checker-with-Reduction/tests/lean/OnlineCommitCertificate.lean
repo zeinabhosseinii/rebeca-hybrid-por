@@ -48,6 +48,36 @@ theorem checked_partial_acyclic
   intro s t edge back
   exact Nat.not_le_of_gt (decreases s t edge) (nonIncreasing back)
 
+def matchesDecision (vertices : List Nat) (decision : Nat → Decision) (row : Row) : Bool :=
+  decide (row.source ∈ vertices) &&
+    match decision row.source with
+    | .full => false
+    | .reduced chosen _ => chosen == row.chosen
+
+/-- Connect the exact recorded choice to the checked row. Visibility and
+    commutation quantify over all prefixes that avoid the recorded choice. -/
+theorem checked_native_commit_obligations {vertices : List Nat} {full retained : List Edge}
+    {rank observe : Nat → Nat} {decision : Nat → Decision} {rows : List Row}
+    (passed : check vertices full retained rank observe decision = true)
+    (aligned : rows.all (matchesDecision vertices decision) = true)
+    {row : Row} (recordedRow : row ∈ rows) (bad : Nat → Prop) :
+    AriaPorActionSets.PersistentSet (step full) (fun s => bad (observe s))
+      row.source (fun a => a ∈ row.chosen) ∧
+    (∀ {s a t}, AriaPorActionSets.AvoidsSet (step full) (fun c => c ∈ row.chosen) row.source s →
+      a ∈ row.chosen → step full s a t → observe s = observe t) ∧
+    (∀ {a t}, a ∈ row.chosen → step full row.source a t →
+      step retained row.source a t ∧ rank t < rank row.source) := by
+  have matched := List.all_eq_true.mp aligned row recordedRow
+  simp only [matchesDecision, Bool.and_eq_true, decide_eq_true_eq] at matched
+  cases mode : decision row.source with
+  | full =>
+    simp [mode] at matched
+  | reduced chosen avoiding =>
+    have same : chosen = row.chosen := by simpa [mode] using matched.2
+    subst chosen
+    exact checked_decision_obligations passed matched.1 mode bad
+
+#print axioms checked_native_commit_obligations
 #print axioms checked_partial_acyclic
 
 end AriaOnlineCommitCertificate

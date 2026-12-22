@@ -163,7 +163,11 @@ def main():
     rejected(jar, output, "clock", "int value = now;", "clock observation")
     rejected(jar, output, "float", "float value = 1.0;", "unsupported type float")
     rejected(jar, output, "tts", "self.run();", "requires Rebeca 2.3 FTTS", "--tts")
-    print(f"{len(models)} admitted models and six rejection cases")
+    rejected(jar, output, "unsequenced_updates",
+             "int x = 0; assertion(x++ == x++);", "unsupported value expression PlusSubExpression")
+    rejected(jar, output, "nested_choice",
+             "int x = 0; assertion(x == ?(0, 1));", "unsupported value expression NonDetExpression")
+    print(f"{len(models)} admitted models and eight rejection cases")
     check_indexed_arithmetic(jar, output)
     check_native_time_boundary(jar, output)
     check_native_cycle_gate(jar, output)

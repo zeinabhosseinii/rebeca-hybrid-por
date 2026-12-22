@@ -56,12 +56,12 @@ theorem encode_injective {a b : Vertex Nat} (same : encode a = encode b) : a = b
     omega
   · exact congrArg Vertex.observed (fault_injective.mp same)
 
-private def vertices (states : List Nat) : List Nat :=
+def auditVertices (states : List Nat) : List Nat :=
   states.map live ++ (List.range 9).map (fun code => 2 * code + 1)
 
 private theorem listed_live {states : List Nat} {s : Nat} :
-    live s ∈ vertices states ↔ s ∈ states := by
-  simp only [vertices, List.mem_append, List.mem_map, live]
+    live s ∈ auditVertices states ↔ s ∈ states := by
+  simp only [auditVertices, List.mem_append, List.mem_map, live]
   constructor
   · rintro (⟨t, member, same⟩ | ⟨code, _, same⟩)
     · have h : t = s := by omega
@@ -99,7 +99,7 @@ private theorem reflect_edge
   | fault f => exact ⟨.observed f, member, finish⟩
 
 private theorem paths_encode
-    (closed : ∀ s a t, step (edgesOf states reference) s a t → t ∈ vertices states) :
+    (closed : ∀ s a t, step (edgesOf states reference) s a t → t ∈ auditVertices states) :
     ∀ {a b}, Path (Erase (graph reference)) a b → Covered states a →
       Path (Erase (step (edgesOf states reference))) (encode a) (encode b) := by
   intro a b run
@@ -133,9 +133,9 @@ def checkAudit (initial : Nat) (states : List Nat) (reference : Expansion Nat) (
     (rank observe : Nat → Nat) (decision : Nat → Decision) (ceiling : Nat) : Bool :=
   decide (initial ∈ states) &&
     decide (full = edgesOf states reference) &&
-    full.all (fun edge => decide (edge.2.2 ∈ vertices states)) &&
-    (vertices states).all (fun id => decide (rank id ≤ ceiling)) &&
-    check (vertices states) full kept rank (view observe) decision
+    full.all (fun edge => decide (edge.2.2 ∈ auditVertices states)) &&
+    (auditVertices states).all (fun id => decide (rank id ≤ ceiling)) &&
+    check (auditVertices states) full kept rank (view observe) decision
 
 /-- Acceptance preserves observations of the reference transition system itself.
     No pre-enumerated list of reachable reference states is assumed adequate. -/
