@@ -74,8 +74,9 @@ def check_native_time_boundary(jar, output):
     source = output / "TimeBoundary.rebeca"
     source.write_text("""
 reactiveclass Probe(2) {
-    Probe() { self.run(); }
-    msgsrv run() {}
+    statevars { int value; }
+    Probe() { value = 17; self.run(23); }
+    msgsrv run(int argument) { assertion(value == 17 && argument == 23); }
 }
 main { Probe probe():(); }
 """)
@@ -88,6 +89,12 @@ main { Probe probe():(); }
         ("bad-queue-gap", "AbstractTimedActor.cpp", "_ref_now = frame.now + shiftTime;",
          "_ref_now = frame.now + shiftTime; if (messageQueue[0]) {"
          " messageQueue[1] = messageQueue[0]; messageQueue[0] = 0; }",
+         "journal boundary mismatch"),
+        ("bad-restored-field", "ProbeActor.cpp", "unmarshalVariablesFromArray( & array[index]);",
+         "unmarshalVariablesFromArray( & array[index]); _ref_value = 18;",
+         "journal boundary mismatch"),
+        ("bad-restored-payload", "ProbeActor.cpp", "unmarshalVariablesFromArray( & array[index]);",
+         "unmarshalVariablesFromArray( & array[index]); paramQueue[0][0] ^= 1;",
          "journal boundary mismatch"),
     )
     for name, file, old, new, expected in cases:
@@ -105,6 +112,29 @@ main { Probe probe():(); }
         if result["result"] != expected:
             raise ValueError((name, result, expected))
         print(name, result["result"], flush=True)
+
+
+def check_native_cycle_gate(jar, output):
+    source = output / "CycleBoundary.rebeca"
+    source.write_text("""
+reactiveclass Loop(3) {
+    Loop() { self.spin(); }
+    msgsrv spin() { self.spin(); }
+}
+main { Loop left():(); Loop right():(); }
+""")
+    directory = output / "cycle-boundary"
+    generated = generate(jar, source, directory, "--aria")
+    if generated.returncode or not (directory / "TimedModelChecker.cpp").exists():
+        raise ValueError(generated.stdout)
+    result = compile_run(directory, ["-DPOR_DIAGNOSTICS", "-fsanitize=undefined",
+                                     "-fno-sanitize-recover=all"])
+    log = (directory / "errors.log").read_text()
+    if result["result"] != "satisfied" or "POR_JOURNAL_CYCLE_REJECT state=1 target=1" not in log:
+        raise ValueError((result, log))
+    if "POR_COMMIT 1_0 " in log or "POR_FULL state=1" not in log:
+        raise ValueError(("self-loop trial must fall back to complete expansion", log))
+    print("cycle-boundary rejected partial self-loop", flush=True)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -136,6 +166,7 @@ def main():
     print(f"{len(models)} admitted models and six rejection cases")
     check_indexed_arithmetic(jar, output)
     check_native_time_boundary(jar, output)
+    check_native_cycle_gate(jar, output)
 
 
 if __name__ == "__main__":

@@ -1350,3 +1350,33 @@ and validity of arbitrary online POR decisions are separate obligations.
 The native regression includes an ordinary deadlock and deliberately
 incorrect send and restore timestamps and an invalid queue gap to exercise
 the generated checks.
+
+### Restored snapshots and partial-cycle checks
+
+In the journal fragment the generated checker re-encodes a restored
+actor and compares the whole canonical buffer against the saved buffer.
+This checks the message IDs, sender IDs, payloads and field bytes
+together. It catches silent changes to bytes that still have the right
+width. A byte mismatch reports a journal boundary error.
+
+Before committing any partial expansion in the fragment, the runtime
+checks whether any retained successor can reach the current state in
+the graph of earlier partial commits. A failed check falls back to
+full expansion. The fragment enforces a single unshifted time bundle,
+so this graph uses the interned state as its vertex identity.
+
+`JournalRestoreProof.lean` proves exact restoration for the packed
+layout model by injectivity, then passes the restored data to the
+handler correspondence theorem. It also proves the incremental
+acyclicity rule for a checked closed set of visited successors. The
+finite instrumentation checks actual committed edges and decisions
+for two runs in the fragment:
+
+```sh
+python3 tests/certify_native_por_policy.py --journal-fragment --output /path/to/commit-log
+```
+
+The remaining refinement still concerns Java handler lowering and C++
+implementation semantics for all inputs. Acyclicity is the cycle
+proviso, while justifying the underlying independence and visibility
+checks for every online choice needs a separate proof.

@@ -99,6 +99,13 @@
 			analysisOutputStream << "]" << endl;
 		#[[#endif]]#
 		unmarshalActorFromArray(currentValues);
+        #ifdef ARIA_JOURNAL_FRAGMENT
+        // Compare canonical bytes without calling the hash table insertion path.
+        std::vector<byte> restored(ariaStorageLength(stateSize), 0);
+        marshalActorToArray(restored.data());
+        if (memcmp(currentValues, restored.data(), stateSize) != 0)
+            throw JournalBoundaryException("restored actor bytes differ from snapshot in --journal-fragment");
+        #endif
 	}
 	
 	long AbstractActor::storeLocalState(byte* currentValues) {

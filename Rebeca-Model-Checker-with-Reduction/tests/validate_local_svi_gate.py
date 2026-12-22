@@ -19,7 +19,7 @@ def run_tool(command, directory, log_name):
         )
 
 
-def prepare_case(case, program, rmc):
+def prepare_case(case, program, rmc, *, journal_fragment=False):
     case.mkdir()
     model = case / "ConditionalLocalSvi.rebeca"
     model.write_text(program)
@@ -31,6 +31,7 @@ def prepare_case(case, program, rmc):
     run_tool([
         "java", "-jar", rmc, "-s", model, "-e", "TIMED_REBECA", "-v", "2.3",
         "-o", journal, "--aria", "--aria-json", dependency,
+        *(["--journal-fragment"] if journal_fragment else []),
     ], case, "generate.log")
     full = case / "full"
     prepare_full_control(journal, full)

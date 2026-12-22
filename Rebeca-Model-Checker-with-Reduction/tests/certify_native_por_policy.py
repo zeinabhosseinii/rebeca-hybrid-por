@@ -204,13 +204,15 @@ def main():
     parser.add_argument("--module", choices=("FinitePorPolicy", "AriaProofs.FinitePorPolicy"),
                         default="FinitePorPolicy")
     parser.add_argument("--rmc-jar", type=Path, default=ROOT / "target/rmc-2.14.jar")
+    parser.add_argument("--journal-fragment", action="store_true",
+                        help="exercise the fragment runtime checks and cycle guard")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir()
     os.environ.update(ARIA_PRUNE="1", ARIA_EXPORT="1")
     fixture = (ROOT / "tests/fixtures/ConditionalLocalSvi.rebeca").read_text()
     for name, model in {"local": fixture, "scalars": scalar_expression_variant(fixture)}.items():
-        journal, full = prepare_case(output / name, model, args.rmc_jar.resolve())
+        journal, full = prepare_case(output / name, model, args.rmc_jar.resolve(), journal_fragment=args.journal_fragment)
         with ThreadPoolExecutor(max_workers=2) as pool:
             full_run = pool.submit(run, full, False)
             journal_run = pool.submit(run, journal, True)

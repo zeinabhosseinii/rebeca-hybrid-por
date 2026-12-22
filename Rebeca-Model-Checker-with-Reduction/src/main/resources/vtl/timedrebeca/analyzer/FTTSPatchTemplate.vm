@@ -30,7 +30,7 @@
     int bestPossibleSchedulingPriority() const;
     bool isPorCandidateFull(const PorCandidate& candidate, TIME_TYPE currentTime, int highestPriority);
     bool isPorSuccessorAllowed(bool candidateIsFull);
-#if($cycleBarriersAllowed && !$ariaPropertyFilterEnabled)
+#if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
     bool closesPartialCycle(TimedBFSState* successor) const;
     std::unordered_map<TimedBFSState*, std::vector<TimedBFSState*> > partialSuccessors;
 #end
@@ -522,7 +522,7 @@ bool TimedModelChecker::isPorCandidateFull(const PorCandidate& candidate, TIME_T
     return true;
 }
 
-#if($cycleBarriersAllowed && !$ariaPropertyFilterEnabled)
+#if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
 bool TimedModelChecker::closesPartialCycle(TimedBFSState* successor) const {
     // Only accepted partial expansions have outgoing edges in this graph.
     // A completed full expansion breaks any partial-only path through it.
@@ -542,6 +542,15 @@ bool TimedModelChecker::closesPartialCycle(TimedBFSState* successor) const {
 #end
 
 bool TimedModelChecker::isPorSuccessorAllowed(bool candidateIsFull) {
+#ifdef ARIA_JOURNAL_FRAGMENT
+    if (!candidateIsFull && closesPartialCycle(_porResultState)) {
+#ifdef POR_DIAGNOSTICS
+        cerr << "POR_JOURNAL_CYCLE_REJECT state=" << current.state->stateID
+             << " target=" << _porResultState->stateID << endl;
+#endif
+        return false;
+    }
+#endif
 #if($ariaPropertyFilterEnabled)
     // Every accepted partial edge must discover a fresh state: partial-only cycles are impossible.
     return candidateIsFull || (_porResult & NEW_STATE);
@@ -765,6 +774,8 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
         #ifdef ARIA_JOURNAL_FRAGMENT
         if (currentTime != 0)
             throw JournalBoundaryException("nonzero scheduler clock in --journal-fragment");
+        if (current.stateActiveBundleNumber != 0)
+            throw JournalBoundaryException("multiple time bundles in --journal-fragment");
         #endif
         current.state->openCount--;
 	    #ifdef DEBUG
@@ -867,8 +878,8 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                 std::vector<std::pair<long, int>> diagnosticTargets;
 #endif
                 bool provisoSatisfied = true;
-#if($cycleBarriersAllowed && !$ariaPropertyFilterEnabled)
-#ifndef POR_LEGACY_PROVISO
+#if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
+#[[#if defined(ARIA_JOURNAL_FRAGMENT) || !defined(POR_LEGACY_PROVISO)]]#
                 std::vector<TimedBFSState*> successors;
 #endif
 #end
@@ -904,8 +915,8 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                         currentTime = current.currentTime;
                         // All outcomes must satisfy the proviso, unless this is already
                         // the complete enabled set. Closed FULL barriers are explicit.
-#if($cycleBarriersAllowed && !$ariaPropertyFilterEnabled)
-#ifndef POR_LEGACY_PROVISO
+#if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
+#[[#if defined(ARIA_JOURNAL_FRAGMENT) || !defined(POR_LEGACY_PROVISO)]]#
                         if (!candidateIsFull) successors.push_back(_porResultState);
 #endif
 #end
@@ -934,11 +945,16 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                     } while (nonDetTrans > 0);
                 }
                 reductionApplied = provisoSatisfied;
-#if($cycleBarriersAllowed && !$ariaPropertyFilterEnabled)
-#ifndef POR_LEGACY_PROVISO
+#if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
+#[[#if defined(ARIA_JOURNAL_FRAGMENT) || !defined(POR_LEGACY_PROVISO)]]#
                 // Commit all retained outcomes together, after the entire trial passes.
-                if (reductionApplied && !candidateIsFull)
-                    partialSuccessors.emplace(current.state, std::move(successors));
+                if (reductionApplied && !candidateIsFull) {
+                    const bool inserted = partialSuccessors.emplace(current.state, std::move(successors)).second;
+                    #ifdef ARIA_JOURNAL_FRAGMENT
+                    if (!inserted)
+                        throw JournalBoundaryException("duplicate partial expansion in --journal-fragment");
+                    #endif
+                }
 #endif
 #end
                 if (reductionApplied && candidateIsFull) fullExpansion = true;
@@ -1101,6 +1117,10 @@ long TimedModelChecker::executeRebec(int rebecId) {
 	}
     #endif
     OpenBorderNode newState = storeRecentlyCreatedState(result, shift, current.state, current.stateActiveBundleNumber, rebecId);
+    #ifdef ARIA_JOURNAL_FRAGMENT
+    if (newState.stateActiveBundleNumber != 0 || shift != 0)
+        throw JournalBoundaryException("multiple time bundles or a shifted successor in --journal-fragment");
+    #endif
     #if ($fileGeneratorProperties.isReduction())
     _porResult = result;
     _porResultState = newState.state;
