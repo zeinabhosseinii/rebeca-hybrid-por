@@ -16,6 +16,12 @@ public final class AriaDependencyInput {
                              Map<String, Integer> instanceIndices,
                              Map<String, int[]> modelActions,
                              List<List<List<List<Boolean>>>> matrix) {
+        return apply(path, sourceHash, instanceTypes, instanceIndices, modelActions, matrix, false);
+    }
+
+    public static Imported apply(String path, String sourceHash, Map<String, String> instanceTypes,
+                          Map<String, Integer> instanceIndices, Map<String, int[]> modelActions,
+                          List<List<List<List<Boolean>>>> matrix, boolean retainAstDependencies) {
         try {
             JsonObject root = JsonParser.parseString(Files.readString(Path.of(path))).getAsJsonObject();
             int version = root.get("version").getAsInt();
@@ -83,6 +89,7 @@ public final class AriaDependencyInput {
             // Validate the complete table before mutating the caller's matrix.
             Map<String, Boolean> pairs = new HashMap<>();
             int conditional = 0;
+            int restoredAstDependencies = 0;
             Set<String> conditionalActions = new HashSet<>();
             for (JsonElement element : root.getAsJsonArray("actionDependencies")) {
                 JsonObject pair = element.getAsJsonObject();
@@ -93,6 +100,12 @@ public final class AriaDependencyInput {
                 boolean dependent = !cls.equals("INDEPENDENT");
                 require(actions.get(left)[0] != actions.get(right)[0] || dependent,
                         "Same-instance actions must retain dependency");
+                if (retainAstDependencies && !dependent) {
+                    int[] first = actions.get(left), second = actions.get(right);
+                    dependent = matrix.get(first[0]).get(first[1]).get(second[0]).get(second[1])
+                            || matrix.get(second[0]).get(second[1]).get(first[0]).get(first[1]);
+                    if (dependent) restoredAstDependencies++;
+                }
                 require(pairs.put(left + ":" + right, dependent) == null, "Duplicate pair");
                 if (cls.equals("COND")) {
                     conditional++;
@@ -124,6 +137,10 @@ public final class AriaDependencyInput {
             }
             System.out.println("ARIA-JSON: loaded " + actions.size() + " actions, " + pairs.size()
                     + " pairs; " + conditional + " conditional pairs retained as dependent");
+            if (retainAstDependencies) {
+                System.out.println("ARIA-JSON: retained " + restoredAstDependencies
+                        + " AST dependencies across imported independent pairs");
+            }
             List<Integer> actorOrder = null;
             if (hasActorPriorities) {
                 List<Integer> ordered = new ArrayList<>();

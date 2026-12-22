@@ -37,8 +37,10 @@ public final class AriaDependencyInputRegression {
         actions.put("b.omitted",new int[]{1,2}); // real model action, absent from export
         try {
             Files.writeString(json,data);
+            var instanceTypes = Map.of("a", "A", "b", "B");
+            var instanceIndices = Map.of("a", 0, "b", 1);
             var m=matrix();
-            AriaDependencyInput.apply(json.toString(),"same-source",Map.of("a","A","b","B"),actions,m);
+            AriaDependencyInput.apply(json.toString(),"same-source",instanceTypes,instanceIndices,actions,m);
             check(!m.get(0).get(1).get(1).get(1),"independent real pair");
             check(!m.get(1).get(1).get(0).get(1),"symmetric independent pair");
             check(m.get(0).get(1).get(1).get(2),"omitted real action must stay dependent");
@@ -46,13 +48,28 @@ public final class AriaDependencyInputRegression {
             check(!m.get(1).get(1).get(0).get(2),"nonexistent a message 2 must not block");
             check(!m.get(0).get(2).get(1).get(1),"nonexistent slot must clear symmetrically");
             check(m.get(0).get(1).get(0).get(1),"same actor dependency");
+            var journal = matrix();
+            // One direction is sufficient to block an imported independence claim.
+            journal.get(0).get(1).get(1).set(1, false);
+            AriaDependencyInput.apply(json.toString(), "same-source", instanceTypes, instanceIndices,
+                    actions, journal, true);
+            check(journal.get(0).get(1).get(1).get(1) && journal.get(1).get(1).get(0).get(1),
+                    "journal import must preserve either direction of an AST dependency");
+            check(!journal.get(0).get(2).get(1).get(1), "journal import clears nonexistent slots");
+
+            journal.get(0).get(1).get(1).set(1, false);
+            journal.get(1).get(1).get(0).set(1, false);
+            AriaDependencyInput.apply(json.toString(), "same-source", instanceTypes, instanceIndices,
+                    actions, journal, true);
+            check(!journal.get(0).get(1).get(1).get(1) && !journal.get(1).get(1).get(0).get(1),
+                    "journal import accepts independence agreed by both analyses");
             Files.writeString(json,data.replace("INDEPENDENT","COND"));
-            AriaDependencyInput.apply(json.toString(),"same-source",Map.of("a","A","b","B"),actions,m);
+            AriaDependencyInput.apply(json.toString(),"same-source",instanceTypes,instanceIndices,actions,m);
             check(m.get(0).get(1).get(1).get(1) && m.get(1).get(1).get(0).get(1),"COND must retain dependency");
             var before=m.toString();
             Files.writeString(json,data.replace("same-source","other-source"));
             boolean rejected=false;
-            try { AriaDependencyInput.apply(json.toString(),"same-source",Map.of("a","A","b","B"),actions,m); }
+            try { AriaDependencyInput.apply(json.toString(),"same-source",instanceTypes,instanceIndices,actions,m); }
             catch (IllegalArgumentException e) { rejected=true; }
             check(rejected && before.equals(m.toString()),"invalid source must reject before mutation");
         } finally { Files.deleteIfExists(json); }

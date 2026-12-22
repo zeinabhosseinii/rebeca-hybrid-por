@@ -2,9 +2,12 @@
 """Check the journal source boundary against all shipped journal benchmarks."""
 
 import argparse
+import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
+import xml.etree.ElementTree as ET
 
 from run_cycle_barriers import ROOT, compile_run
 
@@ -68,6 +71,81 @@ main {{ Probe probe():(); }}
         if result["result"] != "integer overflow":
             raise ValueError((name, result))
         print(name, result["result"], flush=True)
+
+
+def check_expression_fault_order(jar, output):
+    cases = (
+        ("target-before-value", "value[bad] = largest + 1;", "assertion failed", "Array index out of bound"),
+        ("comparison-left-first", "assertion((largest + 1) == value[bad]);", "integer overflow", None),
+        ("comparison-other-left-first", "assertion(value[bad] < (largest + 1));",
+         "assertion failed", "Array index out of bound"),
+        ("short-circuit", "assertion(!(false && value[bad] == largest));", "deadlock", None),
+    )
+    for name, body, expected, detail in cases:
+        source = output / f"{name}.rebeca"
+        source.write_text(f"""
+reactiveclass Probe(2) {{
+    statevars {{ int[1] value; int bad; int largest; }}
+    Probe() {{ bad = 1; largest = 2147483647; self.run(); }}
+    msgsrv run() {{ {body} }}
+}}
+main {{ Probe probe():(); }}
+""")
+        directory = output / name
+        generation = generate(jar, source, directory, "--aria")
+        if generation.returncode or not (directory / "ProbeActor.cpp").exists():
+            raise ValueError((name, generation.stdout))
+        result = compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+        message = ET.parse(directory / "report.xml").findtext("checked-property/message", "")
+        if result["result"] != expected or (detail is not None and detail not in message):
+            raise ValueError((name, result, message))
+        print(name, result["result"], flush=True)
+
+
+def check_json_cannot_hide_index_dependency(jar, output):
+    source = output / "IndexedDependency.rebeca"
+    source.write_text("""
+reactiveclass Reader(2) {
+    knownrebecs { Cell cell; }
+    Reader() { self.run(); }
+    msgsrv run() { cell.observe(); }
+}
+reactiveclass Writer(2) {
+    knownrebecs { Cell cell; }
+    Writer() { self.run(); }
+    msgsrv run() { cell.mutate(); }
+}
+reactiveclass Cell(4) {
+    statevars { int[2] data; int index; }
+    Cell() { data[0] = 0; data[1] = 1; index = 0; }
+    msgsrv observe() { int copied = (int) data[index]; assertion(copied == 0); }
+    msgsrv mutate() { index++; }
+}
+main { Reader reader(cell):(); Writer writer(cell):(); Cell cell():(); }
+""")
+    actions = [("reader", "run"), ("writer", "run"), ("cell", "observe"), ("cell", "mutate")]
+    dependency = output / "independent.json"
+    dependency.write_text(json.dumps({
+        "version": 2,
+        "sourceSha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "instances": [{"name": "reader", "class": "Reader"}, {"name": "writer", "class": "Writer"},
+                      {"name": "cell", "class": "Cell"}],
+        "actions": [{"id": number, "instance": actor, "messageServer": method}
+                    for number, (actor, method) in enumerate(actions)],
+        "actionDependencies": [
+            {"left": left, "right": right,
+             "class": "ALWAYS" if actions[left][0] == actions[right][0] else "INDEPENDENT"}
+            for left in range(len(actions)) for right in range(left, len(actions))],
+    }))
+    directory = output / "indexed-dependency"
+    generation = generate(jar, source, directory, "--aria", "--aria-json", str(dependency))
+    if generation.returncode or "retained 1 AST dependencies" not in generation.stdout:
+        raise ValueError(generation.stdout)
+    result = compile_run(directory, ["-DPOR_DIAGNOSTICS"])
+    log = (directory / "errors.log").read_text()
+    if result["result"] != "assertion failed" or "POR_BLOCK state=1 actor=reader msg=1 blocker=writer" not in log:
+        raise ValueError((result, log))
+    print("JSON independence rejected for reader/writer index dependency", flush=True)
 
 
 def check_native_time_boundary(jar, output):
@@ -169,6 +247,8 @@ def main():
              "int x = 0; assertion(x == ?(0, 1));", "unsupported value expression NonDetExpression")
     print(f"{len(models)} admitted models and eight rejection cases")
     check_indexed_arithmetic(jar, output)
+    check_expression_fault_order(jar, output)
+    check_json_cannot_hide_index_dependency(jar, output)
     check_native_time_boundary(jar, output)
     check_native_cycle_gate(jar, output)
 

@@ -524,10 +524,8 @@ public class ERDGSafetyAnalyzer {
 
     /**
      * Returns the set of dead state variables (written but never meaningfully read)
-     * for each reactive class.  A "meaningful read" is one that appears in a
-     * condition expression (if/while/for guard) or as an argument to a send
-     * statement — reads that appear only in self-update patterns (v++, v+=k) or
-     * on the RHS of an assignment to another dead var are not counted.
+     * for each reactive class. Reads and writes use the same conservative
+     * collector as the interference analysis.
      */
     public static Map<String, Set<String>> computeDeadVarsByClass(RebecaModel rebecaModel) {
         Map<String, Set<String>> result = new HashMap<>();
@@ -791,6 +789,13 @@ public class ERDGSafetyAnalyzer {
     public static PORSafetyAnalyzer.Result analyze(RebecaModel rebecaModel,
                                                     String jsonPath, String modelHash,
                                                     boolean allowStaticPriorities) {
+        return analyze(rebecaModel, jsonPath, modelHash, allowStaticPriorities, false);
+    }
+
+    public static PORSafetyAnalyzer.Result analyze(RebecaModel rebecaModel,
+                                                    String jsonPath, String modelHash,
+                                                    boolean allowStaticPriorities,
+                                                    boolean retainAstDependencies) {
 
         ModelIndex idx    = new ModelIndex(rebecaModel);
         SendGraph  g      = buildSendGraph(idx);
@@ -860,7 +865,7 @@ public class ERDGSafetyAnalyzer {
                 }
             }
             AriaDependencyInput.Imported imported = AriaDependencyInput.apply(jsonPath, modelHash,
-                    idx.instanceTypeName, idx.instanceIndex, actionIds, sdiTable);
+                    idx.instanceTypeName, idx.instanceIndex, actionIds, sdiTable, retainAstDependencies);
             dynamicCondGuards = NullaryQueueCertificate.emptyFalseBranches(rebecaModel,
                     imported.conditionalActions());
             if (allowStaticPriorities && imported.actorOrder() != null) {
@@ -1521,9 +1526,22 @@ public class ERDGSafetyAnalyzer {
             for (Statement s : ((BlockStatement) stmt).getStatements())
                 collectVarAccesses(s, stateVars, writes, reads);
         else if (stmt instanceof BinaryExpression && "=".equals(((BinaryExpression) stmt).getOperator())) {
-            // assignments are BinaryExpression with "=" operator
-            collectWrittenNames(((BinaryExpression) stmt).getLeft(), stateVars, writes);
-            collectReadNames(((BinaryExpression) stmt).getRight(), stateVars, reads);
+            var assignment = (BinaryExpression) stmt;
+            collectWrittenNames(assignment.getLeft(), stateVars, writes);
+            if (assignment.getLeft() instanceof TermPrimary term)
+                for (Expression index : term.getIndices()) collectReadNames(index, stateVars, reads);
+            collectReadNames(assignment.getRight(), stateVars, reads);
+        } else if (stmt instanceof PlusSubExpression update) {
+            collectWrittenNames(update.getValue(), stateVars, writes);
+            collectReadNames(update.getValue(), stateVars, reads);
+        } else if (stmt instanceof UnaryExpression update
+                && Set.of("++", "--").contains(update.getOperator())) {
+            collectWrittenNames(update.getExpression(), stateVars, writes);
+            collectReadNames(update.getExpression(), stateVars, reads);
+        } else if (stmt instanceof FieldDeclaration fields) {
+            for (var field : fields.getVariableDeclarators())
+                if (field.getVariableInitializer() instanceof OrdinaryVariableInitializer init)
+                    collectReadNames(init.getValue(), stateVars, reads);
         } else if (stmt instanceof ConditionalStatement) {
             ConditionalStatement cs = (ConditionalStatement) stmt;
             collectReadNames(cs.getCondition(), stateVars, reads);
@@ -1551,6 +1569,7 @@ public class ERDGSafetyAnalyzer {
         if (expr instanceof TermPrimary) {
             TermPrimary tp = (TermPrimary) expr;
             if (stateVars.contains(tp.getName())) reads.add(tp.getName());
+            for (Expression index : tp.getIndices()) collectReadNames(index, stateVars, reads);
             if (tp.getParentSuffixPrimary() != null)
                 for (Expression arg : tp.getParentSuffixPrimary().getArguments())
                     collectReadNames(arg, stateVars, reads);
@@ -1559,10 +1578,14 @@ public class ERDGSafetyAnalyzer {
             collectReadNames(((BinaryExpression) expr).getRight(), stateVars, reads);
         } else if (expr instanceof UnaryExpression)
             collectReadNames(((UnaryExpression) expr).getExpression(), stateVars, reads);
-        else if (expr instanceof DotPrimary) {
-            DotPrimary dp = (DotPrimary) expr;
-            if (!isReactiveClassType(dp.getLeft() != null ? dp.getLeft().getType() : null))
-                collectReadNames(dp.getLeft(), stateVars, reads);
+        else if (expr instanceof CastExpression cast)
+            collectReadNames(cast.getExpression(), stateVars, reads);
+        else if (expr instanceof DotPrimary dot) {
+            collectReadNames(dot.getLeft(), stateVars, reads);
+            // The right-hand term can contain send arguments evaluated by the caller.
+            if (dot.getRight() instanceof TermPrimary call && call.getParentSuffixPrimary() != null)
+                for (Expression arg : call.getParentSuffixPrimary().getArguments())
+                    collectReadNames(arg, stateVars, reads);
         }
     }
 

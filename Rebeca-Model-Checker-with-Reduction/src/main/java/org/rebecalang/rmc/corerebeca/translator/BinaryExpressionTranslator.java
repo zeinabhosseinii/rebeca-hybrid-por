@@ -1,7 +1,11 @@
 package org.rebecalang.rmc.corerebeca.translator;
 
+import java.util.Set;
+
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.BinaryExpression;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Expression;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Literal;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.TermPrimary;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Statement;
 import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
 import org.rebecalang.rmc.AbstractStatementTranslator;
@@ -16,6 +20,8 @@ import org.springframework.stereotype.Component;
 @Component
 @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
 public class BinaryExpressionTranslator extends AbstractStatementTranslator {
+
+	private static final Set<String> COMPARISONS = Set.of("==", "!=", "<", "<=", ">", ">=");
 
 	@Autowired
 	public BinaryExpressionTranslator(StatementTranslatorContainer statementTranslatorContainer) {
@@ -41,7 +47,26 @@ public class BinaryExpressionTranslator extends AbstractStatementTranslator {
 				return tab + "ariaCheckedInt({" + left + ", " + right + "}, AriaIntOp::" + operation + ")";
 			}
 		}
+		if (statementTranslatorContainer.getFileGenerationProperties().isJournalFragment()) {
+			if ("=".equals(operator) && requiresEvaluation(bExpression.getLeft())) {
+				// Bind the destination before evaluating the value. In particular,
+				// an invalid index wins over a fault on the right-hand side.
+				return tab + "([&]() { auto&& __aria_target = " + left
+						+ "; __aria_target = " + right + "; }())";
+			}
+			if (COMPARISONS.contains(operator)
+					&& requiresEvaluation(bExpression.getLeft()) && requiresEvaluation(bExpression.getRight())) {
+				return tab + "([&]() { auto __aria_left = " + left + "; auto __aria_right = "
+						+ right + "; return __aria_left " + operator + " __aria_right; }())";
+			}
+		}
 		return tab + "(" + left + operator + right + ")";
+	}
+
+	// Only bare field/parameter reads and literals have no runtime checks in value position.
+	private static boolean requiresEvaluation(Expression operand) {
+		return !(operand instanceof Literal)
+				&& (!(operand instanceof TermPrimary term) || !term.getIndices().isEmpty());
 	}
 
 	private static boolean isIntegral(Expression operand) {

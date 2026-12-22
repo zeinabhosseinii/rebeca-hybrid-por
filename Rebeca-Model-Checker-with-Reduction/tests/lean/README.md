@@ -1390,3 +1390,29 @@ committed source. This audit uses the fully explored graph of the tested
 model. It does not establish that the C++ scheduler always produces valid
 choices or that native graph capture agrees with the reference semantics
 for every admitted Java AST.
+
+
+### Ordered evaluation and JSON dependency admission
+
+In the journal fragment, a comparison with two potentially faulting
+operands evaluates the left operand in a separate C++ declaration
+before the right operand. Indexed assignment binds and checks the
+destination before evaluating the right-hand side. The logical
+operators still short-circuit. `JournalOrderedEvaluation.lean`
+states the corresponding reference rules, proves exact agreement for
+these modeled forms, and connects them to the handler continuation.
+
+The fragment also preserves the Java AST analyzer's dependencies when
+loading an external JSON table. A pair explicitly declared independent
+can enter the merged table as independent only if both AST directions
+agree. Unlisted real pairs remain dependent at import, and the existing
+reachability and conditional rules run afterward. The same JSON can
+still supply candidate priorities and conditional-action metadata.
+`JournalDependencyMerge.lean` proves the no-override property of the
+merge. This establishes that importing JSON cannot by itself discharge
+an AST blocker. A universal proof of the underlying AST analysis,
+other candidate rules, and complete native handler execution is still
+needed. The native regression checks a misleading JSON claim for two
+senders. Their destination handlers use an indexed read in a cast and
+initializer, and a postfix update on that index. The analysis retains
+the conflict and the generated verifier reports the assertion violation.
