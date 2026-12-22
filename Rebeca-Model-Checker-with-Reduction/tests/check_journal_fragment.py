@@ -192,6 +192,48 @@ main { Probe probe():(); }
         print(name, result["result"], flush=True)
 
 
+def check_implicit_self_send(jar, output):
+    cases = (
+        ("implicit-assertion", 4, "", "assertion failed"),
+        ("implicit-overflow", 2, "step(0); step(0);", "queue overflow"),
+    )
+    for name, capacity, extra, expected in cases:
+        model = f"""
+reactiveclass Probe({capacity}) {{
+    Probe() {{ start(); }}
+    msgsrv start() {{
+        int i = 0;
+        while (i < 1) {{
+            if (i == 0) step(7); else step(9);
+            i++;
+        }}
+        {extra}
+    }}
+    msgsrv step(int value) {{ assertion(value != 7); }}
+}}
+main {{ Probe probe():(); }}
+"""
+        results = []
+        for spelling, source_text in (
+            ("implicit", model),
+            ("explicit", model.replace(" start();", " self.start();")
+                            .replace(" step(", " self.step(")
+                            .replace("msgsrv self.step(", "msgsrv step(")),
+        ):
+            source = output / f"{name}-{spelling}.rebeca"
+            source.write_text(source_text)
+            directory = output / f"{name}-{spelling}"
+            generation = generate(jar, source, directory, "--aria")
+            if generation.returncode or not (directory / "ProbeActor.cpp").exists():
+                raise ValueError((name, spelling, generation.stdout))
+            if "__aria_send_receiver_expr__" in (directory / "ProbeActor.cpp").read_text():
+                raise ValueError((name, spelling, "generated send is missing its receiver"))
+            results.append(compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"]))
+        if results[0] != results[1] or results[0]["result"] != expected:
+            raise ValueError((name, results, expected))
+        print(name, results[0]["result"], flush=True)
+
+
 def check_priority_snapshot(jar, output):
     source = output / "PrioritySnapshot.rebeca"
     source.write_text("""
@@ -298,6 +340,7 @@ def main():
     check_expression_fault_order(jar, output)
     check_json_cannot_hide_index_dependency(jar, output)
     check_native_time_boundary(jar, output)
+    check_implicit_self_send(jar, output)
     check_priority_snapshot(jar, output)
     check_native_cycle_gate(jar, output)
 

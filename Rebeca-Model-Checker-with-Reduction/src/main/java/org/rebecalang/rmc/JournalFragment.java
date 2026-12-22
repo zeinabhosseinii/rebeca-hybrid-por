@@ -4,8 +4,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import org.rebecalang.compiler.modelcompiler.abstractrebeca.AbstractTypeSystem;
 import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaLabelUtility;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.*;
+import org.rebecalang.compiler.utils.CodeCompilationException;
 import org.rebecalang.rmc.utils.TypesAnalysisUtilities;
 
 /** Admission for the untimed source fragment used with the journal FTTS backend. */
@@ -23,7 +25,7 @@ final class JournalFragment {
                 .map(ReactiveClassDeclaration::getName).collect(Collectors.toUnmodifiableSet());
     }
 
-    static void validate(RebecaModel model) {
+    static void validateAndNormalize(RebecaModel model, AbstractTypeSystem types) {
         var fragment = new JournalFragment(model);
         var code = model.getRebecaCode();
         require(code.getGlobalVariables().isEmpty() && code.getEnvironmentVariables().isEmpty()
@@ -42,8 +44,16 @@ final class JournalFragment {
                 require(field.getVariableDeclarators().stream().allMatch(v -> v.getVariableInitializer() == null),
                         "known actor initializer");
             }
-            for (var method : actor.getConstructors()) fragment.method(method, Set.of());
-            for (var method : actor.getMsgsrvs()) fragment.method(method, Set.of("priority", "globalPriority"));
+            Type selfType;
+            try {
+                selfType = types.getType(actor.getName());
+            } catch (CodeCompilationException error) {
+                throw new PropertyObservationMetadata.ConfigurationException(
+                        "Outside --journal-fragment: unresolved self type " + actor.getName());
+            }
+            for (var method : actor.getConstructors()) fragment.method(method, Set.of(), selfType);
+            for (var method : actor.getMsgsrvs())
+                fragment.method(method, Set.of("priority", "globalPriority"), selfType);
         }
         for (var instance : code.getMainDeclaration().getMainRebecDefinition()) {
             annotations(instance.getAnnotations(), Set.of("priority"));
@@ -64,11 +74,11 @@ final class JournalFragment {
         }
     }
 
-    private void method(MethodDeclaration method, Set<String> allowed) {
+    private void method(MethodDeclaration method, Set<String> allowed, Type selfType) {
         annotations(method.getAnnotations(), allowed);
         for (var parameter : method.getFormalParameters()) type(parameter.getType());
         require(method.getBlock() != null, "missing body for " + method.getName());
-        statement(method.getBlock());
+        statement(method.getBlock(), selfType);
     }
 
     private void type(Type type) {
@@ -94,25 +104,48 @@ final class JournalFragment {
         }
     }
 
-    private void statement(Statement node) {
+    private Statement statement(Statement node, Type selfType) {
         if (node.getClass() == BlockStatement.class) {
-            ((BlockStatement) node).getStatements().forEach(this::statement);
+            ((BlockStatement) node).getStatements().replaceAll(child -> statement(child, selfType));
         } else if (node.getClass() == FieldDeclaration.class) {
             field((FieldDeclaration) node);
         } else if (node.getClass() == ConditionalStatement.class) {
             var branch = (ConditionalStatement) node;
             expression(branch.getCondition());
-            statement(branch.getStatement());
-            if (branch.getElseStatement() != null) statement(branch.getElseStatement());
+            branch.setStatement(statement(branch.getStatement(), selfType));
+            if (branch.getElseStatement() != null)
+                branch.setElseStatement(statement(branch.getElseStatement(), selfType));
         } else if (node.getClass() == WhileStatement.class) {
             var loop = (WhileStatement) node;
             expression(loop.getCondition());
-            statement(loop.getStatement());
+            loop.setStatement(statement(loop.getStatement(), selfType));
         } else if (node instanceof Expression expression) {
             effect(expression);
+            if (expression instanceof TermPrimary term && term.getParentSuffixPrimary() != null
+                    && CoreRebecaLabelUtility.MSGSRV.equals(term.getLabel()))
+                return explicitSelfSend(term, selfType);
         } else {
             require(false, "unsupported statement " + node.getClass().getSimpleName());
         }
+        return node;
+    }
+
+    private static DotPrimary explicitSelfSend(TermPrimary call, Type selfType) {
+        var receiver = new TermPrimary();
+        receiver.setName("self");
+        receiver.setType(selfType);
+        receiver.setLabel(CoreRebecaLabelUtility.RESERVED_WORD);
+        receiver.setLineNumber(call.getLineNumber());
+        receiver.setCharacter(call.getCharacter());
+
+        var send = new DotPrimary();
+        send.setLeft(receiver);
+        send.setRight(call);
+        send.setType(call.getType());
+        send.setLineNumber(call.getLineNumber());
+        send.setCharacter(call.getCharacter());
+        send.getAnnotations().addAll(call.getAnnotations());
+        return send;
     }
 
     private void effect(Expression node) {

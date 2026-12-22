@@ -1440,3 +1440,28 @@ This publication checker operates on audit artifacts. The normal C++
 journal search still needs a universal implementation proof, including
 the construction of the reference from the real Java AST and validity
 of every online candidate rule.
+
+### Self-send normalization and action identity
+
+The typed journal admission pass rewrites an unqualified message send
+into an explicit send to `self`. It keeps the original message and its
+argument AST and handles statements in constructors, blocks, branches,
+and loops. The normalized AST feeds both code generation and dependency
+analysis. This closes a path where Java admitted an unqualified send
+and C++ generation left the receiver placeholder unresolved.
+
+The Java ERDG send graph, capacity analysis, and passive-send metadata
+use an actor/message pair as the action key. The former decimal
+packing could equate actor 0's message 1001 with actor 1's message 1.
+The regression exercises the actual typed AST analyzer and checks that
+an empty handler cannot supply the passive-send metadata of an
+asserting handler on another actor.
+
+`JournalSelfSend.lean` proves that normalization preserves the action
+inventory and every finite execution outcome, including faults, for
+the modeled recursive statement forms. It also proves that the
+publication check and its fault verdict are invariant under this
+rewrite. The model takes leaf evaluation, guard evaluation, and
+dispatch schedules as inputs. Universal correspondence of those
+inputs to the rest of Java/C++ and validity of all online candidate
+rules remain open.

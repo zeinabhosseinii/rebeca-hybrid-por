@@ -5,6 +5,7 @@ import java.util.Set;
 
 import org.rebecalang.compiler.modelcompiler.RebecaModelCompiler;
 import org.rebecalang.compiler.modelcompiler.SymbolTable;
+import org.rebecalang.compiler.modelcompiler.abstractrebeca.AbstractTypeSystem;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.RebecaModel;
 import org.rebecalang.compiler.propertycompiler.PropertyCompiler;
 import org.rebecalang.compiler.propertycompiler.generalrebeca.objectmodel.PropertyModel;
@@ -15,6 +16,7 @@ import org.rebecalang.rmc.corerebeca.CoreRebecaFileGenerator;
 import org.rebecalang.rmc.probabilistictimedrebeca.ProbabilisticTimedRebecaFileGenerator;
 import org.rebecalang.rmc.timedrebeca.TimedRebecaFileGenerator;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -25,6 +27,10 @@ public class ModelCheckersFilesGenerator {
 	
 	@Autowired
 	private RebecaModelCompiler rebecaModelCompiler;
+
+	@Autowired
+	@Qualifier("TIMED_REBECA")
+	private AbstractTypeSystem timedTypeSystem;
 	
 	@Autowired
 	private PropertyCompiler propertyCompiler;
@@ -59,7 +65,8 @@ public class ModelCheckersFilesGenerator {
 			return;
 		}
 		RebecaModel rebecaModel = compilationResult.getFirst();
-		if (fileGenerationProperties.isJournalFragment()) JournalFragment.validate(rebecaModel);
+		if (fileGenerationProperties.isJournalFragment())
+			JournalFragment.validateAndNormalize(rebecaModel, timedTypeSystem);
 		if (propertyFile != null) {
 			propertyModel = propertyCompiler.compilePropertyFile(propertyFile, rebecaModel, extension);
 			if (!exceptionContainer.exceptionsIsEmpty()) {

@@ -25,17 +25,9 @@ import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.*;
  */
 public class ERDGSafetyAnalyzer {
 
-    // ── flat key encoding ─────────────────────────────────────────────────────
-    // We represent (instanceIdx, msgId) as a single int to use in maps/sets.
-    // msgId fits in three digits for any realistic model.
-    private static final int SLOT = 1000;
-
-    private static int key(int instanceIdx, int msgId) {
-        return instanceIdx * SLOT + msgId;
-    }
-
-    private static int instanceOf(int k) { return k / SLOT; }
-    private static int msgIdOf(int k)    { return k % SLOT; }
+    /** Runtime message IDs are local to an actor. Preserve both coordinates
+     * throughout the send graph and the reduction metadata. */
+    private record ActionKey(int actor, int message) {}
 
     // ── model-level index structures ──────────────────────────────────────────
 
@@ -98,11 +90,11 @@ public class ERDGSafetyAnalyzer {
 
     private static class SendGraph {
         // targets.get(srcKey) = list of dstKeys that src sends to
-        final Map<Integer, List<Integer>> targets  = new HashMap<>();
+        final Map<ActionKey, List<ActionKey>> targets  = new HashMap<>();
         // senders.get(dstKey) = set of srcKeys that send to dst
-        final Map<Integer, Set<Integer>>  senders  = new HashMap<>();
+        final Map<ActionKey, Set<ActionKey>>  senders  = new HashMap<>();
         // keys where the target could not be fully resolved
-        final Set<Integer>                unknown  = new HashSet<>();
+        final Set<ActionKey>                unknown  = new HashSet<>();
     }
 
     private static SendGraph buildSendGraph(ModelIndex idx) {
@@ -120,7 +112,7 @@ public class ERDGSafetyAnalyzer {
                 int base = idx.startMsgId.get(ancestor.getName());
                 List<MsgsrvDeclaration> msgsrvs = ancestor.getMsgsrvs();
                 for (int mi = 0; mi < msgsrvs.size(); mi++) {
-                    int srcKey = key(instIdx, base + mi);
+                    ActionKey srcKey = new ActionKey(instIdx, base + mi);
                     g.targets.put(srcKey, new ArrayList<>());
 
                     List<DotPrimary> sends = new ArrayList<>();
@@ -135,7 +127,7 @@ public class ERDGSafetyAnalyzer {
         return g;
     }
 
-    private static void resolveSend(DotPrimary send, int srcKey,
+    private static void resolveSend(DotPrimary send, ActionKey srcKey,
             String senderInst, List<String> krNames, List<String> bindings,
             ModelIndex idx, SendGraph g) {
 
@@ -171,17 +163,17 @@ public class ERDGSafetyAnalyzer {
             return;
         }
 
-        int dstKey = key(targetInstIdx, dstMsgId);
+        ActionKey dstKey = new ActionKey(targetInstIdx, dstMsgId);
         g.targets.get(srcKey).add(dstKey);
         g.senders.computeIfAbsent(dstKey, k -> new HashSet<>()).add(srcKey);
     }
 
-    private static void markUnknown(int srcKey, ModelIndex idx, SendGraph g) {
+    private static void markUnknown(ActionKey srcKey, ModelIndex idx, SendGraph g) {
         g.unknown.add(srcKey);
         // conservative: treat this key as sending to every possible destination
         for (int i = 0; i < idx.instanceCount; i++)
             for (int dMsgId = 1; dMsgId <= idx.maxMsgId; dMsgId++)
-                g.senders.computeIfAbsent(key(i, dMsgId), k -> new HashSet<>()).add(srcKey);
+                g.senders.computeIfAbsent(new ActionKey(i, dMsgId), k -> new HashSet<>()).add(srcKey);
     }
 
     /**
@@ -202,14 +194,14 @@ public class ERDGSafetyAnalyzer {
      * unknown, so causal-triggering and condition-1 checks remain precise.
      * Falls back to markUnknown if no matching (instance, msgId) pair is found.
      */
-    private static void markUnknownTyped(int srcKey, String targetTypeName,
+    private static void markUnknownTyped(ActionKey srcKey, String targetTypeName,
             String targetMsg, ModelIndex idx, SendGraph g) {
         boolean anyFound = false;
         for (String instName : idx.instanceNames) {
             if (!targetTypeName.equals(idx.instanceTypeName.get(instName))) continue;
             Integer msgId = resolveMessageId(targetMsg, targetTypeName, idx);
             if (msgId == null) continue;
-            int dstKey = key(idx.instanceIndex.get(instName), msgId);
+            ActionKey dstKey = new ActionKey(idx.instanceIndex.get(instName), msgId);
             g.targets.get(srcKey).add(dstKey);
             g.senders.computeIfAbsent(dstKey, k -> new HashSet<>()).add(srcKey);
             anyFound = true;
@@ -241,15 +233,15 @@ public class ERDGSafetyAnalyzer {
      * verify that the unknown source lies within any causal chain, so we conservatively
      * treat it as undominated by anyone.
      */
-    private static Map<Integer, Set<Integer>> computeCausalTriggering(SendGraph g) {
+    private static Map<ActionKey, Set<ActionKey>> computeCausalTriggering(SendGraph g) {
         // Precompute: explicit sender set per dstKey, excluding any dstKey that has
         // at least one unknown sender (those can never be causally dominated).
-        Map<Integer, Set<Integer>> explicitSenders = new HashMap<>();
-        for (Map.Entry<Integer, Set<Integer>> e : g.senders.entrySet()) {
-            int dstKey = e.getKey();
-            Set<Integer> expl = new HashSet<>();
+        Map<ActionKey, Set<ActionKey>> explicitSenders = new HashMap<>();
+        for (Map.Entry<ActionKey, Set<ActionKey>> e : g.senders.entrySet()) {
+            ActionKey dstKey = e.getKey();
+            Set<ActionKey> expl = new HashSet<>();
             boolean hasUnknown = false;
-            for (int s : e.getValue()) {
+            for (ActionKey s : e.getValue()) {
                 if (g.unknown.contains(s)) hasUnknown = true;
                 else expl.add(s);
             }
@@ -258,18 +250,18 @@ public class ERDGSafetyAnalyzer {
         }
 
         // For each non-unknown srcKey, compute causal closure by fixpoint.
-        Map<Integer, Set<Integer>> triggers = new HashMap<>();
-        for (int srcKey : g.targets.keySet()) {
+        Map<ActionKey, Set<ActionKey>> triggers = new HashMap<>();
+        for (ActionKey srcKey : g.targets.keySet()) {
             if (g.unknown.contains(srcKey)) continue;
 
-            Set<Integer> dominated = new HashSet<>();
+            Set<ActionKey> dominated = new HashSet<>();
             dominated.add(srcKey);
 
             boolean changed = true;
             while (changed) {
                 changed = false;
-                for (Map.Entry<Integer, Set<Integer>> e : explicitSenders.entrySet()) {
-                    int dstKey = e.getKey();
+                for (Map.Entry<ActionKey, Set<ActionKey>> e : explicitSenders.entrySet()) {
+                    ActionKey dstKey = e.getKey();
                     if (dominated.contains(dstKey)) continue;
                     if (dominated.containsAll(e.getValue())) {
                         dominated.add(dstKey);
@@ -362,17 +354,17 @@ public class ERDGSafetyAnalyzer {
      * and that SVI exists there (condition 3 passes).
      */
     private static boolean inSharedDestinationInterference(
-            int srcKeyI, int srcKeyJ,
+            ActionKey srcKeyI, ActionKey srcKeyJ,
             SendGraph g,
-            Map<Integer, Set<Integer>> causal,
+            Map<ActionKey, Set<ActionKey>> causal,
             Map<String, Map<Integer, Set<Integer>>> svi,
             ModelIndex idx) {
 
-        List<Integer> targetsI = g.targets.getOrDefault(srcKeyI, Collections.emptyList());
+        List<ActionKey> targetsI = g.targets.getOrDefault(srcKeyI, Collections.emptyList());
         if (targetsI.isEmpty()) return false;
 
         boolean jIsUnknown = g.unknown.contains(srcKeyJ);
-        List<Integer> targetsJ = jIsUnknown ? null
+        List<ActionKey> targetsJ = jIsUnknown ? null
                 : g.targets.getOrDefault(srcKeyJ, Collections.emptyList());
 
         // Condition 2: checked once per pair (causal relation is action-level, not dest-specific)
@@ -380,9 +372,9 @@ public class ERDGSafetyAnalyzer {
 
         // For every (targetI, targetJ) pair that share the same destination INSTANCE,
         // check condition 3 (SVI at that instance).
-        for (int tI : targetsI) {
-            int dstInst = instanceOf(tI);
-            int msgI    = msgIdOf(tI);
+        for (ActionKey tI : targetsI) {
+            int dstInst = tI.actor();
+            int msgI    = tI.message();
             String dstType = idx.instanceTypeName.get(idx.instanceNames.get(dstInst));
             Map<Integer, Set<Integer>> sviForDst = svi.getOrDefault(dstType, Collections.emptyMap());
 
@@ -391,9 +383,9 @@ public class ERDGSafetyAnalyzer {
                 return true;
             }
 
-            for (int tJ : targetsJ) {
-                if (instanceOf(tJ) != dstInst) continue; // condition 1: shared instance
-                int msgJ = msgIdOf(tJ);
+            for (ActionKey tJ : targetsJ) {
+                if (tJ.actor() != dstInst) continue; // condition 1: shared instance
+                int msgJ = tJ.message();
                 if (haveSVIAtDst(msgI, msgJ, sviForDst)) return true;
             }
         }
@@ -407,9 +399,9 @@ public class ERDGSafetyAnalyzer {
         return conflicts != null && conflicts.contains(msgJ);
     }
 
-    private static boolean causallDependent(int a, int b, Map<Integer, Set<Integer>> causal) {
-        Set<Integer> fromA = causal.getOrDefault(a, Collections.emptySet());
-        Set<Integer> fromB = causal.getOrDefault(b, Collections.emptySet());
+    private static boolean causallDependent(ActionKey a, ActionKey b, Map<ActionKey, Set<ActionKey>> causal) {
+        Set<ActionKey> fromA = causal.getOrDefault(a, Collections.emptySet());
+        Set<ActionKey> fromB = causal.getOrDefault(b, Collections.emptySet());
         return fromA.contains(b) || fromB.contains(a);
     }
 
@@ -419,7 +411,7 @@ public class ERDGSafetyAnalyzer {
      */
     private static boolean[][] computeSafetyTable(
             SendGraph g,
-            Map<Integer, Set<Integer>> causal,
+            Map<ActionKey, Set<ActionKey>> causal,
             Map<String, Map<Integer, Set<Integer>>> svi,
             ModelIndex idx) {
 
@@ -437,7 +429,7 @@ public class ERDGSafetyAnalyzer {
                 List<MsgsrvDeclaration> msgsrvs = ancestor.getMsgsrvs();
                 for (int mi = 0; mi < msgsrvs.size(); mi++) {
                     int msgIdI  = base + mi;
-                    int srcKeyI = key(iIdx, msgIdI);
+                    ActionKey srcKeyI = new ActionKey(iIdx, msgIdI);
 
                     if (g.unknown.contains(srcKeyI)) {
                         safe[iIdx][msgIdI] = false;
@@ -451,8 +443,8 @@ public class ERDGSafetyAnalyzer {
         return safe;
     }
 
-    private static boolean hasAnyInterference(int srcKeyI, String instI,
-            SendGraph g, Map<Integer, Set<Integer>> causal,
+    private static boolean hasAnyInterference(ActionKey srcKeyI, String instI,
+            SendGraph g, Map<ActionKey, Set<ActionKey>> causal,
             Map<String, Map<Integer, Set<Integer>>> svi, ModelIndex idx) {
 
         for (String instJ : idx.instanceNames) {
@@ -465,7 +457,7 @@ public class ERDGSafetyAnalyzer {
                 int base = idx.startMsgId.get(ancestor.getName());
                 List<MsgsrvDeclaration> msgsrvs = ancestor.getMsgsrvs();
                 for (int mj = 0; mj < msgsrvs.size(); mj++) {
-                    int srcKeyJ = key(jIdx, base + mj);
+                    ActionKey srcKeyJ = new ActionKey(jIdx, base + mj);
                     if (inSharedDestinationInterference(srcKeyI, srcKeyJ, g, causal, svi, idx))
                         return true;
                 }
@@ -480,7 +472,7 @@ public class ERDGSafetyAnalyzer {
      * pairs have Shared Destination Interference with each other.
      */
     private static boolean[][][][] computeSdiMatrix(
-            SendGraph g, Map<Integer, Set<Integer>> causal,
+            SendGraph g, Map<ActionKey, Set<ActionKey>> causal,
             Map<String, Map<Integer, Set<Integer>>> svi, ModelIndex idx) {
 
         boolean[][][][] mat = new boolean[idx.instanceCount][idx.maxMsgId + 1]
@@ -494,7 +486,7 @@ public class ERDGSafetyAnalyzer {
                 List<MsgsrvDeclaration> msgsrvsI = ancI.getMsgsrvs();
                 for (int mi = 0; mi < msgsrvsI.size(); mi++) {
                     int msgIdI  = baseI + mi;
-                    int srcKeyI = key(i, msgIdI);
+                    ActionKey srcKeyI = new ActionKey(i, msgIdI);
                     for (int j = 0; j < idx.instanceCount; j++) {
                         if (j == i) continue;
                         String instJ = idx.instanceNames.get(j);
@@ -506,7 +498,7 @@ public class ERDGSafetyAnalyzer {
                             List<MsgsrvDeclaration> msgsrvsJ = ancJ.getMsgsrvs();
                             for (int mj = 0; mj < msgsrvsJ.size(); mj++) {
                                 int msgIdJ  = baseJ + mj;
-                                int srcKeyJ = key(j, msgIdJ);
+                                ActionKey srcKeyJ = new ActionKey(j, msgIdJ);
                                 if (inSharedDestinationInterference(
                                         srcKeyI, srcKeyJ, g, causal, svi, idx)) {
                                     mat[i][msgIdI][j][msgIdJ] = true;
@@ -799,7 +791,7 @@ public class ERDGSafetyAnalyzer {
 
         ModelIndex idx    = new ModelIndex(rebecaModel);
         SendGraph  g      = buildSendGraph(idx);
-        Map<Integer, Set<Integer>> causal = computeCausalTriggering(g);
+        Map<ActionKey, Set<ActionKey>> causal = computeCausalTriggering(g);
         Map<String, Map<Integer, Set<Integer>>> svi = computeSharedVariableInterference(idx);
         boolean[][] safe  = computeSafetyTable(g, causal, svi, idx);
 
@@ -836,10 +828,10 @@ public class ERDGSafetyAnalyzer {
         // end of the candidate list ensures other rebecs are always tried first.
         // Rebecs without self-loops retain their natural (declaration) order.
         boolean[] hasSelfLoop = new boolean[idx.instanceCount];
-        for (Map.Entry<Integer, List<Integer>> e : g.targets.entrySet()) {
-            int srcInst = instanceOf(e.getKey());
-            for (int dstKey : e.getValue()) {
-                if (instanceOf(dstKey) == srcInst) { hasSelfLoop[srcInst] = true; break; }
+        for (Map.Entry<ActionKey, List<ActionKey>> e : g.targets.entrySet()) {
+            int srcInst = e.getKey().actor();
+            for (ActionKey dstKey : e.getValue()) {
+                if (dstKey.actor() == srcInst) { hasSelfLoop[srcInst] = true; break; }
             }
         }
         Integer[] orderArr = new Integer[idx.instanceCount];
@@ -885,7 +877,15 @@ public class ERDGSafetyAnalyzer {
         // Keep the existing, stricter closed-token proof when it applies.  The
         // per-receiver finite DAG proof extends coverage to parameterized models
         // whose total token count exceeds one queue's capacity.
-        Set<Integer> reachable = NullaryQueueCertificate.capacityCheckedActions(rebecaModel, width);
+        Set<ActionKey> reachable = null;
+        if ((long) idx.instanceCount * width <= Integer.MAX_VALUE) {
+            Set<Integer> tokens = NullaryQueueCertificate.capacityCheckedActions(rebecaModel, width);
+            if (tokens != null) {
+                reachable = new HashSet<>();
+                for (int token : tokens)
+                    reachable.add(new ActionKey(token / width, token % width));
+            }
+        }
         if (reachable == null) reachable = capacityCheckedReachableActions(rebecaModel, g, idx);
         if (reachable == null) {
             retainQueueSpaceDependencies(g, sdiTable, idx, NullaryQueueCertificate.singleFrameRegions(rebecaModel));
@@ -896,7 +896,7 @@ public class ERDGSafetyAnalyzer {
                 for (var action : actor)
                     for (int receiver = 0; receiver < idx.instanceCount; receiver++)
                         for (int message = 1; message < width; message++)
-                            if (!reachable.contains(receiver * width + message))
+                            if (!reachable.contains(new ActionKey(receiver, message)))
                                 action.get(receiver).set(message, false);
         }
         return new PORSafetyAnalyzer.Result(table, idx.maxMsgId, sdiTable, ampSetOrder,
@@ -914,7 +914,7 @@ public class ERDGSafetyAnalyzer {
      * A parameterized send to a typed actor reference is conservatively expanded
      * to every instance of that type, so the bound can only overestimate.
      */
-    private static Set<Integer> capacityCheckedReachableActions(
+    private static Set<ActionKey> capacityCheckedReachableActions(
             RebecaModel model, SendGraph graph, ModelIndex index) {
         try {
             var code = model.getRebecaCode();
@@ -935,7 +935,7 @@ public class ERDGSafetyAnalyzer {
                     if (!method.getAnnotations().isEmpty()
                             || !hasFiniteQueueSyntax(method.getBlock())) return null;
             }
-            Map<Integer, Long> arrivals = new HashMap<>();
+            Map<ActionKey, Long> arrivals = new HashMap<>();
             for (MainRebecDefinition definition : model.getRebecaCode()
                     .getMainDeclaration().getMainRebecDefinition()) {
                 String instance = definition.getName();
@@ -946,36 +946,36 @@ public class ERDGSafetyAnalyzer {
                     List<DotPrimary> sends = new ArrayList<>();
                     collectSends(constructor.getBlock(), sends);
                     for (DotPrimary send : sends) {
-                        List<Integer> targets = resolveCapacityTargets(
+                        List<ActionKey> targets = resolveCapacityTargets(
                                 send, instance, knownNames, bindings, index);
                         if (targets == null) return null;
-                        for (int target : targets) arrivals.merge(target, 1L, ERDGSafetyAnalyzer::saturatingAdd);
+                        for (ActionKey target : targets) arrivals.merge(target, 1L, ERDGSafetyAnalyzer::saturatingAdd);
                     }
                 }
             }
 
-            Set<Integer> reachable = new HashSet<>();
-            Deque<Integer> pending = new ArrayDeque<>(arrivals.keySet());
+            Set<ActionKey> reachable = new HashSet<>();
+            Deque<ActionKey> pending = new ArrayDeque<>(arrivals.keySet());
             while (!pending.isEmpty()) {
-                int action = pending.removeFirst();
+                ActionKey action = pending.removeFirst();
                 if (!reachable.add(action)) continue;
                 if (graph.unknown.contains(action)) return null;
-                for (int target : graph.targets.getOrDefault(action, Collections.emptyList()))
+                for (ActionKey target : graph.targets.getOrDefault(action, Collections.emptyList()))
                     pending.addLast(target);
             }
 
-            Map<Integer, Integer> indegree = new HashMap<>();
-            for (int action : reachable) indegree.put(action, 0);
-            for (int action : reachable)
-                for (int target : graph.targets.getOrDefault(action, Collections.emptyList()))
+            Map<ActionKey, Integer> indegree = new HashMap<>();
+            for (ActionKey action : reachable) indegree.put(action, 0);
+            for (ActionKey action : reachable)
+                for (ActionKey target : graph.targets.getOrDefault(action, Collections.emptyList()))
                     if (reachable.contains(target)) indegree.merge(target, 1, Integer::sum);
-            Deque<Integer> ready = new ArrayDeque<>();
+            Deque<ActionKey> ready = new ArrayDeque<>();
             for (var entry : indegree.entrySet()) if (entry.getValue() == 0) ready.addLast(entry.getKey());
-            List<Integer> order = new ArrayList<>();
+            List<ActionKey> order = new ArrayList<>();
             while (!ready.isEmpty()) {
-                int action = ready.removeFirst();
+                ActionKey action = ready.removeFirst();
                 order.add(action);
-                for (int target : graph.targets.getOrDefault(action, Collections.emptyList())) {
+                for (ActionKey target : graph.targets.getOrDefault(action, Collections.emptyList())) {
                     if (!reachable.contains(target)) continue;
                     int remaining = indegree.merge(target, -1, Integer::sum);
                     if (remaining == 0) ready.addLast(target);
@@ -983,16 +983,16 @@ public class ERDGSafetyAnalyzer {
             }
             if (order.size() != reachable.size()) return null; // a send cycle can repeat without bound
 
-            for (int action : order) {
+            for (ActionKey action : order) {
                 long count = arrivals.getOrDefault(action, 0L);
-                for (int target : graph.targets.getOrDefault(action, Collections.emptyList()))
+                for (ActionKey target : graph.targets.getOrDefault(action, Collections.emptyList()))
                     if (reachable.contains(target)) arrivals.merge(target, count, ERDGSafetyAnalyzer::saturatingAdd);
             }
 
             long[] actorArrivals = new long[index.instanceCount];
-            for (int action : reachable)
-                actorArrivals[instanceOf(action)] = saturatingAdd(
-                        actorArrivals[instanceOf(action)], arrivals.getOrDefault(action, 0L));
+            for (ActionKey action : reachable)
+                actorArrivals[action.actor()] = saturatingAdd(
+                        actorArrivals[action.actor()], arrivals.getOrDefault(action, 0L));
             for (MainRebecDefinition definition : model.getRebecaCode()
                     .getMainDeclaration().getMainRebecDefinition()) {
                 ReactiveClassDeclaration actorType = index.typeToRcd.get(definition.getType().getTypeName());
@@ -1001,11 +1001,7 @@ public class ERDGSafetyAnalyzer {
                     return null;
             }
 
-            int width = index.maxMsgId + 1;
-            Set<Integer> flatReachable = new HashSet<>();
-            for (int action : reachable)
-                flatReachable.add(instanceOf(action) * width + msgIdOf(action));
-            return flatReachable;
+            return reachable;
         } catch (RuntimeException unsupportedModel) {
             return null;
         }
@@ -1015,7 +1011,7 @@ public class ERDGSafetyAnalyzer {
         return Long.MAX_VALUE - left < right ? Long.MAX_VALUE : left + right;
     }
 
-    private static List<Integer> resolveCapacityTargets(
+    private static List<ActionKey> resolveCapacityTargets(
             DotPrimary send, String sourceInstance, List<String> knownNames,
             List<String> bindings, ModelIndex index) {
         if (!(send.getRight() instanceof TermPrimary)) return null;
@@ -1025,16 +1021,16 @@ public class ERDGSafetyAnalyzer {
             Integer targetIndex = index.instanceIndex.get(targetInstance);
             Integer messageId = resolveMessageId(messageName, index.instanceTypeName.get(targetInstance), index);
             return targetIndex == null || messageId == null
-                    ? null : List.of(key(targetIndex, messageId));
+                    ? null : List.of(new ActionKey(targetIndex, messageId));
         }
         String targetType = getReactiveClassName(send.getLeft() == null ? null : send.getLeft().getType(), index);
         if (targetType == null) return null;
         Integer messageId = resolveMessageId(messageName, targetType, index);
         if (messageId == null) return null;
-        List<Integer> targets = new ArrayList<>();
+        List<ActionKey> targets = new ArrayList<>();
         for (String instance : index.instanceNames)
             if (targetType.equals(index.instanceTypeName.get(instance)))
-                targets.add(key(index.instanceIndex.get(instance), messageId));
+                targets.add(new ActionKey(index.instanceIndex.get(instance), messageId));
         return targets.isEmpty() ? null : targets;
     }
 
@@ -1103,13 +1099,13 @@ public class ERDGSafetyAnalyzer {
             SendGraph graph, List<List<List<List<Boolean>>>> dependencies, ModelIndex index,
             Set<String> singleFrameReceivers) {
         for (var destination : graph.senders.entrySet()) {
-            int receiver = instanceOf(destination.getKey());
+            int receiver = destination.getKey().actor();
             if (singleFrameReceivers.contains(index.instanceNames.get(receiver))) continue;
-            for (int sender : destination.getValue()) {
-                int senderActor = instanceOf(sender);
+            for (ActionKey sender : destination.getValue()) {
+                int senderActor = sender.actor();
                 if (senderActor == receiver) continue;
                 for (var blockers : dependencies.get(receiver)) {
-                    blockers.get(senderActor).set(msgIdOf(sender), true);
+                    blockers.get(senderActor).set(sender.message(), true);
                 }
             }
         }
@@ -1128,22 +1124,22 @@ public class ERDGSafetyAnalyzer {
             String type = index.instanceTypeName.get(index.instanceNames.get(actor));
             for (var entry : svi.getOrDefault(type, Collections.emptyMap()).entrySet()) {
                 int selectedMessage = entry.getKey();
-                int selected = key(actor, selectedMessage);
-                Set<Integer> visited = new HashSet<>();
-                Deque<Integer> pending = new ArrayDeque<>();
+                ActionKey selected = new ActionKey(actor, selectedMessage);
+                Set<ActionKey> visited = new HashSet<>();
+                Deque<ActionKey> pending = new ArrayDeque<>();
                 visited.add(selected);
                 for (int conflicting : entry.getValue()) {
-                    int action = key(actor, conflicting);
+                    ActionKey action = new ActionKey(actor, conflicting);
                     if (visited.add(action)) pending.add(action);
                 }
                 while (!pending.isEmpty()) {
-                    int action = pending.removeFirst();
-                    int senderActor = instanceOf(action);
+                    ActionKey action = pending.removeFirst();
+                    int senderActor = action.actor();
                     if (senderActor != actor) {
                         dependencies.get(actor).get(selectedMessage).get(senderActor)
-                                .set(msgIdOf(action), true);
+                                .set(action.message(), true);
                     }
-                    for (int sender : graph.senders.getOrDefault(action, Collections.emptySet())) {
+                    for (ActionKey sender : graph.senders.getOrDefault(action, Collections.emptySet())) {
                         if (visited.add(sender)) pending.add(sender);
                     }
                 }
@@ -1245,9 +1241,9 @@ public class ERDGSafetyAnalyzer {
         ModelIndex idx = new ModelIndex(model);
         LocalActionMetadata local = isolatedLocalActions(model);
         PassiveSendMetadata out = new PassiveSendMetadata();
-        Map<Integer, Set<String>> writesByAction = new HashMap<>();
-        Map<Integer, DotPrimary> sendsByAction = new HashMap<>();
-        Set<Integer> supported = new HashSet<>(), passive = new HashSet<>();
+        Map<ActionKey, Set<String>> writesByAction = new HashMap<>();
+        Map<ActionKey, DotPrimary> sendsByAction = new HashMap<>();
+        Set<ActionKey> supported = new HashSet<>(), passive = new HashSet<>();
         // First identify all effect-free destination handlers independently of senders.
         for (String inst : idx.instanceNames) {
             int i = idx.instanceIndex.get(inst);
@@ -1265,7 +1261,7 @@ public class ERDGSafetyAnalyzer {
             for (int k = 0; k < rc.getMsgsrvs().size(); k++) {
                 MsgsrvDeclaration method = rc.getMsgsrvs().get(k);
                 if (method.getFormalParameters() != null && !method.getFormalParameters().isEmpty()) continue;
-                int action = key(i, base + k);
+                ActionKey action = new ActionKey(i, base + k);
                 Set<String> writes = new HashSet<>();
                 List<DotPrimary> sends = new ArrayList<>();
                 if (!passiveSendBody(method.getBlock(), scalars, writes, sends)) continue;
@@ -1275,12 +1271,12 @@ public class ERDGSafetyAnalyzer {
                 else if (writes.isEmpty() && local.safe.get(i).get(base + k)) passive.add(action);
             }
         }
-        Map<Integer, int[]> destinations = new HashMap<>();
-        Set<Integer> certified = new HashSet<>();
-        for (int action : supported) {
+        Map<ActionKey, int[]> destinations = new HashMap<>();
+        Set<ActionKey> certified = new HashSet<>();
+        for (ActionKey action : supported) {
             DotPrimary send = sendsByAction.get(action);
             if (send == null) { certified.add(action); continue; }
-            int i = instanceOf(action);
+            int i = action.actor();
             String inst = idx.instanceNames.get(i);
             String type = idx.instanceTypeName.get(inst);
             TermPrimary receiver = (TermPrimary) send.getLeft();
@@ -1293,7 +1289,7 @@ public class ERDGSafetyAnalyzer {
             if (j == null) continue;
             TermPrimary invocation = (TermPrimary) send.getRight();
             Integer msg = resolveMessageId(invocation.getName(), idx.instanceTypeName.get(target), idx);
-            if (j == null || msg == null || !passive.contains(key(j, msg))) continue;
+            if (j == null || msg == null || !passive.contains(new ActionKey(j, msg))) continue;
             destinations.put(action, new int[]{j, msg});
             certified.add(action);
         }
@@ -1302,12 +1298,12 @@ public class ERDGSafetyAnalyzer {
             List<Integer> targets = new ArrayList<>(), messages = new ArrayList<>();
             List<List<Boolean>> pairs = new ArrayList<>();
             for (int a = 0; a <= idx.maxMsgId; a++) {
-                int ka = key(i, a); int[] target = destinations.get(ka);
+                ActionKey ka = new ActionKey(i, a); int[] target = destinations.get(ka);
                 safeRow.add(certified.contains(ka)); passiveRow.add(passive.contains(ka));
                 targets.add(target == null ? -1 : target[0]); messages.add(target == null ? -1 : target[1]);
                 List<Boolean> row = new ArrayList<>();
                 for (int b = 0; b <= idx.maxMsgId; b++) {
-                    int kb = key(i, b); int[] other = destinations.get(kb);
+                    ActionKey kb = new ActionKey(i, b); int[] other = destinations.get(kb);
                     row.add(a != b && certified.contains(ka) && certified.contains(kb) &&
                             Collections.disjoint(writesByAction.get(ka), writesByAction.get(kb)) &&
                             (target == null || other == null || target[0] != other[0]));
