@@ -1511,3 +1511,31 @@ online independence and visibility obligations remain separate
 premises. Native regressions exercise `run` and `RUN` with different
 arguments, a handler called `max_time`, and an injected candidate
 message ID mismatch.
+
+### Transactional trials and finite handler control flow
+
+In the journal fragment, a successful normal partial attempt prepares a
+zero-time snapshot in actor-local storage. The global search does not
+publish its state, edge, or worklist entry until the entire candidate
+passes. If a later outcome fails, the whole batch is discarded. Legal
+faults and terminal deadlocks keep the normal first-error behavior.
+The two-choice regression stages a fresh successor before rejecting a
+self-loop and checks the resulting graph against complete expansion.
+
+`JournalTrialCommit.lean` proves that rejected batches contribute only
+the full reference expansion. For accepted batches the theorem uses
+complete selected successor coverage, an independently justified
+persistent set, and a decreasing rank to preserve errors.
+
+`JournalHandlerControl.lean` models sequencing, branching, loops, guard
+faults, and fault propagation. It proves exactness against finite
+reference derivations, with no fixed global loop bound. Its publication
+theorem uses the budget checked for the supplied graph. The native
+loop regression compares the exact order of four C++ branch attempts,
+including an assertion, two successful outcomes, and numeric overflow,
+against an independent Lean program.
+
+These results still take primitive handler and guard interpretations,
+and accepted candidate independence and visibility, as proof inputs.
+They do not give a universal Java/C++ whole-handler implementation
+theorem or establish the validity of every scheduler decision.

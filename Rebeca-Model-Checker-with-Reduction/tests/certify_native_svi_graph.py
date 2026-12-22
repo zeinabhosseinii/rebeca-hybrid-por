@@ -33,6 +33,8 @@ def instrument(directory, record_errors=False):
         std::cerr << "CERT_DEADLOCK " << newState.state->stateID << "_"
                   << newState.stateActiveBundleNumber << std::endl;
     }''')
+    # Exhaustive audit represents drained states as terminal graph rows.
+    cpp = cpp.replace("if (trialSlot >= 0 && hasPending) {", "if (trialSlot >= 0) {")
     if record_errors:
         dispatch = r"(?m)^(?P<indent>[ \t]*)nonDetTrans = executeRebec\(r\);$"
         if len(list(re.finditer(dispatch, cpp))) != 2:

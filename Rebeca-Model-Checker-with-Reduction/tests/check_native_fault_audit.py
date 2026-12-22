@@ -23,6 +23,19 @@ CASES = (
         }
         msgsrv other() { assertion(scratch == 0); }
         """, {"assertion": 2, "numericOverflow": 4, "deadlock": 1}),
+    ("loop-control", "self.start();", """
+        msgsrv start() {
+            int i = 0;
+            int sum = 0;
+            while (i < 2) {
+                int choice = ?(0, 1);
+                sum = sum + choice;
+                i = i + 1;
+            }
+            if (sum == 0) { assertion(false); }
+            if (sum == 2) { int high = 2147483647; high = high + 1; }
+        }
+        """, {"assertion": 1, "numericOverflow": 1, "deadlock": 1}),
     ("late", "self.start() after(2) deadline(1);", """
         msgsrv start() { assertion(false); }
         """, {"deadlineMissed": 1}),
@@ -163,8 +176,25 @@ example (reason : AriaTimedJournalProof.Failure) :=
   publication_dispatch_faults_exact {reference_name}Schedule {reference_name}Drained
     noLayout publishedWithNoCommits reason
 """ if reference_name else ""
+    extra_import = ""
+    if case == "loop-control":
+        extra_import = "import JournalHandlerControlFixture"
+        reference_check = """
+open AriaJournalHandlerControl AriaJournalHandlerControlFixture
+
+def rejectedProposal : Proposal := ⟨[], [], [], fun _ => 0, fun _ => .full, 0⟩
+
+theorem loopAuditAccepted :
+    publishWithTranscript 0 states controlNative emitted (fun _ => 0)
+      rejectedProposal = some ⟨emitted, []⟩ := by decide
+
+example (reason : AriaTimedJournalProof.Failure) :=
+  publication_control_fault_exact AriaJournalHandlerControlFixture.noLayout
+    controlSchedule controlDrained loopAuditAccepted reason
+"""
     path.write_text(f"""import FaultAuditCertificateFixture
 import VerifiedJournalResult
+{extra_import}
 
 open AriaFinitePor AriaFaultAuditCertificate AriaFaultAuditCertificateFixture AriaVerifiedJournalResult
 
@@ -184,8 +214,9 @@ def run_case(directory, rmc, case):
         }}
         main {{ Probe probe():(); }}
     """)
+    fragment = ["--journal-fragment"] if name == "loop-control" else []
     run_tool(["java", "-jar", rmc, "-s", source, "-e", "TIMED_REBECA",
-              "-v", "2.3", "--aria-fault-audit", "-o", path], path, "generate.log")
+              "-v", "2.3", "--aria-fault-audit", *fragment, "-o", path], path, "generate.log")
     flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"]
     if name == "siblings":
         flags.append("-DEXPORT_STATE_SPACE")
@@ -217,6 +248,11 @@ def run_case(directory, rmc, case):
         if entries != ["fault:assertion", "fault:numericOverflow", "advance",
                        "fault:numericOverflow", "advance"]:
             raise ValueError(("A fault lost a choice or corrupted the restored state", entries))
+    if name == "loop-control":
+        entries = [(outcome, value) for _, _, outcome, value in rows["1_0"]]
+        if entries != [("fault", "assertion"), ("advance", "2_0"),
+                       ("advance", "2_0"), ("fault", "numericOverflow")]:
+            raise ValueError(("Loop choice replay disagrees with the reference", entries))
     emit_lean(path / "Audit.lean", rows, frames, name)
     return name, len(rows), dict(faults)
 

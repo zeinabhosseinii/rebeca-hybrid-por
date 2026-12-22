@@ -11,6 +11,25 @@
     JournalWords journalWords(int consume = -1) const;
     bool checkInactiveTrial = false;
     static constexpr long inactiveTrialMismatch = -2; // no state was stored
+    #ifdef PO
+    struct JournalTrial {
+        TimedBFSState key;
+        RebecsShiftTime offsets;
+        int actor;
+        int slot;
+        #ifdef EXPORT_STATE_SPACE
+        std::string action;
+        std::string sender;
+#if($tokenQueueVariablePayload)
+        std::string payload;
+#end
+        #endif
+    };
+    std::vector<JournalTrial> journalTrials;
+    int journalTrialSlot = -1;
+    bool stagedJournalOutcome = false;
+    TimedBFSState* publishJournalTrial(JournalTrial& trial);
+    #endif
     #endif
     #ifdef ARIA_FTTS_FAULT_AUDIT
     OpenBorderNode auditSuccessor;
@@ -573,7 +592,7 @@ bool TimedModelChecker::closesPartialCycle(TimedBFSState* successor) const {
 
 bool TimedModelChecker::isPorSuccessorAllowed(bool candidateIsFull) {
 #ifdef ARIA_JOURNAL_FRAGMENT
-    if (!candidateIsFull && closesPartialCycle(_porResultState)) {
+    if (!candidateIsFull && _porResultState && closesPartialCycle(_porResultState)) {
 #ifdef POR_DIAGNOSTICS
         cerr << "POR_JOURNAL_CYCLE_REJECT state=" << current.state->stateID
              << " target=" << _porResultState->stateID << endl;
@@ -918,6 +937,9 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #ifdef POR_DIAGNOSTICS
                 std::vector<std::pair<long, int>> diagnosticTargets;
 #endif
+                #ifdef ARIA_JOURNAL_FRAGMENT
+                journalTrials.clear();
+                #endif
                 bool provisoSatisfied = true;
 #if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
 #[[#if defined(ARIA_JOURNAL_FRAGMENT) || !defined(POR_LEGACY_PROVISO)]]#
@@ -944,6 +966,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #endif
                         #ifdef ARIA_JOURNAL_FRAGMENT
                         checkInactiveTrial = !candidateIsFull && candidate.inactiveGuard;
+                        journalTrialSlot = candidateIsFull ? -1 : alternativesCounter;
                         #endif
                         nonDetTrans = executeRebec(r);
                         #ifdef ARIA_JOURNAL_FRAGMENT
@@ -960,7 +983,10 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                         }
                         #endif
 #ifdef POR_DIAGNOSTICS
-                        diagnosticTargets.emplace_back(_porResultState->stateID, porResultBundle);
+                        #ifdef ARIA_JOURNAL_FRAGMENT
+                        if (!stagedJournalOutcome)
+                        #endif
+                            diagnosticTargets.emplace_back(_porResultState->stateID, porResultBundle);
 #endif
                         unmarshalRebecs(current.state->rebsIndex, current.state->shiftTimes[current.stateActiveBundleNumber].shift);
                         #ifdef DEBUG_LEVEL_2
@@ -974,7 +1000,9 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                         // the complete enabled set. Closed FULL barriers are explicit.
 #if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
 #[[#if defined(ARIA_JOURNAL_FRAGMENT) || !defined(POR_LEGACY_PROVISO)]]#
+                        #ifndef ARIA_JOURNAL_FRAGMENT
                         if (!candidateIsFull) successors.push_back(_porResultState);
+                        #endif
 #endif
 #end
                         if (!isPorSuccessorAllowed(candidateIsFull)) {
@@ -1006,6 +1034,17 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #[[#if defined(ARIA_JOURNAL_FRAGMENT) || !defined(POR_LEGACY_PROVISO)]]#
                 // Commit all retained outcomes together, after the entire trial passes.
                 if (reductionApplied && !candidateIsFull) {
+                    #ifdef ARIA_JOURNAL_FRAGMENT
+                    for (auto& trial : journalTrials) {
+                        auto* target = publishJournalTrial(trial);
+                        successors.push_back(target);
+#ifdef POR_DIAGNOSTICS
+                        diagnosticTargets.emplace_back(target->stateID, 0);
+#endif
+                    }
+                    unmarshalRebecs(current.state->rebsIndex,
+                        current.state->shiftTimes[current.stateActiveBundleNumber].shift);
+                    #endif
                     const bool inserted = partialSuccessors.emplace(current.state, std::move(successors)).second;
                     #ifdef ARIA_JOURNAL_FRAGMENT
                     if (!inserted)
@@ -1112,6 +1151,42 @@ TimedModelChecker::JournalWords TimedModelChecker::journalWords(int consume) con
 }
 #endif
 
+#[[#if defined(ARIA_JOURNAL_FRAGMENT) && defined(PO)]]#
+TimedBFSState* TimedModelChecker::publishJournalTrial(JournalTrial& trial) {
+    unmarshalRebecs(trial.key.rebsIndex, trial.offsets.shift);
+    byte result;
+    TIME_TYPE shift;
+    auto node = storeRecentlyCreatedState(result, shift, current.state,
+        current.stateActiveBundleNumber, trial.actor);
+    if (node.stateActiveBundleNumber != 0 || shift != 0)
+        throw JournalBoundaryException("shifted staged successor in --journal-fragment");
+    if (result & NEW_STATE) {
+        node.currentTime = 0;
+        node.state->openCount++;
+        openBorderQueue.push(node);
+        #ifdef EXPORT_STATE_SPACE
+        exportState(node, statespace);
+        #endif
+    }
+    #ifdef EXPORT_STATE_SPACE
+#if($tokenQueueVariablePayload)
+    statespace << "<transition source=\"" << current.state->stateID << "_" << current.stateActiveBundleNumber
+               << "\" destination=\"" << node.state->stateID << "_0\" executionTime=\"0\" shift=\"0\">"
+               << "<messageserver sender=\"" << trial.sender << "\" owner=\"" << rebecs[trial.actor]->getName()
+               << "\" title=\"" << trial.action << "\" payload=\"" << trial.payload << "\"/></transition>" << endl;
+#else
+    exportTransition(current, node, trial.sender, rebecs[trial.actor]->getName(),
+        trial.action, 0, 0, statespace);
+#end
+    #endif
+#ifdef POR_DIAGNOSTICS
+    cerr << "POR_COMMITTED_STEP state=" << current.state->stateID
+         << " actor=" << rebecs[trial.actor]->getName() << " slot=" << trial.slot << endl;
+#endif
+    return node.state;
+}
+#endif
+
 long TimedModelChecker::executeRebec(int rebecId) {
 
 	long nonDetTrans;
@@ -1143,6 +1218,11 @@ long TimedModelChecker::executeRebec(int rebecId) {
     #ifdef ARIA_JOURNAL_FRAGMENT
     const bool checkInactive = checkInactiveTrial;
     checkInactiveTrial = false;
+    #ifdef PO
+    const int trialSlot = journalTrialSlot;
+    journalTrialSlot = -1;
+    stagedJournalOutcome = false;
+    #endif
     // The chosen occurrence is already the head. Model consumption before running it.
     const JournalWords expected = checkInactive ? journalWords(rebecId) : JournalWords{};
     #endif
@@ -1203,6 +1283,31 @@ long TimedModelChecker::executeRebec(int rebecId) {
         throw;
 	}
     #endif
+#[[#if defined(ARIA_JOURNAL_FRAGMENT) && defined(PO)]]#
+    // Faults and deadlocks retain their normal first-error behavior. Store
+    // normal trial outcomes in local actor tables only, until the decision passes.
+    if (trialSlot >= 0 && hasPending) {
+        journalTrials.emplace_back();
+        auto& trial = journalTrials.back();
+        trial.actor = rebecId;
+        trial.slot = trialSlot;
+        marshalRebecs(trial.key.rebsIndex, trial.offsets.shift);
+        for (auto offset : trial.offsets.shift)
+            if (offset != 0)
+                throw JournalBoundaryException("nonzero offset in staged journal outcome");
+        _porResultState = bfsStorage->exists(trial.key);
+        _porResult = _porResultState ? static_cast<byte>(0) : static_cast<byte>(NEW_STATE);
+        #ifdef EXPORT_STATE_SPACE
+        trial.action = actionName;
+        trial.sender = sender;
+#if($tokenQueueVariablePayload)
+        trial.payload = payload;
+#end
+        #endif
+        stagedJournalOutcome = true;
+        return nonDetTrans;
+    }
+#endif
     OpenBorderNode newState = storeRecentlyCreatedState(result, shift, current.state, current.stateActiveBundleNumber, rebecId);
     #ifdef ARIA_JOURNAL_FRAGMENT
     if (newState.stateActiveBundleNumber != 0 || shift != 0)

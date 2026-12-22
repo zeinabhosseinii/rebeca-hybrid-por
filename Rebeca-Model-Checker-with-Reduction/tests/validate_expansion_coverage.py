@@ -30,8 +30,12 @@ def instrument(path):
     restore = ("unmarshalRebecs(current.state->rebsIndex, "
                "current.state->shiftTimes[current.stateActiveBundleNumber].shift);")
     assert code.count(restore) == 2
-    code = code.replace(restore, '''cerr << "EXP_STEP state=" << current.state->stateID
-                        << " actor=" << rebecs[r]->getName() << " slot=" << alternativesCounter << endl;
+    code = code.replace(restore, '''
+#if defined(ARIA_JOURNAL_FRAGMENT) && defined(PO)
+                    if (!stagedJournalOutcome)
+#endif
+                        cerr << "EXP_STEP state=" << current.state->stateID
+                             << " actor=" << rebecs[r]->getName() << " slot=" << alternativesCounter << endl;
                     ''' + restore)
     path.write_text(code)
 
@@ -74,7 +78,7 @@ def collect(directory):
         parts = line.split()
         if not parts or parts[0] not in {"POR_STATE", "EXP_CHOICE", "EXP_STEP",
                                         "POR_TRIAL", "POR_FULL", "POR_EQUIVALENT_SKIP",
-                                        "POR_IDENTITY_REJECT"}:
+                                        "POR_IDENTITY_REJECT", "POR_COMMITTED_STEP"}:
             continue
         event = parts[0]
         row = dict(piece.split("=", 1) for piece in parts[1:])
@@ -86,7 +90,7 @@ def collect(directory):
             assert chosen is None and not trial
             chosen = {choice_key(sid, row["actor"], int(s))
                       for s in row["slots"].strip(",").split(",")}
-        elif event == "EXP_STEP":
+        elif event in {"EXP_STEP", "POR_COMMITTED_STEP"}:
             edge = next(pending)
             assert edge.get("source") == sid
             assert edge.find("messageserver").get("owner") == row["actor"]

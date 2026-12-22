@@ -2,6 +2,7 @@
 """Check the journal source boundary against all shipped journal benchmarks."""
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 from run_cycle_barriers import ROOT, compile_run
+from validate_expansion_coverage import parse_graph
 
 
 def generate(jar, source, directory, *options):
@@ -367,6 +369,49 @@ main { Loop left():(); Loop right():(); }
         raise ValueError(("self-loop trial must fall back to complete expansion", log))
     print("cycle-boundary rejected partial self-loop", flush=True)
 
+def check_transactional_cycle_rejection(jar, output):
+    source = output / "TrialCycle.rebeca"
+    source.write_text("""
+reactiveclass Pulse(3) {
+    statevars { int value; }
+    Pulse() { value = 0; self.tick(); }
+    msgsrv tick() { value = ?(1, 0); self.tick(); }
+}
+main { Pulse left():(); Pulse right():(); }
+""")
+
+    def graph(directory, options):
+        generated = generate(jar, source, directory, *options)
+        if generated.returncode or not (directory / "TimedModelChecker.cpp").exists():
+            raise ValueError(generated.stdout)
+        result = compile_run(directory, ["-DPOR_DIAGNOSTICS", "-DEXPORT_STATE_SPACE"])
+        if result["result"] != "satisfied":
+            raise ValueError(result)
+        states, _, edges = parse_graph(directory)
+        outgoing = Counter(
+            (edge.find("messageserver").get("owner"), states[edge.get("destination")])
+            for edge in edges if edge.get("source") == "1_0"
+        )
+        return result, outgoing
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        full = pool.submit(graph, output / "trial-full", ())
+        journal = pool.submit(graph, output / "trial-journal", ("--aria",))
+        full_result, full_edges = full.result()
+        journal_result, journal_edges = journal.result()
+
+    log = (output / "trial-journal/errors.log").read_text().splitlines()
+    initial_trials = [line for line in log if line.startswith("POR_ALTERNATIVE state=1 phase=trial ")]
+    if (len(initial_trials) < 2 or "POR_FULL state=1" not in log
+            or not any(line.startswith("POR_JOURNAL_CYCLE_REJECT state=1 target=1") for line in log)
+            or any(line.startswith("POR_COMMIT 1_0 ") for line in log)):
+        raise ValueError(("Expected the second outcome to reject the batch", log))
+    if full_edges != journal_edges or full_result != journal_result:
+        raise ValueError(("Rejected trials must not publish states or edges",
+                          full_result, journal_result, full_edges, journal_edges))
+    print("rejected nondeterministic trials leave the same graph as complete expansion", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -407,6 +452,7 @@ def main():
     check_case_sensitive_dispatch(jar, output)
     check_priority_snapshot(jar, output)
     check_native_cycle_gate(jar, output)
+    check_transactional_cycle_rejection(jar, output)
 
 
 if __name__ == "__main__":
