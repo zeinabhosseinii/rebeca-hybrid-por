@@ -17,6 +17,10 @@ public class FileGeneratorProperties {
     public boolean isJournalFragment() { return journalFragment; }
     public void setJournalFragment(boolean enabled) { journalFragment = enabled; }
 
+    public String getMessageSymbol(String name) {
+        return journalFragment ? "ARIA_JOURNAL_MSG_" + name : name.toUpperCase();
+    }
+
     private boolean fttsFaultAudit;
     public boolean isFttsFaultAudit() { return fttsFaultAudit; }
     public void setFttsFaultAudit(boolean enabled) { fttsFaultAudit = enabled; }

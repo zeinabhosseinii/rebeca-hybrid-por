@@ -30,6 +30,9 @@
         std::vector<int> alternatives; // retain every parameter/nondeterministic branch
         bool inactiveGuard;
     };
+    #ifdef ARIA_JOURNAL_FRAGMENT
+    bool journalCandidateMatches(const PorCandidate& candidate, int eligibleSlots) const;
+    #endif
     std::vector<PorCandidate> collectPorCandidates(int r, TIME_TYPE execTime);
 #if($ariaPropertyFilterEnabled && $tokenQueueCertified)
     bool isNullaryQueueCandidateSafe(int r, TIME_TYPE execTime);
@@ -516,6 +519,26 @@ int TimedModelChecker::bestPossibleSchedulingPriority() const {
     return best;
 }
 
+#ifdef ARIA_JOURNAL_FRAGMENT
+bool TimedModelChecker::journalCandidateMatches(const PorCandidate& candidate, int eligibleSlots) const {
+    if (candidate.messageId < 0 || candidate.alternatives.empty()) return false;
+    const auto* actor = rebecs[candidate.actor];
+    if (candidate.messageId == 0 &&
+        candidate.alternatives.size() != static_cast<size_t>(eligibleSlots)) return false;
+    int previous = -1;
+    for (int slot : candidate.alternatives) {
+        if (slot <= previous || slot >= eligibleSlots) return false;
+        if (candidate.messageId == 0) {
+            if (slot != previous + 1) return false;
+        } else if (actor->messageQueue[slot] != static_cast<MessageId>(candidate.messageId)) {
+            return false;
+        }
+        previous = slot;
+    }
+    return true;
+}
+#endif
+
 bool TimedModelChecker::isPorCandidateFull(const PorCandidate& candidate, TIME_TYPE currentTime, int highestPriority) {
     int r = candidate.actor;
     TIME_TYPE execTime = max(rebecs[r]->getNow(), rebecs[r]->executionTime[0]);
@@ -840,6 +863,16 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
             std::vector<PorCandidate> candidates = collectPorCandidates(r, execTime);
             for (size_t ci = 0; ci < candidates.size() && !reductionApplied && tryMoreCandidates; ci++) {
                 const PorCandidate& candidate = candidates[ci];
+                #ifdef ARIA_JOURNAL_FRAGMENT
+                if (candidate.actor != r ||
+                    !journalCandidateMatches(candidate, getNumberOfAlternatives(r, execTime))) {
+#ifdef POR_DIAGNOSTICS
+                    cerr << "POR_IDENTITY_REJECT state=" << current.state->stateID << endl;
+#endif
+                    tryMoreCandidates = false;
+                    break;
+                }
+                #endif
                 bool candidateIsFull = isPorCandidateFull(candidate, currentTime, highestPriority);
                 // A send can activate a stronger priority and disable an omitted
                 // action without sharing any of its data or queue state.

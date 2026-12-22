@@ -59,7 +59,7 @@ public:
    Notice that values 0 and 1 are reserved for EMPTY and INITIAL, respectively.*/
 #set ($cnt = $parentMSGSRVCount)
 #foreach ($methodDeclaration in $reactiveClassDeclaration.getMsgsrvs())
-\#define $methodDeclaration.getName().toUpperCase() $cnt
+\#define $fileGeneratorProperties.getMessageSymbol($methodDeclaration.getName()) $cnt
 #set ($cnt = $cnt + 1)
 #end
 
@@ -150,7 +150,12 @@ ${reactiveClassName}Actor::${reactiveClassName}Actor(ActorId myID, char* myName,
 	#fillHierarchy($reactiveClassDeclaration)
 	#foreach ($rcd in $hierarchy)
 		#foreach ($methodDeclaration in $rcd.getMsgsrvs())
-       		 messageNames[$counter] = (char*)"$methodDeclaration.getName().toUpperCase()";
+             #if($journalMessageLabels)
+                #set($ariaDisplayName = $journalMessageLabels.get($methodDeclaration.getName()))
+             #else
+                #set($ariaDisplayName = $methodDeclaration.getName().toUpperCase())
+             #end
+             messageNames[$counter] = (char*)"$ariaDisplayName";
        		 #setMessageAnnotationsBasedSpecification()
       		 #set ($counter = $counter + 1)
   	 	#end	
@@ -172,7 +177,7 @@ void ${reactiveClassName}Actor::exportAMessageInXML(ostream &out, string tab, in
         int i = 0;
         switch (messageQueue[cnt]) {
 	        #foreach ($methodDeclaration in $reactiveClassDeclaration.getMsgsrvs())
-            case $methodDeclaration.getName().toUpperCase(): {
+            case $fileGeneratorProperties.getMessageSymbol($methodDeclaration.getName()): {
                 #retrieveListFromArray("paramQueue[cnt]" "i" $methodDeclaration.getFormalParameters() true "_ref_")
                 out << "$methodDeclaration.getName()("
                 #foreach ($paramDeclaration in $methodDeclaration.getFormalParameters())
@@ -265,7 +270,7 @@ void ${reactiveClassName}Actor::marshalActorToArray(byte* array) {
 #if ($fileGeneratorProperties && $fileGeneratorProperties.isAriaReduction() && $_dpSet && !$_dpSet.isEmpty())
             switch (messageQueue[i]) {
     #foreach($_dpName in $_dpSet)
-                case $_dpName.toUpperCase():
+                case $fileGeneratorProperties.getMessageSymbol($_dpName):
                     memset(&array[marshalIndex], 0, maxParamLength);
                     marshalIndex += maxParamLength;
                     break;
@@ -376,7 +381,7 @@ long ${reactiveClassName}Actor::methodSelectorAndExecutor() {
     switch (messageQueue[0]) {
 
         #foreach ($methodDeclaration in $reactiveClassDeclaration.getMsgsrvs())
-            case $methodDeclaration.getName().toUpperCase():
+            case $fileGeneratorProperties.getMessageSymbol($methodDeclaration.getName()):
                 {
                     #set($parameters = $methodDeclaration.getFormalParameters())
                     #if($parameters.size() == 1 && $parameters.get(0).getType().getTypeName() == "int" &&
@@ -427,7 +432,7 @@ long ${reactiveClassName}Actor::methodSelectorAndExecutor() {
         #putParameters($methodDeclaration.getFormalParameters() true)
   	  ){
         queueTail = 0;
-        enqueueMessage($methodDeclaration.getName().toUpperCase(), senderId);
+        enqueueMessage($fileGeneratorProperties.getMessageSymbol($methodDeclaration.getName()), senderId);
 
         if (maxParamLength != 0) {
             int index = 0;
@@ -451,7 +456,7 @@ int ${reactiveClassName}Actor::compareMessagePayload(MessageId tag, const byte* 
         #end
     #end
     #if($hasReference)
-        case $method.getName().toUpperCase(): {
+        case $fileGeneratorProperties.getMessageSymbol($method.getName()): {
             size_t offset = 0;
             size_t scalarStart = 0;
         #foreach($param in $method.getFormalParameters())
@@ -481,7 +486,7 @@ int ${reactiveClassName}Actor::compareMessagePayload(MessageId tag, const byte* 
                 memcmp(left + scalarStart, right + scalarStart, maxParamLength - scalarStart);
         }
     #else
-        case $method.getName().toUpperCase():
+        case $fileGeneratorProperties.getMessageSymbol($method.getName()):
             return AbstractActor::compareMessagePayload(tag, left, right);
     #end
 #end
@@ -558,7 +563,7 @@ void ${reactiveClassName}Actor::marshalParamsWithPerm(byte* output, byte* params
     if (maxParamLength > 0) memcpy(output, params, maxParamLength);
     switch (msgType) {
     #foreach($methodDeclaration in $reactiveClassDeclaration.getMsgsrvs())
-    case $methodDeclaration.getName().toUpperCase(): {
+    case $fileGeneratorProperties.getMessageSymbol($methodDeclaration.getName()): {
         #set($_offset = 0)
         #foreach($paramDec in $methodDeclaration.getFormalParameters())
           #set($_type = $paramDec.getType())
@@ -595,7 +600,8 @@ void ${reactiveClassName}Actor::marshalParamsWithPerm(byte* output, byte* params
 
 #foreach ($methodDeclaration in $reactiveClassDeclaration.getMsgsrvs())
 	#if (!$methodDeclaration.isAbstract())      
-	\#define _RETURN_ goto _RETURN_POINT_$methodDeclaration.getName().toUpperCase()
+    #set($returnLabel = $fileGeneratorProperties.getMessageSymbol($methodDeclaration.getName()))
+	\#define _RETURN_ goto _RETURN_POINT_${returnLabel}
 	    long ${reactiveClassName}Actor::msgsrv$methodDeclaration.getName() (
     	#putParameters($methodDeclaration.getFormalParameters() false)
     ) {

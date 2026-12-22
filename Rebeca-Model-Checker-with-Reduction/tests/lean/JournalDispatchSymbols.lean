@@ -1,0 +1,166 @@
+import NativeMessageIds
+import VerifiedJournalResult
+
+namespace AriaJournalDispatchSymbols
+
+open AriaNativeMessageIds AriaTimedJournalProof
+
+def symbol (name : String) : String := "ARIA_JOURNAL_MSG_" ++ name
+
+theorem symbol_exact (left right : String) : symbol left = symbol right ↔ left = right := by
+  constructor
+  · intro same
+    have data := congrArg String.data same
+    simp only [symbol, String.data_append] at data
+    have suffix := List.append_cancel_left data
+    cases left
+    cases right
+    cases suffix
+    rfl
+  · exact congrArg symbol
+
+/-- Constructors are separate from message servers. The generated FTTS
+    switch is built from the declaration list beginning at positive ID 1. -/
+def emitCases (first : Nat) : List (String × H) → List (Nat × String × H)
+  | [] => []
+  | (name, body) :: rest => (first, symbol name, body) :: emitCases (first + 1) rest
+
+def switchCase (table : List (Nat × String × H)) (tag : Nat) : Option (String × H) :=
+  (table.find? fun entry => entry.1 == tag).map Prod.snd
+
+theorem switch_offset_exact (handlers : List (String × H)) (first offset : Nat) :
+    switchCase (emitCases first handlers) (first + offset) =
+      handlers[offset]?.map (fun (name, body) => (symbol name, body)) := by
+  induction handlers generalizing first offset with
+  | nil => simp [emitCases, switchCase]
+  | cons handler rest ih =>
+    obtain ⟨name, body⟩ := handler
+    cases offset with
+    | zero => simp [emitCases, switchCase]
+    | succ index =>
+      have different : first ≠ first + (index + 1) := by omega
+      rw [show first + (index + 1) = first + 1 + index from by omega] at different
+      simp only [emitCases, switchCase, List.find?_cons, List.getElem?_cons_succ]
+      simp only [show first + (index + 1) = first + 1 + index from by omega,
+        beq_eq_false_iff_ne.mpr different, Bool.false_eq_true, if_false]
+      exact ih (first + 1) index
+
+theorem switch_empty_marker (handlers : List (String × H)) :
+    switchCase (emitCases 1 handlers) 0 = none := by
+  have empty (start : Nat) (positive : start ≠ 0) :
+      switchCase (emitCases start handlers) 0 = none := by
+    induction handlers generalizing start with
+    | nil => rfl
+    | cons handler rest ih =>
+      obtain ⟨name, body⟩ := handler
+      simp only [emitCases, switchCase, List.find?_cons,
+        beq_eq_false_iff_ne.mpr positive, Bool.false_eq_true, if_false]
+      exact ih (start + 1) (by omega)
+  exact empty 1 (by decide)
+
+/-- Byte encoding, generated symbol, and selected body agree with the
+    original declaration even if another name differs only in case. -/
+theorem restored_switch_identity (handlers : List (String × H)) (offset : Nat)
+    (fits : offset + 1 < 4294967296) :
+    switchCase (emitCases 1 handlers) (decode (encode (offset + 1))) =
+      handlers[offset]?.map (fun (name, body) => (symbol name, body)) := by
+  rw [decode_encode _ fits, Nat.add_comm offset 1]
+  exact switch_offset_exact handlers 1 offset
+
+structure Scheduled where
+  label : Nat
+  actor : Nat
+  message : Nat
+  clock : Int32
+  deadline : Int32
+
+def fromDeclarations (declared : Nat → List (String × Handler lookup S)) (a : Scheduled) :
+    Option (Candidate lookup S) :=
+  if a.message = 0 then none
+  else ((declared a.actor)[a.message - 1]?).map (fun (_, body) =>
+    ⟨a.label, a.clock, a.deadline, body⟩)
+
+def fromSwitch (declared : Nat → List (String × Handler lookup S)) (a : Scheduled) :
+    Option (Candidate lookup S) :=
+  (switchCase (emitCases 1 (declared a.actor)) a.message).map (fun (_, body) =>
+    ⟨a.label, a.clock, a.deadline, body⟩)
+
+theorem switch_schedule_entry_exact (declared : Nat → List (String × Handler lookup S))
+    (a : Scheduled) : fromSwitch declared a = fromDeclarations declared a := by
+  unfold fromSwitch fromDeclarations
+  split
+  · rename_i empty
+    rw [empty, switch_empty_marker]
+    rfl
+  · rename_i positive
+    have message : 1 + (a.message - 1) = a.message := by omega
+    rw [← message, switch_offset_exact]
+    simp only [message, Option.map_map]
+    congr 1
+
+/-- The runtime guard reads the eligible prefix of the restored queue.
+    A named choice must agree with the message in every selected slot.
+    A zero tag denotes the entire eligible actor prefix. -/
+def checkChoiceIdentity (eligible : List Nat) (claimed : Nat) (slots : List Nat) : Bool :=
+  !slots.isEmpty &&
+    if claimed = 0 then decide (slots = List.range eligible.length)
+    else slots.all fun slot => eligible[slot]? == some claimed
+
+theorem named_choice_resolves
+    {eligible : List Nat} {claimed : Nat} {slots : List Nat}
+    (checked : checkChoiceIdentity eligible claimed slots = true)
+    (named : claimed ≠ 0) {slot : Nat} (selected : slot ∈ slots) :
+    eligible[slot]? = some claimed := by
+  simp only [checkChoiceIdentity, named, if_false, Bool.and_eq_true, List.all_eq_true,
+    beq_iff_eq] at checked
+  exact checked.2 slot selected
+
+theorem union_covers_eligible
+    {eligible : List Nat} {slots : List Nat}
+    (checked : checkChoiceIdentity eligible 0 slots = true) :
+    slots = List.range eligible.length := by
+  simp [checkChoiceIdentity] at checked
+  exact checked.2
+
+theorem named_choice_uses_declared_handler
+    (declared : Nat → List (String × Handler lookup S)) (a : Scheduled)
+    {eligible : List Nat} {slots : List Nat} {slot : Nat}
+    (checked : checkChoiceIdentity eligible a.message slots = true)
+    (named : a.message ≠ 0) (selected : slot ∈ slots) :
+    fromSwitch declared { a with message := eligible[slot]?.getD 0 } =
+      fromDeclarations declared a := by
+  have message := named_choice_resolves checked named selected
+  cases a
+  change fromSwitch declared _ = fromDeclarations declared _
+  simp only [message, Option.getD_some]
+  exact switch_schedule_entry_exact declared _
+
+/-- Connect the dispatch table to fault reachability after publication.
+    The body assigned to each declaration and the scheduled slots are
+    inputs to this statement, as in the existing native/reference chain. -/
+theorem published_dispatch_fault_exact
+    (declared : Nat → List (String × Handler lookup Nat))
+    (ready : Nat → List Scheduled) (drained : Nat → Bool) (select : SelectLayouts)
+    (accepted : AriaVerifiedJournalResult.publishWithTranscript initial states
+      (batch (nativeDispatch select) (fun s => (ready s).filterMap (fromSwitch declared)) drained)
+      full observe proposal = some publication)
+    (reason : Failure) :
+    AriaCond.Path (AriaPorSafety.Erase (graph (batch referenceDispatch
+      (fun s => (ready s).filterMap (fromDeclarations declared)) drained))) (.live initial)
+      (.observed reason) ↔
+    AriaCond.Path (AriaPorSafety.Erase (AriaFinitePor.step publication.edges))
+      (AriaFaultAuditCertificate.live initial) (AriaFaultAuditCertificate.fault reason) := by
+  rw [show fromSwitch declared = fromDeclarations declared from
+    funext (switch_schedule_entry_exact declared)] at accepted
+  exact AriaVerifiedJournalResult.publication_dispatch_faults_exact
+    (fun s => (ready s).filterMap (fromDeclarations declared)) drained select accepted reason
+
+example : symbol "run" ≠ symbol "RUN" := by decide
+
+#print axioms symbol_exact
+#print axioms restored_switch_identity
+#print axioms switch_schedule_entry_exact
+#print axioms named_choice_uses_declared_handler
+#print axioms published_dispatch_fault_exact
+
+end AriaJournalDispatchSymbols

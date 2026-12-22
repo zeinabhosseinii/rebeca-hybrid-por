@@ -234,6 +234,69 @@ main {{ Probe probe():(); }}
         print(name, results[0]["result"], flush=True)
 
 
+def check_case_sensitive_dispatch(jar, output):
+    source = output / "CaseDispatch.rebeca"
+    source.write_text("""
+reactiveclass Probe(5) {
+    statevars { int phase; }
+    Probe() { phase = 0; self.run(7); self.RUN(9); self.max_time(); }
+    @globalPriority(1)
+    msgsrv run(int value) { assertion(phase == 0 && value == 7); phase = 1; }
+    @globalPriority(2)
+    msgsrv RUN(int value) { assertion(phase == 1 && value == 9); phase = 2; }
+    @globalPriority(3)
+    msgsrv max_time() { assertion(phase == 2); }
+}
+main { Probe probe():(); }
+""")
+    directory = output / "case-sensitive-dispatch"
+    generation = generate(jar, source, directory, "--aria")
+    if generation.returncode or not (directory / "ProbeActor.cpp").exists():
+        raise ValueError(generation.stdout)
+    result = compile_run(directory, ["-DPOR_DIAGNOSTICS", "-fsanitize=undefined",
+                                     "-fno-sanitize-recover=all"])
+    diagnostics = (directory / "errors.log").read_text()
+    dispatched = [line.rsplit("action=", 1)[1] for line in diagnostics.splitlines()
+                  if line.startswith("POR_ALTERNATIVE ")]
+    if result["result"] != "deadlock" or dispatched != ["run", "RUN", "MAX_TIME"]:
+        raise ValueError((result, dispatched))
+    print("case-sensitive handler dispatch preserves both arguments and deadline sentinel", flush=True)
+
+    directory = output / "corrupt-candidate-identity"
+    generation = generate(jar, source, directory, "--aria")
+    if generation.returncode or not (directory / "TimedModelChecker.cpp").exists():
+        raise ValueError(generation.stdout)
+    checker = directory / "TimedModelChecker.cpp"
+    original = checker.read_text()
+    anchor = "const PorCandidate& candidate = candidates[ci];"
+    if original.count(anchor) != 1:
+        raise ValueError("Missing or ambiguous candidate")
+    checker.write_text(original.replace(anchor, "PorCandidate candidate = candidates[ci]; candidate.messageId = 99;"))
+    result = compile_run(directory, ["-DPOR_DIAGNOSTICS", "-fsanitize=undefined",
+                                     "-fno-sanitize-recover=all"])
+    diagnostics = (directory / "errors.log").read_text()
+    dispatched = [line.rsplit("action=", 1)[1] for line in diagnostics.splitlines()
+                  if line.startswith("POR_ALTERNATIVE ")]
+    if ("POR_IDENTITY_REJECT state=1" not in diagnostics or "POR_FULL state=1" not in diagnostics
+            or "POR_COMMIT " in diagnostics or result["result"] != "deadlock"
+            or dispatched != ["run", "RUN", "MAX_TIME"]):
+        raise ValueError((result, diagnostics))
+    print("mismatched candidate tag rejected with complete expansion", flush=True)
+
+    source = output / "ActorFilenameCollision.rebeca"
+    source.write_text("""
+reactiveclass Probe(2) { Probe() {} }
+reactiveclass probe(2) { probe() {} }
+main { Probe a():(); probe b():(); }
+""")
+    directory = output / "actor-filename-collision"
+    generation = generate(jar, source, directory, "--aria")
+    if (generation.returncode != 2 or "generated actor filename collision" not in generation.stdout
+            or list(directory.glob("*.cpp"))):
+        raise ValueError(generation.stdout)
+    print("actor names that would overwrite generated files rejected", flush=True)
+
+
 def check_priority_snapshot(jar, output):
     source = output / "PrioritySnapshot.rebeca"
     source.write_text("""
@@ -341,6 +404,7 @@ def main():
     check_json_cannot_hide_index_dependency(jar, output)
     check_native_time_boundary(jar, output)
     check_implicit_self_send(jar, output)
+    check_case_sensitive_dispatch(jar, output)
     check_priority_snapshot(jar, output)
     check_native_cycle_gate(jar, output)
 

@@ -1,6 +1,8 @@
 package org.rebecalang.rmc;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -31,7 +33,12 @@ final class JournalFragment {
         require(code.getGlobalVariables().isEmpty() && code.getEnvironmentVariables().isEmpty()
                 && code.getFeatureVariables().isEmpty() && code.getRecordDeclaration().isEmpty()
                 && code.getInterfaceDeclaration().isEmpty(), "global, environment, feature, record or interface declaration");
+        // Actor names serve as generated filenames and header guards. Use the
+        // same restriction on case-sensitive and case-insensitive hosts.
+        var generatedActorNames = new HashSet<>(Set.of("abstract", "abstracttimed"));
         for (var actor : code.getReactiveClassDeclaration()) {
+            require(generatedActorNames.add(actor.getName().toLowerCase(Locale.ROOT)),
+                    "generated actor filename collision " + actor.getName());
             require(actor.getClass() == ReactiveClassDeclaration.class && actor.getExtends() == null
                     && actor.getImplements().isEmpty() && actor.getSynchMethods().isEmpty()
                     && actor.getAnnotations().isEmpty() && !actor.isAbstract(),

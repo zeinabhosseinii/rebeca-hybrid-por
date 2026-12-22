@@ -4,10 +4,12 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Hashtable;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import org.apache.velocity.Template;
@@ -377,6 +379,17 @@ public class CoreRebecaFileGenerator extends AbstractFileGenerator {
 		}
 
 		context.put("parentMSGSRVCount", parentMethodCounts(baseClassDeclaration));
+		if (fileGeneratorProperties.isJournalFragment()) {
+			var folded = new HashMap<String, Integer>();
+			var displayNames = new HashMap<String, String>();
+			for (var method : baseClassDeclaration.getMsgsrvs())
+				folded.merge(method.getName().toUpperCase(Locale.ROOT), 1, Integer::sum);
+			for (var method : baseClassDeclaration.getMsgsrvs()) {
+				String label = method.getName().toUpperCase(Locale.ROOT);
+				displayNames.put(method.getName(), folded.get(label) == 1 ? label : method.getName());
+			}
+			context.put("journalMessageLabels", displayNames);
+		}
 		context.put("baseClasses", baseClasses);
 
 		getAllConstructorCallNames(baseClassDeclaration, constructorCallClasses);

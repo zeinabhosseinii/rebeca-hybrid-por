@@ -73,7 +73,8 @@ def collect(directory):
     for line in (directory / "diagnostics.log").read_text().splitlines():
         parts = line.split()
         if not parts or parts[0] not in {"POR_STATE", "EXP_CHOICE", "EXP_STEP",
-                                        "POR_TRIAL", "POR_FULL", "POR_EQUIVALENT_SKIP"}:
+                                        "POR_TRIAL", "POR_FULL", "POR_EQUIVALENT_SKIP",
+                                        "POR_IDENTITY_REJECT"}:
             continue
         event = parts[0]
         row = dict(piece.split("=", 1) for piece in parts[1:])
@@ -98,6 +99,9 @@ def collect(directory):
                 trial.append(observed)
         elif event == "POR_EQUIVALENT_SKIP":
             skipped += 1
+        elif event == "POR_IDENTITY_REJECT":
+            assert chosen is not None and not trial
+            chosen = None
         elif event == "POR_TRIAL":
             assert chosen is not None
             if row["accepted"] == "1":

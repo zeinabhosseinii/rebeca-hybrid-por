@@ -1485,3 +1485,29 @@ trial. Universal coverage of the omitted prefixes still depends on
 the typed handler and dependency analyses. The mutation test inserts
 a write in the generated inactive handler and checks equality of the
 initial fallback expansion against unreduced exploration.
+
+### Dispatch names and candidate identity
+
+The journal backend emits case-sensitive, prefixed C++ symbols for
+message IDs. Those symbols are shared by enqueue, dispatch, argument
+decoding, payload comparison and return labels. The exported trace
+keeps the existing uppercase label when it is unique within the
+actor, and uses the original spelling when a case-folded label would
+identify multiple handlers. Actor declarations that would alias a
+generated filename are rejected before creating C++ files.
+
+A journal candidate must refer to the current actor and to increasing
+slot indices in the actual eligible prefix. The selected frames of a
+named candidate must have its declared message ID. An actor union
+covers the entire eligible actor prefix. A mismatch falls back to full
+expansion before executing the candidate.
+
+`JournalDispatchSymbols.lean` proves that the internal symbols are
+injective, restored message IDs select the intended registration, and
+a checked named candidate resolves the declaration associated with
+its real queue occurrence. It connects the modeled dispatch table to
+the audited-publication fault theorem. Handler body semantics and the
+online independence and visibility obligations remain separate
+premises. Native regressions exercise `run` and `RUN` with different
+arguments, a handler called `max_time`, and an injected candidate
+message ID mismatch.
