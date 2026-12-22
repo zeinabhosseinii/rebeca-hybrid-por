@@ -1539,3 +1539,29 @@ These results still take primitive handler and guard interpretations,
 and accepted candidate independence and visibility, as proof inputs.
 They do not give a universal Java/C++ whole-handler implementation
 theorem or establish the validity of every scheduler decision.
+
+### Scalar guards and disjoint fault witnesses
+
+Explicit signed byte and short casts in the journal fragment compute
+the fixed-width wrapped value before converting to the C++ destination
+type. The final conversion receives an in-range integer. The native
+regression checks both ends of each range and short-circuit guards
+whose skipped operands would divide by zero.
+
+`JournalScalarGuards.lean` proves agreement for modeled scalar
+arithmetic, signed casts, comparisons, and short-circuit Boolean
+operators. It incorporates these expressions into the checked handler
+control flow and the publication theorem. Reading actual stores and
+extracting all Java and C++ expressions still require a correspondence
+proof.
+
+`JournalDisjointActions.lean` derives commutation and preservation of
+observations of the other region for disjoint local steps. Its fault
+theorem also handles an omitted transition that goes directly to an
+error: a normal selected move can be replayed before that same fault.
+It does not require the terminal fault state to have any outgoing
+move. A concrete Lean example and a generated C++ regression check an
+independent actor writing a field before a second actor's assertion
+violation. The theorem requires a verified partition and a complete
+set of selected outcomes; a proof connecting all journal policies to
+these premises is still open.

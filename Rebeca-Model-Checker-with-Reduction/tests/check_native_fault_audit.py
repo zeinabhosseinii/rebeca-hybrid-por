@@ -36,6 +36,22 @@ CASES = (
             if (sum == 2) { int high = 2147483647; high = high + 1; }
         }
         """, {"assertion": 1, "numericOverflow": 1, "deadlock": 1}),
+    ("cast-guards", "self.start();", """
+        msgsrv start() {
+            int choice = ?(0, 1, 2);
+            int value = 128;
+            if (choice == 1) value = -129;
+            if (choice == 2) value = 32768;
+            int divisor = 0;
+            if (value == 128) {
+                assertion((byte) value == -128);
+            } else if (value == -129) {
+                assertion(!((byte) value == 127 && (1 / divisor == 0)));
+            } else {
+                assertion((short) value != -32768);
+            }
+        }
+        """, {"assertion": 1, "zeroDivisor": 1, "deadlock": 1}),
     ("late", "self.start() after(2) deadline(1);", """
         msgsrv start() { assertion(false); }
         """, {"deadlineMissed": 1}),
@@ -192,6 +208,22 @@ example (reason : AriaTimedJournalProof.Failure) :=
   publication_control_fault_exact AriaJournalHandlerControlFixture.noLayout
     controlSchedule controlDrained loopAuditAccepted reason
 """
+    if case == "cast-guards":
+        extra_import = "import JournalScalarGuardsFixture"
+        reference_check = """
+open AriaJournalScalarGuards
+
+def failedProposal : Proposal := ⟨[], [], [], fun _ => 0, fun _ => .full, 0⟩
+
+theorem castGuardAuditAccepted :
+    publishWithTranscript 0 states AriaJournalScalarGuardsFixture.castGuardNative emitted
+      (fun _ => 0) failedProposal = some ⟨emitted, []⟩ := by decide
+
+example (reason : AriaTimedJournalProof.Failure) :=
+  published_scalar_guard_faults AriaJournalScalarGuardsFixture.noLayout
+    AriaJournalScalarGuardsFixture.schedule AriaJournalScalarGuardsFixture.drained
+    castGuardAuditAccepted reason
+"""
     path.write_text(f"""import FaultAuditCertificateFixture
 import VerifiedJournalResult
 {extra_import}
@@ -214,7 +246,7 @@ def run_case(directory, rmc, case):
         }}
         main {{ Probe probe():(); }}
     """)
-    fragment = ["--journal-fragment"] if name == "loop-control" else []
+    fragment = ["--journal-fragment"] if name in {"loop-control", "cast-guards"} else []
     run_tool(["java", "-jar", rmc, "-s", source, "-e", "TIMED_REBECA",
               "-v", "2.3", "--aria-fault-audit", *fragment, "-o", path], path, "generate.log")
     flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"]
@@ -253,6 +285,10 @@ def run_case(directory, rmc, case):
         if entries != [("fault", "assertion"), ("advance", "2_0"),
                        ("advance", "2_0"), ("fault", "numericOverflow")]:
             raise ValueError(("Loop choice replay disagrees with the reference", entries))
+    if name == "cast-guards":
+        entries = [(outcome, value) for _, _, outcome, value in rows["1_0"]]
+        if entries != [("advance", "2_0"), ("fault", "zeroDivisor"), ("fault", "assertion")]:
+            raise ValueError(("Scalar guard trace disagrees with the reference", entries))
     emit_lean(path / "Audit.lean", rows, frames, name)
     return name, len(rows), dict(faults)
 

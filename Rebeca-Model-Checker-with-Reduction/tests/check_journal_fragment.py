@@ -104,6 +104,41 @@ main {{ Probe probe():(); }}
         print(name, result["result"], flush=True)
 
 
+def check_signed_cast_guards(jar, output):
+    source = output / "SignedCastGuards.rebeca"
+    source.write_text("""
+reactiveclass Probe(2) {
+    Probe() { self.run(); }
+    msgsrv run() {
+        int value = 128;
+        byte b = (byte) value;
+        assertion(b == -128);
+        value = -129;
+        if ((byte) value != 127) assertion(false);
+        value = 32768;
+        short s = (short) value;
+        assertion(s == -32768);
+        value = -32769;
+        int divisor = 0;
+        assertion((short) value == 32767 || (1 / divisor == 0));
+        if ((byte) value != -1 && (1 / divisor == 0)) assertion(false);
+    }
+}
+main { Probe probe():(); }
+""")
+    directory = output / "signed-cast-guards"
+    generation = generate(jar, source, directory, "--aria")
+    if generation.returncode or not (directory / "ProbeActor.cpp").exists():
+        raise ValueError(generation.stdout)
+    code = (directory / "ProbeActor.cpp").read_text()
+    if "ariaJournalNarrow<byte>" not in code or "ariaJournalNarrow<short>" not in code:
+        raise ValueError("Missing portable signed cast lowering")
+    result = compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+    if result["result"] != "deadlock":
+        raise ValueError(("signed cast guard or short circuit disagreed", result))
+    print("signed byte/short casts and short-circuit guards matched at boundaries", flush=True)
+
+
 def check_json_cannot_hide_index_dependency(jar, output):
     source = output / "IndexedDependency.rebeca"
     source.write_text("""
@@ -369,6 +404,40 @@ main { Loop left():(); Loop right():(); }
         raise ValueError(("self-loop trial must fall back to complete expansion", log))
     print("cycle-boundary rejected partial self-loop", flush=True)
 
+def check_independent_terminal_fault(jar, output):
+    source = output / "IndependentFault.rebeca"
+    source.write_text("""
+reactiveclass Safe(2) {
+    statevars { int value; }
+    Safe() { value = 0; self.run(); }
+    msgsrv run() { value = 1; }
+}
+reactiveclass Faulty(2) {
+    Faulty() { self.run(); }
+    msgsrv run() { assertion(false); }
+}
+main { Safe good():(); Faulty bad():(); }
+""")
+
+    def verify(directory, *options):
+        generation = generate(jar, source, directory, *options)
+        if generation.returncode or not (directory / "TimedModelChecker.cpp").exists():
+            raise ValueError(generation.stdout)
+        return compile_run(directory, ["-DPOR_DIAGNOSTICS"])
+
+    journal = output / "disjoint-fault-journal"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reduced = pool.submit(verify, journal, "--aria")
+        complete = pool.submit(verify, output / "disjoint-fault-full")
+        reports = (complete.result(), reduced.result())
+    diagnostics = (journal / "errors.log").read_text()
+    if any(report["result"] != "assertion failed" for report in reports):
+        raise ValueError(reports)
+    if "POR_COMMIT 1_0 good 0," not in diagnostics:
+        raise ValueError(("The disjoint action was not selected before the fault", diagnostics))
+    print("disjoint selected action and full expansion both preserve the terminal fault", flush=True)
+
+
 def check_transactional_cycle_rejection(jar, output):
     source = output / "TrialCycle.rebeca"
     source.write_text("""
@@ -446,6 +515,7 @@ def main():
     print(f"{len(models)} admitted models and eight rejection cases")
     check_indexed_arithmetic(jar, output)
     check_expression_fault_order(jar, output)
+    check_signed_cast_guards(jar, output)
     check_json_cannot_hide_index_dependency(jar, output)
     check_native_time_boundary(jar, output)
     check_implicit_self_send(jar, output)
@@ -453,6 +523,7 @@ def main():
     check_priority_snapshot(jar, output)
     check_native_cycle_gate(jar, output)
     check_transactional_cycle_rejection(jar, output)
+    check_independent_terminal_fault(jar, output)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,194 @@
+import JournalHandlerControl
+import LocalSviScalars
+
+namespace AriaJournalScalarGuards
+
+open AriaTimedJournalProof
+open AriaNativeCheckedIntOps (Op)
+open AriaLocalSviScalars (signed8 signed16)
+
+def signedWord (half bits : Int) : Int :=
+  if bits < half then bits else bits - 2 * half
+
+def nativeNarrow (half value : Int) : Int :=
+  let remainder := value.tmod (2 * half)
+  signedWord half (if remainder < 0 then remainder + 2 * half else remainder)
+
+private theorem normalize_remainder (value modulus : Int) (positive : 0 < modulus) :
+    (if value.tmod modulus < 0 then value.tmod modulus + modulus else value.tmod modulus) =
+      value % modulus := by
+  have lower := Int.emod_nonneg value (by omega : modulus ≠ 0)
+  have upper := Int.emod_lt_of_pos value positive
+  have abs : (modulus.natAbs : Int) = modulus := by omega
+  rw [Int.tmod_eq_emod]
+  by_cases sign : 0 ≤ value ∨ modulus ∣ value
+  · simp [sign, Int.not_lt.mpr lower]
+  · simp only [sign, if_false, abs]
+    rw [if_pos (by omega)]
+    omega
+
+theorem narrow_byte_exact (value : Int) :
+    nativeNarrow 128 value = signed8 (value % 256) := by
+  have bits := normalize_remainder value 256 (by decide)
+  unfold nativeNarrow
+  change signedWord 128 (if value.tmod 256 < 0 then value.tmod 256 + 256 else value.tmod 256) = _
+  rw [bits]
+  unfold signedWord signed8
+  split <;> split <;> omega
+
+theorem narrow_short_exact (value : Int) :
+    nativeNarrow 32768 value = signed16 (value % 256) (value / 256 % 256) := by
+  have bits := normalize_remainder value 65536 (by decide)
+  unfold nativeNarrow
+  change signedWord 32768
+    (if value.tmod 65536 < 0 then value.tmod 65536 + 65536 else value.tmod 65536) = _
+  rw [bits]
+  dsimp [signedWord, signed16]
+  split <;> split <;> omega
+
+theorem native_narrow_range (half value : Int) (positive : 0 < half) :
+    -half ≤ nativeNarrow half value ∧ nativeNarrow half value < half := by
+  simp only [nativeNarrow, normalize_remainder value (2 * half) (by omega)]
+  have low := Int.emod_nonneg value (by omega : 2 * half ≠ 0)
+  have high := Int.emod_lt_of_pos value (by omega : 0 < 2 * half)
+  unfold signedWord
+  split <;> omega
+
+abbrev Read (S V : Type) := S → Except Failure V
+
+structure Arithmetic where
+  binary : Op → Int32 → Int32 → Except Failure Int32
+  toByte : Int32 → Int32
+  toShort : Int32 → Int32
+
+def native : Arithmetic where
+  binary op a b := (AriaNativeCheckedIntOps.execute op a b).mapError integerFailure
+  toByte n := Int32.ofInt (nativeNarrow 128 n.toInt)
+  toShort n := Int32.ofInt (nativeNarrow 32768 n.toInt)
+
+def reference : Arithmetic where
+  binary op a b :=
+    ((AriaNativeCheckedIntOps.reference op a.toInt b.toInt).map Int32.ofInt).mapError integerFailure
+  toByte n := Int32.ofInt (signed8 (n.toInt % 256))
+  toShort n := Int32.ofInt (signed16 (n.toInt % 256) (n.toInt / 256 % 256))
+
+theorem arithmetic_exact : native = reference := by
+  have binary (op : Op) (a b : Int32) :
+      native.binary op a b = reference.binary op a b := by
+    have exact := AriaNativeCheckedIntOps.execute_matches_reference op a b
+    change (AriaNativeCheckedIntOps.execute op a b).mapError integerFailure =
+      ((AriaNativeCheckedIntOps.reference op a.toInt b.toInt).map Int32.ofInt).mapError integerFailure
+    rw [← exact]
+    cases AriaNativeCheckedIntOps.execute op a b with
+    | error => rfl
+    | ok word =>
+      change Except.ok word = Except.ok (Int32.ofInt word.toInt)
+      simp
+  have b : native.toByte = reference.toByte := funext fun n => by
+    simp [native, reference, narrow_byte_exact]
+  have s : native.toShort = reference.toShort := funext fun n => by
+    simp [native, reference, narrow_short_exact]
+  have op : native.binary = reference.binary := funext fun operation => funext fun left =>
+    funext fun right => binary operation left right
+  have ext (x y : Arithmetic) (opp : x.binary = y.binary) (bb : x.toByte = y.toByte)
+      (ss : x.toShort = y.toShort) : x = y := by
+    cases x
+    cases y
+    cases opp
+    cases bb
+    cases ss
+    rfl
+  exact ext native reference op b s
+
+inductive Scalar (S : Type) where
+  | read (value : Read S Int32)
+  | binary (op : Op) (left right : Scalar S)
+  | toByte (value : Scalar S)
+  | toShort (value : Scalar S)
+
+def scalar (ops : Arithmetic) (s : S) : Scalar S → Except Failure Int32
+  | .read value => value s
+  | .binary op left right => do
+    let l ← scalar ops s left
+    let r ← scalar ops s right
+    ops.binary op l r
+  | .toByte value => (scalar ops s value).map ops.toByte
+  | .toShort value => (scalar ops s value).map ops.toShort
+
+inductive Guard (S : Type) where
+  | read (value : Read S Bool)
+  | compare (op : Int32 → Int32 → Bool) (left right : Scalar S)
+  | not (arg : Guard S)
+  | and (left right : Guard S)
+  | or (left right : Guard S)
+
+def guard (ops : Arithmetic) (s : S) : Guard S → Except Failure Bool
+  | .read value => value s
+  | .compare op left right => do
+    let l ← scalar ops s left
+    let r ← scalar ops s right
+    return op l r
+  | .not arg => (guard ops s arg).map not
+  | .and left right => do
+    let active ← guard ops s left
+    if active then guard ops s right else return false
+  | .or left right => do
+    let active ← guard ops s left
+    if active then return true else guard ops s right
+
+theorem guard_exact (s : S) (test : Guard S) :
+    guard native s test = guard reference s test := by rw [arithmetic_exact]
+
+inductive Code (lookup : String → Option AriaResolvedSend.Binding) (S : Type) where
+  | primitive (make : S → Handler lookup S)
+  | seq (first second : Code lookup S)
+  | branch (test : Guard S) (yes no : Code lookup S)
+  | loop (test : Guard S) (body : Code lookup S)
+
+def lower (ops : Arithmetic) : Code lookup S → AriaJournalHandlerControl.Body lookup S
+  | .primitive make => .primitive make
+  | .seq first second => .seq (lower ops first) (lower ops second)
+  | .branch test yes no => .branch (fun s => guard ops s test) (lower ops yes) (lower ops no)
+  | .loop test body => .loop (fun s => guard ops s test) (lower ops body)
+
+theorem native_guards_and_body_exact (select : SelectLayouts) (budget : Nat)
+    (code : Code lookup S) (source : S) :
+    AriaJournalHandlerControl.execute (nativeBody select) budget (lower native code) source =
+    AriaJournalHandlerControl.execute referenceBody budget (lower reference code) source := by
+  rw [arithmetic_exact, AriaJournalHandlerControl.native_control_exact]
+
+structure Entry (lookup : String → Option AriaResolvedSend.Binding) where
+  label : Nat
+  budget : Nat
+  code : Code lookup Nat
+
+def lowerSchedule (ops : Arithmetic) (schedule : Nat → List (Entry lookup)) :
+    Nat → List (AriaJournalHandlerControl.Scheduled lookup) :=
+  fun source => (schedule source).map fun entry =>
+    ⟨entry.label, entry.budget, lower ops entry.code⟩
+
+theorem published_scalar_guard_faults
+    (select : SelectLayouts) (schedule : Nat → List (Entry lookup)) (drained : Nat → Bool)
+    (accepted : AriaVerifiedJournalResult.publishWithTranscript initial states
+      (AriaJournalHandlerControl.expand (nativeBody select) (lowerSchedule native schedule) drained)
+      full observe proposal = some publication) (reason : Failure) :
+    AriaCond.Path (AriaPorSafety.Erase (graph
+      (AriaJournalHandlerControl.expand referenceBody (lowerSchedule reference schedule) drained)))
+      (.live initial) (.observed reason) ↔
+    AriaCond.Path (AriaPorSafety.Erase (AriaFinitePor.step publication.edges))
+      (AriaFaultAuditCertificate.live initial) (AriaFaultAuditCertificate.fault reason) := by
+  rw [arithmetic_exact] at accepted
+  exact AriaJournalHandlerControl.publication_control_fault_exact
+    select (lowerSchedule reference schedule) drained accepted reason
+
+example : native.toByte 128 = (-128 : Int32) := by decide
+example : native.toByte (-129) = (127 : Int32) := by decide
+example : native.toShort 32768 = (-32768 : Int32) := by decide
+example : native.toShort (-32769) = (32767 : Int32) := by decide
+
+#print axioms narrow_byte_exact
+#print axioms narrow_short_exact
+#print axioms native_guards_and_body_exact
+#print axioms published_scalar_guard_faults
+
+end AriaJournalScalarGuards

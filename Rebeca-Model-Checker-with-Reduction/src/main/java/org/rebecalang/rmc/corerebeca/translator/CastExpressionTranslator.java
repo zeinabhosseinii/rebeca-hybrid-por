@@ -35,6 +35,15 @@ public class CastExpressionTranslator extends AbstractStatementTranslator {
 			if (target == CoreRebecaTypeSystem.BYTE_TYPE)
 				return checkedFloatingCast(cExpression, tab, "Byte");
 		}
+		if (statementTranslatorContainer.getFileGenerationProperties().isJournalFragment()
+				&& (target == CoreRebecaTypeSystem.BYTE_TYPE || target == CoreRebecaTypeSystem.SHORT_TYPE)) {
+			Type operand = TypesAnalysisUtilities.expressionValueType(cExpression.getExpression());
+			if (operand == CoreRebecaTypeSystem.BYTE_TYPE || operand == CoreRebecaTypeSystem.SHORT_TYPE
+					|| operand == CoreRebecaTypeSystem.INT_TYPE) {
+				return tab + "ariaJournalNarrow<" + TypesAnalysisUtilities.getTypeName(target) + ">("
+						+ statementTranslatorContainer.translate(cExpression.getExpression(), "") + ")";
+			}
+		}
 		if (cExpression.getType().canTypeUpCastTo(CoreRebecaTypeSystem.REACTIVE_CLASS_TYPE)) {
 			return tab + "(dynamic_cast<" + TypesAnalysisUtilities.getTypeName(cExpression.getType()) + ">("
 					+ statementTranslatorContainer.translate(cExpression.getExpression(), "") + "))";

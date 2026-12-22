@@ -172,6 +172,18 @@ static_assert(std::numeric_limits<byte>::min() == -128 &&
               std::numeric_limits<byte>::max() == 127,
               "Rebeca byte requires signed 8-bit char");
 
+#ifdef ARIA_JOURNAL_FRAGMENT
+// The cast itself only receives a value inside the target's signed range.
+template <typename Target>
+inline Target ariaJournalNarrow(int value) {
+    constexpr std::int64_t half = static_cast<std::int64_t>(std::numeric_limits<Target>::max()) + 1;
+    constexpr std::int64_t modulus = 2 * half;
+    const std::int64_t remainder = static_cast<std::int64_t>(value) % modulus;
+    const std::int64_t bits = remainder < 0 ? remainder + modulus : remainder;
+    return static_cast<Target>(bits < half ? bits : bits - modulus);
+}
+#endif
+
 template <typename Target>
 constexpr Target ariaCheckedFloatingTo(double value, const char* message) {
     return value > static_cast<double>(std::numeric_limits<Target>::min()) - 1.0 &&
