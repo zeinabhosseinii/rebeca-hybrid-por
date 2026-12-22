@@ -192,6 +192,54 @@ main { Probe probe():(); }
         print(name, result["result"], flush=True)
 
 
+def check_priority_snapshot(jar, output):
+    source = output / "PrioritySnapshot.rebeca"
+    source.write_text("""
+reactiveclass Probe(5) {
+    statevars { int phase; }
+    Probe() { phase = 0; self.low(); self.seed(); }
+    @globalPriority(3)
+    msgsrv low() { assertion(phase == 2); }
+    @globalPriority(2)
+    msgsrv seed() { phase = 1; self.high(); }
+    @globalPriority(1)
+    msgsrv high() { assertion(phase == 1); phase = 2; }
+}
+main { Probe probe():(); }
+""")
+    cases = (
+        ("priority-order", None, "deadlock", ""),
+        ("bad-priority-order", "std::swap(rebecs[0]->messageQueue[0], rebecs[0]->messageQueue[1]);",
+         "journal boundary mismatch", "unsorted pending message priorities"),
+        ("bad-priority-id", "rebecs[0]->messageQueue[0] = rebecs[0]->messageTableSize;",
+         "journal boundary mismatch", "invalid queued message identifier"),
+    )
+    for name, mutation, expected, detail in cases:
+        directory = output / name
+        generation = generate(jar, source, directory, "--aria")
+        if generation.returncode or not (directory / "TimedModelChecker.cpp").exists():
+            raise ValueError((name, generation.stdout))
+        if mutation:
+            generated = directory / "TimedModelChecker.cpp"
+            original = generated.read_text()
+            anchor = "    requireJournalState();"
+            if original.count(anchor) != 1:
+                raise ValueError((name, "missing or ambiguous initialization check"))
+            generated.write_text(original.replace(anchor, f"    {mutation}\n{anchor}"))
+        result = compile_run(directory, ["-DPOR_DIAGNOSTICS", "-fsanitize=undefined",
+                                         "-fno-sanitize-recover=all"])
+        message = ET.parse(directory / "report.xml").findtext("checked-property/message", "")
+        if result["result"] != expected or detail not in message:
+            raise ValueError((name, result, message))
+        if not mutation:
+            diagnostics = (directory / "errors.log").read_text()
+            sequence = [line.rsplit("action=", 1)[1] for line in diagnostics.splitlines()
+                        if line.startswith("POR_ALTERNATIVE ")]
+            if sequence != ["SEED", "HIGH", "LOW"]:
+                raise ValueError((name, sequence))
+        print(name, result["result"], flush=True)
+
+
 def check_native_cycle_gate(jar, output):
     source = output / "CycleBoundary.rebeca"
     source.write_text("""
@@ -250,6 +298,7 @@ def main():
     check_expression_fault_order(jar, output)
     check_json_cannot_hide_index_dependency(jar, output)
     check_native_time_boundary(jar, output)
+    check_priority_snapshot(jar, output)
     check_native_cycle_gate(jar, output)
 
 

@@ -55,4 +55,24 @@ example (bad : Nat → Prop) :
      ∃ t, Path (Erase (step proposal.edges)) (live 0) t ∧ bad (view (fun _ => 0) t) :=
   verified_result_exact (show publish proposal = some proposal.edges by decide) bad
 
+def publishAudited (p : Proposal) :=
+  publishWithTranscript 0 allStates commuting complete (fun _ => 0) p
+
+example : publishAudited proposal = some ⟨proposal.edges, proposal.commits⟩ := by decide
+example : publishAudited spuriousSource = some ⟨complete, []⟩ := by decide
+example : publishWithTranscript 0 allStates commuting complete.dropLast (fun _ => 0) proposal =
+    none := by decide
+
+example (reason : Failure) :
+    Path (Erase (graph commuting)) (.live 0) (.observed reason) ↔
+      Path (Erase (step proposal.edges)) (live 0) (fault reason) :=
+  (publication_faults_and_decisions
+    (show publishAudited proposal = some ⟨proposal.edges, proposal.commits⟩ by decide)).1 reason
+
+example (reason : Failure) :
+    Path (Erase (graph commuting)) (.live 0) (.observed reason) ↔
+      Path (Erase (step complete)) (live 0) (fault reason) :=
+  (publication_faults_and_decisions
+    (show publishAudited spuriousSource = some ⟨complete, []⟩ by decide)).1 reason
+
 end AriaVerifiedJournalResultFixture

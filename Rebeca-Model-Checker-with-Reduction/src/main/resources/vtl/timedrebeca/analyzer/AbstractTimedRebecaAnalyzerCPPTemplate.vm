@@ -14,11 +14,17 @@ AbstractTimedRebecaAnalyzer::AbstractTimedRebecaAnalyzer(ostream &outStream, int
 
 
 #ifdef ARIA_JOURNAL_FRAGMENT
-void AbstractTimedRebecaAnalyzer::requireJournalState() const {
-    for (auto* actor : rebecs) {
+void AbstractTimedRebecaAnalyzer::requireJournalState(int executingActor) const {
+    for (int a = 0; a < REBEC_COUNT; ++a) {
+        auto* actor = rebecs[a];
         if (actor->getNow() != 0)
             throw JournalBoundaryException("nonzero actor clock in --journal-fragment");
         bool seenEmpty = false;
+        // The executing actor still has the dispatched frame pinned at slot zero.
+        const int pendingStart = a == executingActor ? 1 : 0;
+        int previousPriority = std::numeric_limits<int>::min();
+        if (pendingStart && !actor->messageQueue[0])
+            throw JournalBoundaryException("missing dispatched frame in --journal-fragment");
         for (int i = 0; i < actor->maxQueueLength; ++i) {
             if (!actor->messageQueue[i]) {
                 seenEmpty = true;
@@ -26,7 +32,16 @@ void AbstractTimedRebecaAnalyzer::requireJournalState() const {
             }
             if (seenEmpty)
                 throw JournalBoundaryException("nonempty slot past the queue terminator in --journal-fragment");
+            const MessageId message = actor->messageQueue[i];
+            if (message >= static_cast<MessageId>(actor->messageTableSize))
+                throw JournalBoundaryException("invalid queued message identifier in --journal-fragment");
             requireJournalStamp(actor->executionTime[i], actor->deadline[i]);
+            if (i >= pendingStart) {
+                const int nextPriority = actor->messagePriorities[message];
+                if (nextPriority < previousPriority)
+                    throw JournalBoundaryException("unsorted pending message priorities in --journal-fragment");
+                previousPriority = nextPriority;
+            }
         }
     }
 }

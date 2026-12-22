@@ -1086,7 +1086,7 @@ long TimedModelChecker::executeRebec(int rebecId) {
     #endif
 
     #ifdef ARIA_JOURNAL_FRAGMENT
-    requireJournalState();
+    requireJournalState(rebecId);
     int nextRebecTime = 0;
     #[[#else]]#
     int nextRebecTime = MAX_TIME;

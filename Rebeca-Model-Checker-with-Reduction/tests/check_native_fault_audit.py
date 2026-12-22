@@ -154,6 +154,14 @@ example : selectVerified 0 states {reference_name}Reference emitted.dropLast (fu
 example (bad : Nat → Prop) :=
   verified_dispatch_result_exact {reference_name}Schedule {reference_name}Drained
     noLayout verifiedFallback bad
+
+theorem publishedWithNoCommits :
+    publishWithTranscript 0 states {reference_name}Reference emitted (fun _ => 0)
+      incompleteProposal = some ⟨emitted, []⟩ := by decide
+
+example (reason : AriaTimedJournalProof.Failure) :=
+  publication_dispatch_faults_exact {reference_name}Schedule {reference_name}Drained
+    noLayout publishedWithNoCommits reason
 """ if reference_name else ""
     path.write_text(f"""import FaultAuditCertificateFixture
 import VerifiedJournalResult

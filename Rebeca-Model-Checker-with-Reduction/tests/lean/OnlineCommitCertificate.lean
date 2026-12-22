@@ -9,6 +9,7 @@ structure Row where
   source : Nat
   chosen : List Nat
   targets : List Nat
+  deriving DecidableEq
 
 def recorded (rows : List Row) : List (Nat × Nat) :=
   rows.flatMap fun row => row.targets.map (row.source, ·)

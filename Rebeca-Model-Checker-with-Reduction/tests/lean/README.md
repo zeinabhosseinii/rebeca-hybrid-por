@@ -1416,3 +1416,27 @@ needed. The native regression checks a misleading JSON claim for two
 senders. Their destination handlers use an indexed read in a cast and
 initializer, and a postfix update on that index. The analysis retains
 the conflict and the generated verifier reports the assertion violation.
+
+
+### Ready priorities and publication of fault results
+
+The journal runtime checks registered message IDs and nondecreasing
+priority in every packed pending queue. After a successful handler
+attempt, the promoted head stays pinned until snapshot storage, so the
+ordering check starts at its pending suffix. At initialization and
+restoration it checks the entire queue. `JournalPriorityAdmission.lean`
+proves that, under the checked queue invariants, the FTTS alternative
+scan counts every occurrence with minimum priority in the actor.
+
+`publishWithTranscript` in `VerifiedJournalResult.lean` checks a full
+reference expansion before publishing any result. It publishes the
+reduced edges with their audited commit rows, or the checked full
+edges with an empty transcript. One theorem proves preservation and
+reflection of each explicit fault category and validity of every
+published decision. The fault-audit regressions instantiate it with
+generated C++ traces and independently modeled handler schedules.
+
+This publication checker operates on audit artifacts. The normal C++
+journal search still needs a universal implementation proof, including
+the construction of the reference from the real Java AST and validity
+of every online candidate rule.

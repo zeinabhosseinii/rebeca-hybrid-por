@@ -150,6 +150,95 @@ theorem verified_dispatch_result_exact
   rw [batch_exact select schedule drained] at accepted
   exact verified_result_exact accepted bad
 
+structure Publication where
+  edges : List Edge
+  commits : List Row
+  deriving DecidableEq
+
+/-- Publish decisions with their graph. Full fallback discards the entire
+    rejected commit transcript, including rows that could pass in isolation. -/
+def publishWithTranscript (initial : Nat) (states : List Nat) (reference : Expansion Nat)
+    (full : List Edge) (observe : Nat → Nat) (p : Proposal) : Option Publication :=
+  if checkAudit initial states reference full full (fun _ => 0) observe (fun _ => .full) 0 then
+    some (if checkProposal initial states reference full observe p then ⟨p.edges, p.commits⟩
+      else ⟨full, []⟩)
+  else none
+
+theorem publication_projects :
+    (publishWithTranscript initial states reference full observe p).map Publication.edges =
+      selectVerified initial states reference full observe p := by
+  unfold publishWithTranscript selectVerified
+  split
+  · split <;> rfl
+  · rfl
+
+private theorem viewed_fault {observe : Nat → Nat} {code : Nat} {reason : Failure} :
+    view observe code = fault reason ↔ code = fault reason := by
+  by_cases even : code % 2 = 0
+  · simp only [view, even, if_true, live, fault]
+    omega
+  · simp [view, even]
+
+private theorem decoded_fault {t : Vertex Nat} {reason : Failure} :
+    encode t = fault reason ↔ t = .observed reason := by
+  exact ⟨fun h => AriaFaultAuditCertificate.encode_injective h, fun h => h ▸ rfl⟩
+
+/-- One successful publication supplies both the fault theorem and a proof
+    for every decision it publishes. The reference enumerator is explicit. -/
+theorem publication_faults_and_decisions
+    (accepted : publishWithTranscript initial states reference full observe p = some publication) :
+    (∀ reason : Failure,
+      Path (Erase (graph reference)) (.live initial) (.observed reason) ↔
+      Path (Erase (step publication.edges)) (live initial) (fault reason)) ∧
+    (∀ row ∈ publication.commits,
+      let referenceEdges := edgesOf states reference
+      (∀ bad : Nat → Prop,
+        AriaPorActionSets.PersistentSet (step referenceEdges) (fun s => bad (view observe s))
+          row.source (fun a => a ∈ row.chosen)) ∧
+      (∀ {s a t}, AriaPorActionSets.AvoidsSet (step referenceEdges)
+        (fun c => c ∈ row.chosen) row.source s → a ∈ row.chosen →
+        step referenceEdges s a t → view observe s = view observe t) ∧
+      (∀ {a t}, a ∈ row.chosen → step referenceEdges row.source a t →
+        step publication.edges row.source a t ∧ p.rank t < p.rank row.source)) := by
+  have edgesPublished : selectVerified initial states reference full observe p = some publication.edges := by
+    rw [← publication_projects, accepted]
+    rfl
+  constructor
+  · intro reason
+    have exactFault := verified_result_exact edgesPublished (fun code => code = fault reason)
+    constructor
+    · intro referenceRun
+      obtain ⟨target, run, identified⟩ :=
+        exactFault.mp ⟨.observed reason, referenceRun, viewed_fault.mpr rfl⟩
+      exact (viewed_fault.mp identified) ▸ run
+    · intro emittedRun
+      obtain ⟨target, run, identified⟩ :=
+        exactFault.mpr ⟨fault reason, emittedRun, viewed_fault.mpr rfl⟩
+      exact (decoded_fault.mp (viewed_fault.mp identified)) ▸ run
+  · unfold publishWithTranscript at accepted
+    split at accepted
+    · split at accepted
+      · rename_i proposalOK
+        cases accepted
+        intro row member
+        have conditions := accepted_proposal_commit_valid proposalOK member (fun _ => False)
+        exact ⟨fun bad => (accepted_proposal_commit_valid proposalOK member bad).1, conditions.2⟩
+      · cases accepted
+        intro row member
+        cases member
+    · contradiction
+
+theorem publication_dispatch_faults_exact
+    (schedule : Nat → List (Candidate lookup Nat)) (drained : Nat → Bool)
+    (select : SelectLayouts)
+    (accepted : publishWithTranscript initial states (batch (nativeDispatch select) schedule drained)
+        full observe p = some publication) (reason : Failure) :
+    Path (Erase (graph (batch referenceDispatch schedule drained))) (.live initial) (.observed reason) ↔
+      Path (Erase (step publication.edges)) (live initial) (fault reason) := by
+  rw [batch_exact select schedule drained] at accepted
+  exact (publication_faults_and_decisions accepted).1 reason
+
+#print axioms publication_faults_and_decisions
 #print axioms verified_dispatch_result_exact
 
 end AriaVerifiedJournalResult

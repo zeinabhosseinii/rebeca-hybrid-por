@@ -57,7 +57,7 @@ protected:
 		TimedBFSState *parent, int parentBundleIndex, int executedRebecIndex);
 
     #ifdef ARIA_JOURNAL_FRAGMENT
-    void requireJournalState() const;
+    void requireJournalState(int executingActor = -1) const;
     #endif
     virtual void marshalRebecs(TimedRebecStateIndexType* node, TIME_TYPE *shift);
     virtual void unmarshalRebecs(TimedRebecStateIndexType* node, TIME_TYPE *shift);
