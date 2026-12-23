@@ -1565,3 +1565,40 @@ independent actor writing a field before a second actor's assertion
 violation. The theorem requires a verified partition and a complete
 set of selected outcomes; a proof connecting all journal policies to
 these premises is still open.
+
+### Fault-aware verification of a finite journal transcript
+
+`JournalFaultAwareAudit.lean` checks the reduced proposal and its commit
+transcript against an independently supplied complete reference graph.
+An omitted faulting transition can pass the independence test when
+moving the selected action before it preserves the same fault. The
+checker introduces auxiliary self-loops at terminal fault vertices for
+this test. The proof removes them from the reachability result, and
+published edges never include those auxiliary loops. Successful
+publication gives an iff for reachability of each exact fault category
+and a proof of commutation, visibility and retained-outcome coverage
+for every published commit. An invalid proposal falls back to the
+checked full graph with an empty transcript.
+
+`JournalArrayArgument.lean` connects decoding a queued integer array,
+checked indexed reads and fault propagation to the handler continuation.
+The generated C++ array fixture checks by-value copying, an indexed
+update before the send, mutation after the send and the actual bytes
+received by the second handler.
+
+With the checker jar built and the Lean dependencies compiled on
+`LEAN_PATH`, run the native audit and check its emitted proof.
+
+```sh
+python3 tests/check_fault_aware_journal.py --output /tmp/aria-fault-aware
+lean -o "$proof_cache/JournalFaultAwareAudit.olean" tests/lean/JournalFaultAwareAudit.lean
+lean -o "$proof_cache/JournalArrayArgument.olean" tests/lean/JournalArrayArgument.lean
+lean -o "$proof_cache/JournalFaultAwareAuditFixture.olean" tests/lean/JournalFaultAwareAuditFixture.lean
+lean /tmp/aria-fault-aware/NativeFaultAwareJournal.lean
+```
+
+The publication theorem applies to each accepted finite input. The
+ordinary C++ journal runner does not call this independent checker.
+The link from all admitted real Java ASTs and C++ expressions to the
+reference, and universal validity of the ordinary online policy, remain
+separate obligations.

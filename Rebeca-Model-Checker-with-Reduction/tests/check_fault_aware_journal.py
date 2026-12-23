@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Check fault replay and an array argument against actual generated FTTS traces."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from check_journal_fragment import check_independent_terminal_fault, generate
+from check_native_fault_audit import parse
+from run_cycle_barriers import ROOT, compile_run
+
+
+ARRAY_MODEL = """
+reactiveclass Probe(3) {
+    statevars { int[2] first; }
+    Probe() { first[0] = 7; first[1] = 9; self.run(); }
+    msgsrv run() {
+        int[2] copy = first;
+        copy[1] = 1;
+        self.consume(copy);
+        copy[1] = 2;
+    }
+    msgsrv consume(int[2] snapshot) {
+        assertion(snapshot[0] == 7 && snapshot[1] == 1 && first[1] == 9);
+    }
+}
+main { Probe probe():(); }
+"""
+
+
+def audit(jar, source, output):
+    result = generate(jar, source, output, "--aria-fault-audit")
+    if result.returncode or not (output / "TimedModelChecker.cpp").is_file():
+        raise ValueError(result.stdout)
+    report = compile_run(output, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+    if report["result"] != "audit completed":
+        raise ValueError(report)
+    return parse((output / "errors.log").read_text())
+
+
+def graph(rows, label):
+    ids = {state: n for n, state in enumerate(rows)}
+    edges = []
+    for state, attempts in rows.items():
+        for actor, slot, kind, value in attempts:
+            target = f"live {ids[value]}" if kind == "advance" else f"fault .{value}"
+            edges.append(f"(live {ids[state]}, {label(state, actor, slot)}, {target})")
+    return ids, "[" + ", ".join(edges) + "]"
+
+
+def disjoint_case(jar, output):
+    check_independent_terminal_fault(jar, output)
+    rows, _ = audit(jar, output / "IndependentFault.rebeca", output / "disjoint-audit")
+    ids, full = graph(rows, lambda _s, actor, _q: {0: 1, 1: 2}[actor])
+    directory = output / "disjoint-fault-journal"
+    report = ET.parse(directory / "report.xml")
+    trace = report.findall("./counter-example-trace/transition")
+    labels = {"good": 1, "bad": 2}
+    online = []
+    for transition in trace:
+        source = ids[transition.attrib["source"]]
+        action = labels[transition.find("messageserver").attrib["owner"]]
+        destination = transition.attrib["destination"]
+        target = ("fault .assertion" if destination == "assertion failed"
+                  else f"live {ids[destination]}")
+        online.append(f"(live {source}, {action}, {target})")
+    commit, = [line.split() for line in (directory / "errors.log").read_text().splitlines()
+               if line.startswith("POR_COMMIT ")]
+    _, source, actor, slots, *targets = commit
+    if slots != "0,":
+        raise ValueError(("Unexpected selected slot", commit))
+    retained = ", ".join(f"live {ids[target]}" for target in targets)
+    return full, "[" + ", ".join(online) + "]", f"⟨live {ids[source]}, [{labels[actor]}], [{retained}]⟩"
+
+
+def array_case(jar, output):
+    source = output / "ArraySend.rebeca"
+    source.write_text(ARRAY_MODEL)
+    rows, frames = audit(jar, source, output / "array-audit")
+    ids, edges = graph(
+        rows, lambda state, actor, slot: int(frames[state, actor, slot][1]) if actor != -1 else 0
+    )
+    receiver, = [frame for frame in frames.values() if frame[1] == "2"]
+    return list(ids.values()), edges, list(bytes.fromhex(receiver[-1]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--rmc-jar", type=Path, default=ROOT / "target/rmc-2.14.jar")
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        disjoint = pool.submit(disjoint_case, args.rmc_jar.resolve(), output)
+        array = pool.submit(array_case, args.rmc_jar.resolve(), output)
+        full, reduced, commit = disjoint.result()
+        array_states, array_edges, payload = array.result()
+    proof = output / "NativeFaultAwareJournal.lean"
+    proof.write_text(f"""import JournalFaultAwareAuditFixture
+
+open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
+open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
+
+def emittedFull : List Edge := {full}
+def emittedReduced : List Edge := {reduced}
+def emittedCommit : Row := {commit}
+def emittedArray : List Edge := {array_edges}
+def emittedArrayStates : List Nat := {array_states}
+def emittedBytes : List Nat := {payload}
+
+theorem nativePublication :
+    AriaJournalFaultAwareAudit.publish 0 disjointStates disjointReference emittedFull observe
+      (disjointProposal emittedReduced [emittedCommit]) =
+      some ⟨emittedReduced, [emittedCommit]⟩ := by decide
+
+example (reason : Failure) :=
+  (AriaJournalFaultAwareAudit.publication_faults_and_commits nativePublication).1 reason
+
+example :=
+  (AriaJournalFaultAwareAudit.publication_faults_and_commits nativePublication).2
+    emittedCommit (by simp)
+
+theorem nativeArrayFull :
+    checkAudit 0 emittedArrayStates arrayReference emittedArray emittedArray
+      (fun _ => 0) observe (fun _ => .full) 0 = true := by decide
+
+example : emittedBytes = arraySnapshot := by decide
+""")
+    print(f"Generated Lean audit {proof}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
