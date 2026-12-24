@@ -38,4 +38,21 @@ def castGuardNative := AriaJournalHandlerControl.expand (nativeBody noLayout)
 example : castGuardNative 0 =
     [(1, .advance 1), (1, .fault .zeroDivisor), (1, .fault .assertion)] := by decide
 
+def nestedIndex : Scalar Nat := .index (fun _ => .ok [7, 1])
+  (.index (fun _ => .ok [0, 1]) (constant 1))
+
+def indexedGuard : Guard Nat :=
+  .and (.index (fun _ => .ok [false, true]) nestedIndex)
+    (equal (.negate nestedIndex) (constant (-1)))
+
+example : guard native 0 indexedGuard = .ok true := rfl
+
+example :
+    guard native 0 (.index (fun _ => .ok [true]) (.negate nestedIndex)) =
+      .error .arrayBounds := rfl
+
+example :
+    guard native 0 (.and (.index (fun _ => .ok [false]) (constant 0))
+      (equal (.negate (constant (-2147483648))) (constant 0))) = .ok false := rfl
+
 end AriaJournalScalarGuardsFixture

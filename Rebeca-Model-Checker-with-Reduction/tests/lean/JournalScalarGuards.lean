@@ -1,5 +1,7 @@
 import JournalHandlerControl
 import LocalSviScalars
+import JournalArrayArgument
+import JournalFaultAwareAudit
 
 namespace AriaJournalScalarGuards
 
@@ -103,6 +105,8 @@ theorem arithmetic_exact : native = reference := by
 inductive Scalar (S : Type) where
   | read (value : Read S Int32)
   | binary (op : Op) (left right : Scalar S)
+  | index (array : Read S (List Int32)) (i : Scalar S)
+  | negate (value : Scalar S)
   | toByte (value : Scalar S)
   | toShort (value : Scalar S)
 
@@ -112,11 +116,19 @@ def scalar (ops : Arithmetic) (s : S) : Scalar S → Except Failure Int32
     let l ← scalar ops s left
     let r ← scalar ops s right
     ops.binary op l r
+  | .index array i => do
+    let values ← array s
+    let index ← scalar ops s i
+    AriaJournalArrayArgument.checkedRead values (.ok index.toInt)
+  | .negate value => do
+    let operand ← scalar ops s value
+    ops.binary .subtract 0 operand
   | .toByte value => (scalar ops s value).map ops.toByte
   | .toShort value => (scalar ops s value).map ops.toShort
 
 inductive Guard (S : Type) where
   | read (value : Read S Bool)
+  | index (array : Read S (List Bool)) (i : Scalar S)
   | compare (op : Int32 → Int32 → Bool) (left right : Scalar S)
   | not (arg : Guard S)
   | and (left right : Guard S)
@@ -124,6 +136,10 @@ inductive Guard (S : Type) where
 
 def guard (ops : Arithmetic) (s : S) : Guard S → Except Failure Bool
   | .read value => value s
+  | .index array i => do
+    let values ← array s
+    let index ← scalar ops s i
+    AriaJournalArrayArgument.checkedRead values (.ok index.toInt)
   | .compare op left right => do
     let l ← scalar ops s left
     let r ← scalar ops s right
@@ -180,6 +196,23 @@ theorem published_scalar_guard_faults
   rw [arithmetic_exact] at accepted
   exact AriaJournalHandlerControl.publication_control_fault_exact
     select (lowerSchedule reference schedule) drained accepted reason
+
+theorem fault_aware_scalar_publication
+    (select : SelectLayouts) (schedule : Nat → List (Entry lookup)) (drained : Nat → Bool)
+    (accepted : AriaJournalFaultAwareAudit.publish initial states
+      (AriaJournalHandlerControl.expand (nativeBody select) (lowerSchedule native schedule) drained)
+      full observe proposal = some publication) :
+    (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph
+      (AriaJournalHandlerControl.expand referenceBody (lowerSchedule reference schedule) drained)))
+      (.live initial) (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (AriaFinitePor.step publication.edges))
+        (AriaFaultAuditCertificate.live initial) (AriaFaultAuditCertificate.fault reason)) ∧
+    (∀ row ∈ publication.commits,
+      AriaJournalFaultAwareAudit.CommitValid full publication.edges observe proposal.rank row) := by
+  rw [arithmetic_exact,
+    show nativeBody select = (referenceBody : Handler lookup Nat → List (Outcome Nat)) from
+      funext (body_exact select)] at accepted
+  exact AriaJournalFaultAwareAudit.publication_faults_and_commits accepted
 
 example : native.toByte 128 = (-128 : Int32) := by decide
 example : native.toByte (-129) = (127 : Int32) := by decide

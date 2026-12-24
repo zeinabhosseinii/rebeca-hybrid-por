@@ -1594,8 +1594,23 @@ python3 tests/check_fault_aware_journal.py --output /tmp/aria-fault-aware
 lean -o "$proof_cache/JournalFaultAwareAudit.olean" tests/lean/JournalFaultAwareAudit.lean
 lean -o "$proof_cache/JournalArrayArgument.olean" tests/lean/JournalArrayArgument.lean
 lean -o "$proof_cache/JournalFaultAwareAuditFixture.olean" tests/lean/JournalFaultAwareAuditFixture.lean
+lean -o "$proof_cache/JournalTranscriptProducer.olean" tests/lean/JournalTranscriptProducer.lean
 lean /tmp/aria-fault-aware/NativeFaultAwareJournal.lean
 ```
+
+`JournalTranscriptProducer.lean` derives the omitted-step closure and rank
+from the full graph and raw commit records. When the complete reference
+audit succeeds, the producer returns the independently checked reduced
+graph and records or the checked full graph with an empty transcript.
+Its theorem covers each exact fault and each committed reduction in the
+returned result. The native regression passes the C++ decision and
+edges directly to the producer, and checks rejection of an observation
+change and a tampered target.
+
+The scalar guard model includes recursively indexed integer and Boolean
+arrays and checked integer negation. Its fault-aware publication theorem
+composes these expression rules, handler execution, and the decision and
+fault checks. Array values and dispatch schedules are supplied as inputs.
 
 The publication theorem applies to each accepted finite input. The
 ordinary C++ journal runner does not call this independent checker.

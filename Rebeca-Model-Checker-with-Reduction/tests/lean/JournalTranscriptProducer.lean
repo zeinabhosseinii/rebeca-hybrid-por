@@ -1,0 +1,71 @@
+import JournalFaultAwareAudit
+
+namespace AriaJournalTranscriptProducer
+
+open AriaFinitePor AriaOnlineCommitCertificate AriaFaultAuditCertificate
+open AriaVerifiedJournalResult AriaTimedJournalProof
+open AriaJournalFaultAwareAudit (CommitValid padded)
+
+/-- Extend the closure through one more omitted transition. The final closure
+    is checked independently by the policy checker. -/
+def omittedClosure (full : List Edge) (chosen : List Nat) (source : Nat) (bound : Nat) :
+    List Nat :=
+  Nat.rec [source] (fun _ known =>
+    (known ++ (full.filterMap fun (s, a, t) =>
+      if s ∈ known ∧ a ∉ chosen then some t else none)).eraseDups) bound
+
+/-- Longest recorded path up to the number of vertices. For a cyclic
+    transcript the later rank check rejects any invalid decrease. -/
+def commitRank (rows : List Row) (vertices : List Nat) : Nat → Nat :=
+  let targets := vertices.map fun s =>
+    (s, (rows.filter (fun row => row.source == s)).flatMap Row.targets)
+  let getRank := fun (ranks : List (Nat × Nat)) (s : Nat) =>
+    ((ranks.find? fun entry => entry.1 == s).map Prod.snd).getD 0
+  let ranks := Nat.rec [] (fun _ previous =>
+    targets.map fun (s, next) => (s, next.foldl (fun best t => max best (getRank previous t + 1)) 0))
+    vertices.length
+  getRank ranks
+
+/-- Keep the source, action identities and targets from the native records.
+    Derive the avoiding sets and rank from the supplied graphs. -/
+def proposal (states : List Nat) (full online : List Edge) (seen : List Nat) (rows : List Row) :
+    Proposal :=
+  let vertices := auditVertices states
+  let bound := vertices.length
+  let closureEdges := padded full full
+  ⟨online, ((rows.map Row.source).filter (· ∈ seen) ++ seen).eraseDups, rows,
+    commitRank rows vertices,
+    fun source => match rows.find? (fun row => row.source == source) with
+      | none => .full
+      | some row => .reduced row.chosen (omittedClosure closureEdges row.chosen source bound),
+    bound⟩
+
+def certify (initial : Nat) (states : List Nat) (reference : Expansion Nat)
+    (full online : List Edge) (observe : Nat → Nat) (seen : List Nat) (rows : List Row) :
+    Option Publication :=
+  AriaJournalFaultAwareAudit.publish initial states reference full observe
+    (proposal states full online seen rows)
+
+theorem certify_returns_checked_result
+    (fullOK : checkAudit initial states reference full full (fun _ => 0) observe
+      (fun _ => .full) 0 = true) :
+    ∃ publication, certify initial states reference full online observe seen rows = some publication ∧
+      (publication = ⟨online, rows⟩ ∨ publication = ⟨full, []⟩) := by
+  unfold certify AriaJournalFaultAwareAudit.publish
+  rw [if_pos fullOK]
+  split
+  · exact ⟨_, rfl, Or.inl rfl⟩
+  · exact ⟨_, rfl, Or.inr rfl⟩
+
+/-- Even when certificate synthesis fails, a successful answer preserves
+    each fault. In the fallback case it has no published reduction rows. -/
+theorem certified_faults_and_commits
+    (accepted : certify initial states reference full online observe seen rows = some publication) :
+    (∀ reason : Failure,
+      AriaCond.Path (AriaPorSafety.Erase (graph reference)) (.live initial) (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (step publication.edges)) (live initial) (fault reason)) ∧
+    (∀ row ∈ publication.commits,
+      CommitValid full publication.edges observe (proposal states full online seen rows).rank row) :=
+  AriaJournalFaultAwareAudit.publication_faults_and_commits accepted
+
+end AriaJournalTranscriptProducer

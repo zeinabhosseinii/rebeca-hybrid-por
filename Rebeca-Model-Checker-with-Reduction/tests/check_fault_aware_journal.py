@@ -22,7 +22,10 @@ reactiveclass Probe(3) {
         copy[1] = 2;
     }
     msgsrv consume(int[2] snapshot) {
-        assertion(snapshot[0] == 7 && snapshot[1] == 1 && first[1] == 9);
+        boolean[2] active;
+        active[1] = true;
+        assertion(active[snapshot[1]] && -snapshot[snapshot[1]] == -1 &&
+            snapshot[0] == 7 && first[1] == 9);
     }
 }
 main { Probe probe():(); }
@@ -99,6 +102,7 @@ def main():
         array_states, array_edges, payload = array.result()
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
+import JournalTranscriptProducer
 
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -110,17 +114,28 @@ def emittedArray : List Edge := {array_edges}
 def emittedArrayStates : List Nat := {array_states}
 def emittedBytes : List Nat := {payload}
 
+def emittedSeen : List Nat := [live 0, live 1, fault .assertion]
+
 theorem nativePublication :
-    AriaJournalFaultAwareAudit.publish 0 disjointStates disjointReference emittedFull observe
-      (disjointProposal emittedReduced [emittedCommit]) =
+    AriaJournalTranscriptProducer.certify 0 disjointStates disjointReference emittedFull
+      emittedReduced observe emittedSeen [emittedCommit] =
       some ⟨emittedReduced, [emittedCommit]⟩ := by decide
 
 example (reason : Failure) :=
-  (AriaJournalFaultAwareAudit.publication_faults_and_commits nativePublication).1 reason
+  (AriaJournalTranscriptProducer.certified_faults_and_commits nativePublication).1 reason
 
 example :=
-  (AriaJournalFaultAwareAudit.publication_faults_and_commits nativePublication).2
+  (AriaJournalTranscriptProducer.certified_faults_and_commits nativePublication).2
     emittedCommit (by simp)
+
+example :
+    AriaJournalTranscriptProducer.certify 0 disjointStates disjointReference emittedFull
+      emittedReduced id emittedSeen [emittedCommit] = some ⟨emittedFull, []⟩ := by decide
+
+example :
+    AriaJournalTranscriptProducer.certify 0 disjointStates disjointReference emittedFull
+      emittedReduced observe emittedSeen [{{emittedCommit with targets := [live 0]}}] =
+        some ⟨emittedFull, []⟩ := by decide
 
 theorem nativeArrayFull :
     checkAudit 0 emittedArrayStates arrayReference emittedArray emittedArray
