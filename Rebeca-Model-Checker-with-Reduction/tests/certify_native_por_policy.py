@@ -33,6 +33,11 @@ def run(directory, use_por):
     commits = []
     if use_por:
         for line in diagnostics.splitlines():
+            if line.startswith("POR_CYCLE_COVER "):
+                _, source, *cover = line.split()
+                if "cycle_cover" in rows[source]:
+                    raise ValueError(f"Duplicate cycle cover for {source}")
+                rows[source]["cycle_cover"] = cover
             if line.startswith("POR_COMMIT "):
                 _, source, actor, indices, *targets = line.split()
                 slots = [int(index) for index in indices.rstrip(",").split(",")]
@@ -111,18 +116,22 @@ def certificate(full, journal):
     if initial != states[journal_states["1_0"]]:
         raise ValueError("The initial states do not match")
     transcript = []
+    cycle_covers = []
     for source, actor, slots, targets in commits:
         signature = journal_states[source]
         queue, = [queue for name, _, _, queue in signature[1] if name == actor]
         chosen = sorted({action_id((actor, (queue[slot],))) for slot in slots})
         transcript.append((states[signature], chosen,
                            [states[journal_states[target]] for target in targets]))
+        cover = journal_rows[source].get("cycle_cover")
+        cycle_covers.append(None if cover is None else
+                            sorted(states[journal_states[vertex]] for vertex in cover))
     return (sorted(full_edges), sorted(online_edges), sorted(seen), decisions,
-            [ranks[s] for s in range(len(states))], view, initial, sorted(enabled), transcript)
+            [ranks[s] for s in range(len(states))], view, initial, sorted(enabled), transcript, cycle_covers)
 
 
 def emit(output, module, data, journal_fragment=False):
-    full, online, seen, decisions, ranks, view, initial, enabled, transcript = data
+    full, online, seen, decisions, ranks, view, initial, enabled, transcript, cycle_covers = data
     import_name = module.replace("FinitePorPolicy", "OnlineCommitCertificate")
     rows = ", ".join(f"⟨{source}, {chosen}, {targets}⟩"
                      for source, chosen, targets in transcript)
@@ -224,9 +233,11 @@ theorem observationsPreserved (bad : Nat → Prop) :
 """)
 
     if journal_fragment:
+        if any(cover is None for cover in cycle_covers):
+            raise ValueError("Missing native cycle cover for a journal commit")
         namespace = module.removesuffix("FinitePorPolicy")
         proof = output.read_text()
-        proof = proof.replace("\n\nopen ", f"\nimport {namespace}JournalTranscriptProducer\n\nopen ", 1)
+        proof = proof.replace("\n\nopen ", f"\nimport {namespace}JournalCycleWitness\n\nopen ", 1)
         output.write_text(proof + f"""
 namespace NativeJournalPublication
 
@@ -241,13 +252,19 @@ def encodeEdges (edges : List Edge) : List Edge :=
 
 def encodeCommit (row : Row) : Row := ⟨live row.source, row.chosen, row.targets.map live⟩
 
+def emittedCycleCovers : List (List Nat) := ({cycle_covers} : List (List Nat)).map (List.map live)
+
 theorem allNativeCommitsPublished :
-    AriaJournalTranscriptProducer.certify {initial} vertices nativeBaseline
-      (encodeEdges full) (encodeEdges online) view (seen.map live) (nativeCommits.map encodeCommit) =
+    AriaJournalCycleWitness.certify {initial} vertices nativeBaseline
+      (encodeEdges full) (encodeEdges online) view (seen.map live) (nativeCommits.map encodeCommit)
+      emittedCycleCovers =
       some ⟨encodeEdges online, nativeCommits.map encodeCommit⟩ := by decide
 
 def nativePublicationValidity :=
-  AriaJournalTranscriptProducer.certified_faults_and_commits allNativeCommitsPublished
+  AriaJournalCycleWitness.certified_cycle_and_faults allNativeCommitsPublished
+
+example : AriaJournalCycleWitness.checkTranscriptCovers []
+    (nativeCommits.map encodeCommit) [] = false := by decide
 
 end NativeJournalPublication
 """)

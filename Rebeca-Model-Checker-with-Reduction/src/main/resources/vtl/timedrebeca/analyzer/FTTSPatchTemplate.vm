@@ -26,6 +26,9 @@
         #endif
     };
     std::vector<JournalTrial> journalTrials;
+    #ifdef POR_DIAGNOSTICS
+    std::unordered_set<TimedBFSState*> journalCycleCover;
+    #endif
     int journalTrialSlot = -1;
     bool stagedJournalOutcome = false;
     TimedBFSState* publishJournalTrial(JournalTrial& trial);
@@ -61,7 +64,8 @@
     bool isPorCandidateFull(const PorCandidate& candidate, TIME_TYPE currentTime, int highestPriority);
     bool isPorSuccessorAllowed(bool candidateIsFull);
 #if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
-    bool closesPartialCycle(TimedBFSState* successor) const;
+    bool closesPartialCycle(TimedBFSState* successor,
+        std::unordered_set<TimedBFSState*>* cover = nullptr) const;
     std::unordered_map<TimedBFSState*, std::vector<TimedBFSState*> > partialSuccessors;
 #end
 	byte _porResult;
@@ -573,7 +577,8 @@ bool TimedModelChecker::isPorCandidateFull(const PorCandidate& candidate, TIME_T
 }
 
 #if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
-bool TimedModelChecker::closesPartialCycle(TimedBFSState* successor) const {
+bool TimedModelChecker::closesPartialCycle(TimedBFSState* successor,
+        std::unordered_set<TimedBFSState*>* cover) const {
     // Only accepted partial expansions have outgoing edges in this graph.
     // A completed full expansion breaks any partial-only path through it.
     std::vector<TimedBFSState*> pending(1, successor);
@@ -587,13 +592,18 @@ bool TimedModelChecker::closesPartialCycle(TimedBFSState* successor) const {
         if (edges != partialSuccessors.end())
             pending.insert(pending.end(), edges->second.begin(), edges->second.end());
     }
+    if (cover) cover->insert(visited.begin(), visited.end());
     return false;
 }
 #end
 
 bool TimedModelChecker::isPorSuccessorAllowed(bool candidateIsFull) {
 #ifdef ARIA_JOURNAL_FRAGMENT
-    if (!candidateIsFull && _porResultState && closesPartialCycle(_porResultState)) {
+    std::unordered_set<TimedBFSState*>* cover = nullptr;
+#[[#if defined(PO) && defined(POR_DIAGNOSTICS)]]#
+    cover = &journalCycleCover;
+#endif
+    if (!candidateIsFull && _porResultState && closesPartialCycle(_porResultState, cover)) {
 #ifdef POR_DIAGNOSTICS
         cerr << "POR_JOURNAL_CYCLE_REJECT state=" << current.state->stateID
              << " target=" << _porResultState->stateID << endl;
@@ -940,6 +950,9 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #endif
                 #ifdef ARIA_JOURNAL_FRAGMENT
                 journalTrials.clear();
+#ifdef POR_DIAGNOSTICS
+                journalCycleCover.clear();
+#endif
                 #endif
                 bool provisoSatisfied = true;
 #if(($cycleBarriersAllowed || $fileGeneratorProperties.isJournalFragment()) && !$ariaPropertyFilterEnabled)
@@ -1041,6 +1054,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                         successors.push_back(target);
 #ifdef POR_DIAGNOSTICS
                         diagnosticTargets.emplace_back(target->stateID, 0);
+                        journalCycleCover.insert(target);
 #endif
                     }
                     unmarshalRebecs(current.state->rebsIndex,
@@ -1057,6 +1071,12 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                 if (reductionApplied && candidateIsFull) fullExpansion = true;
 #ifdef POR_DIAGNOSTICS
                 if (reductionApplied && !candidateIsFull) {
+                    #ifdef ARIA_JOURNAL_FRAGMENT
+                    cerr << "POR_CYCLE_COVER " << current.state->stateID << "_0";
+                    for (const auto* vertex : journalCycleCover)
+                        cerr << ' ' << vertex->stateID << "_0";
+                    cerr << endl;
+                    #endif
                     cerr << "POR_COMMIT " << current.state->stateID << '_'
                          << current.stateActiveBundleNumber << ' ' << rebecs[r]->getName() << ' ';
                     for (int slot : candidate.alternatives) cerr << slot << ',';

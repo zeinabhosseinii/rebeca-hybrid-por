@@ -17,9 +17,10 @@ reactiveclass Probe(3) {
     Probe() { first[0] = 7; first[1] = 9; self.run(); }
     msgsrv run() {
         int[2] copy = first;
-        copy[1] = 1;
+        copy[1] = 0;
+        ++copy[1];
         self.consume(copy);
-        copy[1] = 2;
+        copy[1]++;
     }
     msgsrv consume(int[2] snapshot) {
         boolean[2] active;
@@ -75,13 +76,18 @@ def disjoint_case(jar, output):
         target = ("fault .assertion" if destination == "assertion failed"
                   else f"live {ids[destination]}")
         online.append(f"(live {source}, {action}, {target})")
-    commit, = [line.split() for line in (directory / "errors.log").read_text().splitlines()
-               if line.startswith("POR_COMMIT ")]
+    diagnostics = (directory / "errors.log").read_text().splitlines()
+    commit, = [line.split() for line in diagnostics if line.startswith("POR_COMMIT ")]
+    cover_line, = [line.split() for line in diagnostics if line.startswith("POR_CYCLE_COVER ")]
+    _, covered_source, *covered = cover_line
+    if covered_source != commit[1]:
+        raise ValueError("Cycle cover belongs to a different source")
+    cover = ", ".join(f"live {state}" for state in sorted(ids[vertex] for vertex in covered))
     _, source, actor, slots, *targets = commit
     if slots != "0,":
         raise ValueError(("Unexpected selected slot", commit))
     retained = ", ".join(f"live {ids[target]}" for target in targets)
-    return full, "[" + ", ".join(online) + "]", f"⟨live {ids[source]}, [{labels[actor]}], [{retained}]⟩"
+    return full, "[" + ", ".join(online) + "]", f"⟨live {ids[source]}, [{labels[actor]}], [{retained}]⟩", cover
 
 
 def array_case(jar, output):
@@ -123,12 +129,12 @@ def main():
         disjoint = pool.submit(disjoint_case, args.rmc_jar.resolve(), output)
         array = pool.submit(array_case, args.rmc_jar.resolve(), output)
         constructor = pool.submit(constructor_case, args.rmc_jar.resolve(), output)
-        full, reduced, commit = disjoint.result()
+        full, reduced, commit, cover = disjoint.result()
         array_states, array_edges, payload = array.result()
         initial_states, initial_edges = constructor.result()
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
-import JournalTranscriptProducer
+import JournalCycleWitness
 
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -136,6 +142,7 @@ open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
 def emittedFull : List Edge := {full}
 def emittedReduced : List Edge := {reduced}
 def emittedCommit : Row := {commit}
+def emittedCycleCover : List Nat := [{cover}]
 def emittedArray : List Edge := {array_edges}
 def emittedArrayStates : List Nat := {array_states}
 def emittedBytes : List Nat := {payload}
@@ -143,15 +150,15 @@ def emittedBytes : List Nat := {payload}
 def emittedSeen : List Nat := [live 0, live 1, fault .assertion]
 
 theorem nativePublication :
-    AriaJournalTranscriptProducer.certify 0 disjointStates disjointReference emittedFull
-      emittedReduced observe emittedSeen [emittedCommit] =
+    AriaJournalCycleWitness.certify 0 disjointStates disjointReference emittedFull
+      emittedReduced observe emittedSeen [emittedCommit] [emittedCycleCover] =
       some ⟨emittedReduced, [emittedCommit]⟩ := by decide
 
 example (reason : Failure) :=
-  (AriaJournalTranscriptProducer.certified_faults_and_commits nativePublication).1 reason
+  (AriaJournalCycleWitness.certified_cycle_and_faults nativePublication).2.1 reason
 
 example :=
-  (AriaJournalTranscriptProducer.certified_faults_and_commits nativePublication).2
+  (AriaJournalCycleWitness.certified_cycle_and_faults nativePublication).2.2
     emittedCommit (by simp)
 
 example :
@@ -162,6 +169,10 @@ example :
     AriaJournalTranscriptProducer.certify 0 disjointStates disjointReference emittedFull
       emittedReduced observe emittedSeen [{{emittedCommit with targets := [live 0]}}] =
         some ⟨emittedFull, []⟩ := by decide
+
+example :
+    AriaJournalCycleWitness.certify 0 disjointStates disjointReference emittedFull
+      emittedReduced observe emittedSeen [emittedCommit] [[]] = none := by decide
 
 theorem nativeArrayFull :
     checkAudit 0 emittedArrayStates arrayReference emittedArray emittedArray

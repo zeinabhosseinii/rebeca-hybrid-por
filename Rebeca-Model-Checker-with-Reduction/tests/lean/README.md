@@ -1595,6 +1595,7 @@ lean -o "$proof_cache/JournalFaultAwareAudit.olean" tests/lean/JournalFaultAware
 lean -o "$proof_cache/JournalArrayArgument.olean" tests/lean/JournalArrayArgument.lean
 lean -o "$proof_cache/JournalFaultAwareAuditFixture.olean" tests/lean/JournalFaultAwareAuditFixture.lean
 lean -o "$proof_cache/JournalTranscriptProducer.olean" tests/lean/JournalTranscriptProducer.lean
+lean -o "$proof_cache/JournalCycleWitness.olean" tests/lean/JournalCycleWitness.lean
 lean /tmp/aria-fault-aware/NativeFaultAwareJournal.lean
 ```
 
@@ -1658,3 +1659,21 @@ whole-actor candidate with two different payloads, then checks that
 full expansion recovers the omitted assertion failure.
 `certified_switch_transcript` connects modeled dispatch by handler
 identity to the fault and decision guarantees for an accepted transcript.
+
+### Online cycle witnesses
+
+With diagnostics enabled, a journal partial commit emits a
+`POR_CYCLE_COVER` row. It contains all of its retained targets and each
+vertex visited by the search for a path back to the committing state.
+`JournalCycleWitness.lean` checks that the set excludes the committing
+state and is forward-closed in the graph of earlier commits. Lean
+proves that adding the recorded targets therefore preserves
+acyclicity. `certified_cycle_and_faults` combines this chronological
+cycle check with the transcript producer's fault and decision
+theorem. The native policy and fault regressions pass the emitted
+covers to Lean.
+
+The scalar guard model also covers indexed updates. It evaluates the
+subscript and checked read before arithmetic, propagates either fault,
+and changes the array only after success. The native snapshot fixture
+uses prefix and postfix increments around a send.

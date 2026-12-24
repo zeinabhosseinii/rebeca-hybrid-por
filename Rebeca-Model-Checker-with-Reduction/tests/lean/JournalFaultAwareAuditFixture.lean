@@ -64,12 +64,12 @@ example : AriaJournalFaultAwareAudit.publish 0 disjointStates disjointReference 
 
 def arrayStates : List Nat := [0, 1, 2]
 
-def arraySnapshot : List Nat :=
-  match assign ([7, 9] : List Int) (.ok 1) (.ok 1) with
-  | .ok array => wordBytes (payload 8 array)
-  | .error _ => []
-
 open AriaJournalScalarGuards
+
+def arraySnapshot : List Nat :=
+  match updateIndexed native .add [7, 0] (.ok 1) with
+  | .ok array => wordBytes (payload 8 (array.map Int32.toInt))
+  | .error _ => []
 
 private def arrayLookup : String → Option AriaResolvedSend.Binding := fun _ => none
 def arrayLayout : SelectLayouts := fun _ _ => none

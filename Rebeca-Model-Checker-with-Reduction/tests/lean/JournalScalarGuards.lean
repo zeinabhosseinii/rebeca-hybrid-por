@@ -155,14 +155,34 @@ def guard (ops : Arithmetic) (s : S) : Guard S → Except Failure Bool
 theorem guard_exact (s : S) (test : Guard S) :
     guard native s test = guard reference s test := by rw [arithmetic_exact]
 
+/-- The subscript is evaluated before the read and before checked arithmetic.
+    Only a successful result is stored. The journal admits these updates as
+    statements, so the prefix/postfix expression value is discarded. -/
+def updateIndexed (ops : Arithmetic) (operation : Op) (array : List Int32)
+    (index : Except Failure Int32) : Except Failure (List Int32) := do
+  let i ← index
+  let old ← AriaJournalArrayArgument.checkedRead array (.ok i.toInt)
+  let updated ← ops.binary operation old 1
+  AriaJournalOrderedEvaluation.assign array (.ok i.toInt) (.ok updated)
+
+theorem indexed_update_exact (op : Op) (array : List Int32) (index : Except Failure Int32) :
+    updateIndexed native op array index = updateIndexed reference op array index := by
+  rw [arithmetic_exact]
+
 inductive Code (lookup : String → Option AriaResolvedSend.Binding) (S : Type) where
   | primitive (make : S → Handler lookup S)
+  | updateIndex (op : Op) (array : Read S (List Int32)) (index : Scalar S)
+      (resume : S → List Int32 → Handler lookup S)
   | seq (first second : Code lookup S)
   | branch (test : Guard S) (yes no : Code lookup S)
   | loop (test : Guard S) (body : Code lookup S)
 
 def lower (ops : Arithmetic) : Code lookup S → AriaJournalHandlerControl.Body lookup S
   | .primitive make => .primitive make
+  | .updateIndex op array index resume => .primitive fun s =>
+    match array s >>= fun values => updateIndexed ops op values (scalar ops s index) with
+    | .error reason => .terminal (.fault reason)
+    | .ok values => resume s values
   | .seq first second => .seq (lower ops first) (lower ops second)
   | .branch test yes no => .branch (fun s => guard ops s test) (lower ops yes) (lower ops no)
   | .loop test body => .loop (fun s => guard ops s test) (lower ops body)
@@ -256,6 +276,10 @@ theorem certified_scalar_transcript
       AriaJournalFaultAwareAudit.CommitValid full publication.edges observe
         (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row) := by
   exact fault_aware_scalar_publication select schedule drained accepted
+
+example : updateIndexed native .add [2147483647] (.ok 1) = .error .arrayBounds := rfl
+example : updateIndexed native .add [2147483647] (.ok 0) = .error .numericOverflow := rfl
+example : updateIndexed native .subtract [0, 7] (.ok 1) = .ok [0, 6] := rfl
 
 example : native.toByte 128 = (-128 : Int32) := by decide
 example : native.toByte (-129) = (127 : Int32) := by decide
