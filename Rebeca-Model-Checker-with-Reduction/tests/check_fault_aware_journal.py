@@ -99,6 +99,19 @@ def array_case(jar, output):
     return list(ids.values()), edges, list(bytes.fromhex(receiver[-1]))
 
 
+def constructor_case(jar, output):
+    source = output / "ConstructorOverflow.rebeca"
+    source.write_text("""
+reactiveclass Probe(2) {
+    Probe(int count, boolean ready) { assertion(false); }
+}
+main { Probe probe(): (2147483647 + 1, 5 > 1); }
+""")
+    rows, _ = audit(jar, source, output / "constructor-audit")
+    ids, edges = graph(rows, lambda _state, _actor, _slot: 0)
+    return list(ids.values()), edges
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
@@ -106,11 +119,13 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir()
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         disjoint = pool.submit(disjoint_case, args.rmc_jar.resolve(), output)
         array = pool.submit(array_case, args.rmc_jar.resolve(), output)
+        constructor = pool.submit(constructor_case, args.rmc_jar.resolve(), output)
         full, reduced, commit = disjoint.result()
         array_states, array_edges, payload = array.result()
+        initial_states, initial_edges = constructor.result()
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
 import JournalTranscriptProducer
@@ -162,6 +177,28 @@ example :=
     nativeArrayPublication
 
 example : emittedBytes = arraySnapshot := by decide
+
+open AriaJournalOrderedEvaluation
+
+def emittedInitial : List Edge := {initial_edges}
+def emittedInitialStates : List Nat := {initial_states}
+def constructorArgs : List (Eval (Sum Int32 Bool)) :=
+  [((AriaJournalScalarGuards.native.binary .add 2147483647 1).map Sum.inl),
+    .ok (.inr (decide (5 > 1)))]
+def constructorBody (_ : List (Sum Int32 Bool)) : Expansion Nat :=
+  fun _ => [(0, .fault .assertion)]
+
+theorem overflowBeforeConstructor : Arguments constructorArgs (.error .numericOverflow) :=
+  .firstFault .numericOverflow _
+
+theorem initialPublication :
+    AriaJournalTranscriptProducer.certify 0 emittedInitialStates
+      (withInitialization 0 (arguments constructorArgs) constructorBody)
+      emittedInitial emittedInitial observe [live 0, fault .numericOverflow] [] =
+      some ⟨emittedInitial, []⟩ := by decide
+
+example :=
+  certified_constructor_arguments overflowBeforeConstructor constructorBody initialPublication
 """)
     print(f"Generated Lean audit {proof}", flush=True)
 

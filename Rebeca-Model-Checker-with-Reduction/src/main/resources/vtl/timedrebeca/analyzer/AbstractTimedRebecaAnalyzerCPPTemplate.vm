@@ -257,9 +257,20 @@ void AbstractTimedRebecaAnalyzer::instantiationPart() {
 		#else
 			#set($initialMsgName = "constructor" + $type)
 		#end
+        #if ($fileGeneratorProperties.isJournalFragment())
+            #set($argumentIndex = 0)
+            #foreach($argumentExpression in $instance.getArguments())
+        auto ariaConstructorArg${counter}_${argumentIndex} = $translator.translate($argumentExpression, "");
+                #set($argumentIndex = $argumentIndex + 1)
+            #end
+        #end
 		_ref_${instance.getName()}->$initialMsgName(INITIAL_SENDER
 	        #foreach($argumentExpression in $instance.getArguments())
+                #if ($fileGeneratorProperties.isJournalFragment())
+            , ariaConstructorArg${counter}_$foreach.index
+                #else
 	        , $translator.translate($argumentExpression, "")
+                #end
 	        #end
 		);
         #set($counter = $counter + 1)

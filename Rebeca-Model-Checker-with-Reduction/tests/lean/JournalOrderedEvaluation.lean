@@ -1,4 +1,5 @@
 import TimedJournalProof
+import JournalTranscriptProducer
 
 namespace AriaJournalOrderedEvaluation
 
@@ -125,6 +126,85 @@ theorem assignment_handler_exact (select : SelectLayouts) (array : List Value)
       resume outcome (fun stored => referenceBody (next stored)) := by
   rw [(assignment_exact array index value outcome).mpr reference]
   exact handler_continuation_exact select outcome next
+
+/-- Each constructor argument is evaluated into its own C++ temporary.
+    Rebeca values of different types can share a tagged value type. -/
+def arguments : List (Eval Value) → Eval (List Value)
+  | [] => .ok []
+  | first :: rest => do
+    let value ← first
+    let later ← arguments rest
+    return value :: later
+
+inductive Arguments : List (Eval Value) → Eval (List Value) → Prop where
+  | nil : Arguments [] (.ok [])
+  | firstFault (reason) (rest) : Arguments (.error reason :: rest) (.error reason)
+  | laterFault (value) (tail : Arguments rest (.error reason)) :
+      Arguments (.ok value :: rest) (.error reason)
+  | cons (value) (tail : Arguments rest (.ok values)) :
+      Arguments (.ok value :: rest) (.ok (value :: values))
+
+theorem arguments_exact (terms : List (Eval Value)) (result : Eval (List Value)) :
+    arguments terms = result ↔ Arguments terms result := by
+  constructor
+  · intro nativeResult
+    induction terms generalizing result with
+    | nil =>
+      cases nativeResult
+      exact .nil
+    | cons first rest ih =>
+      cases first with
+      | error reason =>
+        cases nativeResult
+        exact .firstFault reason rest
+      | ok value =>
+        cases tail : arguments rest with
+        | error reason =>
+          simp [arguments, Bind.bind, Except.bind, tail] at nativeResult
+          subst result
+          exact .laterFault value (ih _ tail)
+        | ok values =>
+          simp [arguments, Bind.bind, Except.bind, tail] at nativeResult
+          subst result
+          exact .cons value (ih _ tail)
+  · intro referenceResult
+    induction referenceResult with
+    | nil => rfl
+    | firstFault => rfl
+    | laterFault _ _ ih => simp [arguments, Bind.bind, Except.bind, ih]
+    | cons _ _ ih => simp [arguments, Bind.bind, Except.bind, ih] <;> rfl
+
+theorem constructor_arguments_and_body_exact (select : SelectLayouts)
+    (terms : List (Eval Value)) (result : Eval (List Value))
+    (referenceArgs : Arguments terms result) (constructor : List Value → Handler lookup State) :
+    resume (arguments terms) (fun values => nativeBody select (constructor values)) =
+      resume result (fun values => referenceBody (constructor values)) := by
+  rw [(arguments_exact terms result).mpr referenceArgs]
+  exact handler_continuation_exact select result constructor
+
+/-- The fault audit gives a failed initialization its own initial row.
+    Successful values are passed to the constructor and its expansion. -/
+def withInitialization (start : Nat) (args : Eval (List Value))
+    (constructor : List Value → Expansion Nat) : Expansion Nat :=
+  match args with
+  | .ok values => constructor values
+  | .error reason => fun source => if source = start then [(0, .fault reason)] else []
+
+theorem certified_constructor_arguments {Value : Type}
+    {terms : List (Eval Value)} {result : Eval (List Value)}
+    (args : Arguments terms result) (constructor : List Value → Expansion Nat)
+    (accepted : AriaJournalTranscriptProducer.certify start states
+      (withInitialization start (arguments terms) constructor) full online observe seen rows =
+      some publication) :
+    (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase
+      (graph (withInitialization start result constructor))) (.live start) (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (AriaFinitePor.step publication.edges))
+        (AriaFaultAuditCertificate.live start) (AriaFaultAuditCertificate.fault reason)) ∧
+    (∀ row ∈ publication.commits,
+      AriaJournalFaultAwareAudit.CommitValid full publication.edges observe
+        (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row) := by
+  rw [(arguments_exact terms result).mpr args] at accepted
+  exact AriaJournalTranscriptProducer.certified_faults_and_commits accepted
 
 example : compare (· < ·) (.error .arrayBounds : Eval Int) (.error .numericOverflow : Eval Int) =
     .error .arrayBounds := rfl

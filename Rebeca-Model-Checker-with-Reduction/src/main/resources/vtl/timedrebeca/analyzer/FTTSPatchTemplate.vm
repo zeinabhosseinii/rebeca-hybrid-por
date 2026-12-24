@@ -48,6 +48,7 @@
         const char* proof;
         std::vector<int> alternatives; // retain every parameter/nondeterministic branch
         bool inactiveGuard;
+        bool wholeActor;
     };
     #ifdef ARIA_JOURNAL_FRAGMENT
     bool journalCandidateMatches(const PorCandidate& candidate, int eligibleSlots) const;
@@ -395,7 +396,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     while (true) {
         int k = chooseIsolatedLocalAlternative(r, execTime, cursor);
         if (k < 0) break;
-        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "isolated_local", {k}, false};
+        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "isolated_local", {k}, false, false};
         choices.push_back(c);
         cursor = k + 1;
     }
@@ -409,7 +410,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     while (true) {
         int k = choosePassiveSendAlternative(r, execTime, cursor);
         if (k < 0) break;
-        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "passive_send", {k}, false};
+        PorCandidate c = {r, static_cast<int>(rebecs[r]->messageQueue[k]), "passive_send", {k}, false, false};
         choices.push_back(c);
         cursor = k + 1;
     }
@@ -466,7 +467,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
                      << " truth=" << (active ? "true" : "false") << endl;
 #endif
                 if (!active) {
-                    choices.push_back({r, message, "cond_inactive_local_svi", {k}, true});
+                    choices.push_back({r, message, "cond_inactive_local_svi", {k}, true, false});
                     return choices;
                 }
             }
@@ -496,7 +497,7 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
                  << " truth=" << (active ? "true" : "false") << endl;
 #endif
             if (!active) {
-                choices.push_back({r, message, "cond_inactive_closed_region", {0}, true});
+                choices.push_back({r, message, "cond_inactive_closed_region", {0}, true, false});
                 return choices;
             }
         }
@@ -511,9 +512,9 @@ std::vector<TimedModelChecker::PorCandidate> TimedModelChecker::collectPorCandid
     int count = getNumberOfAlternatives(r, execTime);
     int id = rebecs[r]->messageQueue[0];
 #if($ariaPropertyFilterEnabled && $tokenQueueCertified)
-    PorCandidate c = {r, id, "nullary_queue_closure", {}, false};
+    PorCandidate c = {r, id, "nullary_queue_closure", {}, false, true};
 #else
-    PorCandidate c = {r, id, "global_dependency_check", {}, false};
+    PorCandidate c = {r, id, "global_dependency_check", {}, false, true};
 #end
     for (int k = 0; k < count; k++) {
         c.alternatives.push_back(k);
@@ -541,18 +542,18 @@ int TimedModelChecker::bestPossibleSchedulingPriority() const {
 #ifdef ARIA_JOURNAL_FRAGMENT
 bool TimedModelChecker::journalCandidateMatches(const PorCandidate& candidate, int eligibleSlots) const {
     if (candidate.messageId < 0 || candidate.alternatives.empty()) return false;
+    if (candidate.wholeActor) {
+        if (candidate.alternatives.size() != static_cast<size_t>(eligibleSlots)) return false;
+    } else if (candidate.messageId == 0 || candidate.alternatives.size() != 1) {
+        return false;
+    }
     const auto* actor = rebecs[candidate.actor];
-    if (candidate.messageId == 0 &&
-        candidate.alternatives.size() != static_cast<size_t>(eligibleSlots)) return false;
-    int previous = -1;
-    for (int slot : candidate.alternatives) {
-        if (slot <= previous || slot >= eligibleSlots) return false;
-        if (candidate.messageId == 0) {
-            if (slot != previous + 1) return false;
-        } else if (actor->messageQueue[slot] != static_cast<MessageId>(candidate.messageId)) {
-            return false;
-        }
-        previous = slot;
+    for (size_t index = 0; index < candidate.alternatives.size(); ++index) {
+        int slot = candidate.alternatives[index];
+        if (slot < 0 || slot >= eligibleSlots ||
+            (candidate.wholeActor && static_cast<size_t>(slot) != index)) return false;
+        if (candidate.messageId != 0 &&
+            actor->messageQueue[slot] != static_cast<MessageId>(candidate.messageId)) return false;
     }
     return true;
 }

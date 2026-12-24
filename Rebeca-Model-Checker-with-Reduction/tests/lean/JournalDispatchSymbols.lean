@@ -1,5 +1,6 @@
 import NativeMessageIds
 import VerifiedJournalResult
+import JournalTranscriptProducer
 
 namespace AriaJournalDispatchSymbols
 
@@ -154,6 +155,50 @@ theorem published_dispatch_fault_exact
     funext (switch_schedule_entry_exact declared)] at accepted
   exact AriaVerifiedJournalResult.publication_dispatch_faults_exact
     (fun s => (ready s).filterMap (fromDeclarations declared)) drained select accepted reason
+
+/-- A proof about a whole actor requires its entire eligible prefix,
+    even if every occurrence has the same positive message ID. -/
+def checkCandidateShape (eligible : List Nat) (claimed : Nat) (slots : List Nat)
+    (wholeActor : Bool) : Bool :=
+  checkChoiceIdentity eligible claimed slots &&
+    if wholeActor then decide (slots = List.range eligible.length)
+    else decide (claimed ≠ 0 ∧ slots.length = 1)
+
+theorem whole_actor_covers_each_slot {eligible : List Nat} {claimed : Nat} {slots : List Nat}
+    (checked : checkCandidateShape eligible claimed slots true = true) :
+    ∀ slot, slot ∈ slots ↔ slot < eligible.length := by
+  simp only [checkCandidateShape, if_true, Bool.and_eq_true, decide_eq_true_eq] at checked
+  intro slot
+  rw [checked.2, List.mem_range]
+
+theorem singleton_choice_resolves {eligible : List Nat} {claimed : Nat} {slots : List Nat}
+    (checked : checkCandidateShape eligible claimed slots false = true) :
+    ∃ slot, slots = [slot] ∧ eligible[slot]? = some claimed := by
+  simp only [checkCandidateShape, Bool.false_eq_true, if_false, Bool.and_eq_true,
+    decide_eq_true_eq] at checked
+  obtain ⟨slot, shape⟩ := List.length_eq_one_iff.mp checked.2.2
+  exact ⟨slot, shape, named_choice_resolves checked.1 checked.2.1 (by simp [shape])⟩
+
+example : checkCandidateShape [1, 1] 1 [0] true = false := by decide
+example : checkCandidateShape [1, 1] 1 [0, 1] true = true := by decide
+
+theorem certified_switch_transcript
+    (declared : Nat → List (String × Handler lookup Nat))
+    (ready : Nat → List Scheduled) (drained : Nat → Bool) (select : SelectLayouts)
+    (accepted : AriaJournalTranscriptProducer.certify initial states
+      (batch (nativeDispatch select) (fun s => (ready s).filterMap (fromSwitch declared)) drained)
+      full online observe seen rows = some publication) :
+    (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph (batch referenceDispatch
+      (fun s => (ready s).filterMap (fromDeclarations declared)) drained))) (.live initial)
+      (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (AriaFinitePor.step publication.edges))
+        (AriaFaultAuditCertificate.live initial) (AriaFaultAuditCertificate.fault reason)) ∧
+    (∀ row ∈ publication.commits,
+      AriaJournalFaultAwareAudit.CommitValid full publication.edges observe
+        (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row) := by
+  rw [show fromSwitch declared = fromDeclarations declared from
+    funext (switch_schedule_entry_exact declared), batch_exact] at accepted
+  exact AriaJournalTranscriptProducer.certified_faults_and_commits accepted
 
 example : symbol "run" ≠ symbol "RUN" := by decide
 

@@ -1636,3 +1636,25 @@ For the conditional local and scalar integration fixtures,
 are accepted without a fallback against the complete native baseline.
 The independent reference for a source program still comes from its
 modeled expansion.
+
+### Constructor arguments and actor candidate coverage
+
+In journal mode, the FTTS generator binds main constructor arguments to
+temporaries in source order before calling the constructor.
+`constructor_arguments_and_body_exact` proves agreement of the ordered
+argument evaluator and the reference relation, including first-fault
+propagation. `certified_constructor_arguments` connects it to transcript
+publication. The native audit checks that arithmetic overflow while
+building an argument is an initialization fault, before the constructor
+body can fail an assertion.
+
+Whole-actor candidates must carry the complete eligible queue prefix
+even if all slots have the same message ID. The journal guard checks
+this invariant before attempting the reduction. The singleton rules
+require one slot with the correct nonzero message ID.
+`whole_actor_covers_each_slot` and `singleton_choice_resolves` give the
+corresponding Lean properties. A native regression truncates a generated
+whole-actor candidate with two different payloads, then checks that
+full expansion recovers the omitted assertion failure.
+`certified_switch_transcript` connects modeled dispatch by handler
+identity to the fault and decision guarantees for an accepted transcript.

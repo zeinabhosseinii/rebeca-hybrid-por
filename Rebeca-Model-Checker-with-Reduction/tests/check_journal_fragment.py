@@ -271,6 +271,68 @@ main {{ Probe probe():(); }}
         print(name, results[0]["result"], flush=True)
 
 
+def check_constructor_argument_order(jar, output):
+    source = output / "ConstructorArguments.rebeca"
+    source.write_text("""
+reactiveclass Probe(2) {
+    Probe(int count, boolean ready) { assertion(count == 6 && ready); self.run(); }
+    msgsrv run() {}
+}
+main { Probe probe(): (2 * 3, 5 > 1); }
+""")
+    directory = output / "constructor-arguments"
+    generation = generate(jar, source, directory, "--aria")
+    if generation.returncode or not (directory / "AbstractTimedRebecaAnalyzer.cpp").is_file():
+        raise ValueError(generation.stdout)
+    cpp = (directory / "AbstractTimedRebecaAnalyzer.cpp").read_text()
+    first = cpp.index("auto ariaConstructorArg0_0 = ariaCheckedInt")
+    second = cpp.index("auto ariaConstructorArg0_1 = (5>1)")
+    call = cpp.index("constructorProbe(INITIAL_SENDER")
+    if (not first < second < call
+            or not cpp.index(", ariaConstructorArg0_0", call)
+                < cpp.index(", ariaConstructorArg0_1", call)):
+        raise ValueError("Constructor arguments did not follow declaration order")
+    report = compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+    if report["result"] != "deadlock":
+        raise ValueError(report)
+    print("constructor argument temporaries ran in source order", flush=True)
+
+
+def check_truncated_actor_candidate(jar, output):
+    source = output / "SameMessageAlternatives.rebeca"
+    source.write_text("""
+reactiveclass Probe(3) {
+    statevars { int phase; }
+    Probe() { phase = 0; self.run(7); self.run(9); }
+    msgsrv run(int value) {
+        if (phase == 0) { assertion(value == 7); }
+        phase = 1;
+    }
+}
+main { Probe probe():(); }
+""")
+    directory = output / "truncated-actor-candidate"
+    generation = generate(jar, source, directory, "--aria")
+    if generation.returncode or not (directory / "TimedModelChecker.cpp").is_file():
+        raise ValueError(generation.stdout)
+    checker = directory / "TimedModelChecker.cpp"
+    original = checker.read_text()
+    anchor = "const PorCandidate& candidate = candidates[ci];"
+    if original.count(anchor) != 1:
+        raise ValueError("Missing or ambiguous candidate")
+    checker.write_text(original.replace(anchor, """
+        PorCandidate candidate = candidates[ci];
+        if (candidate.wholeActor && candidate.messageId > 0 && candidate.alternatives.size() == 2)
+            candidate.alternatives.pop_back();
+    """))
+    report = compile_run(directory, ["-DPOR_DIAGNOSTICS"])
+    log = (directory / "errors.log").read_text()
+    if (report["result"] != "assertion failed" or "POR_IDENTITY_REJECT state=1" not in log
+            or "POR_FULL state=1" not in log or "POR_COMMIT 1_0" in log):
+        raise ValueError((report, log))
+    print("truncated whole-actor candidate rejected and omitted assertion rediscovered", flush=True)
+
+
 def check_case_sensitive_dispatch(jar, output):
     source = output / "CaseDispatch.rebeca"
     source.write_text("""
@@ -520,6 +582,8 @@ def main():
     check_native_time_boundary(jar, output)
     check_implicit_self_send(jar, output)
     check_case_sensitive_dispatch(jar, output)
+    check_constructor_argument_order(jar, output)
+    check_truncated_actor_candidate(jar, output)
     check_priority_snapshot(jar, output)
     check_native_cycle_gate(jar, output)
     check_transactional_cycle_rejection(jar, output)
