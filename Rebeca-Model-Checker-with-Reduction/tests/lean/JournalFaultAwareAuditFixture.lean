@@ -1,5 +1,6 @@
 import JournalFaultAwareAudit
 import JournalArrayArgument
+import JournalScalarGuards
 
 namespace AriaJournalFaultAwareAuditFixture
 
@@ -63,16 +64,48 @@ example : AriaJournalFaultAwareAudit.publish 0 disjointStates disjointReference 
 
 def arrayStates : List Nat := [0, 1, 2]
 
-def arrayReference : Expansion Nat
-  | 0 => [(1, .advance 1)]
-  | 1 => [(2, .advance 2)]
-  | 2 => [(0, .fault .deadlock)]
-  | _ => []
-
 def arraySnapshot : List Nat :=
   match assign ([7, 9] : List Int) (.ok 1) (.ok 1) with
   | .ok array => wordBytes (payload 8 array)
   | .error _ => []
+
+open AriaJournalScalarGuards
+
+private def arrayLookup : String → Option AriaResolvedSend.Binding := fun _ => none
+def arrayLayout : SelectLayouts := fun _ _ => none
+
+private def literal (value : Int32) : Scalar Nat := .read fun _ => .ok value
+private def eqWord (l r : Scalar Nat) : Guard Nat := .compare (· == ·) l r
+
+private def storedSnapshot : List Int32 :=
+  (readInts 2 (arraySnapshot.map Int.ofNat)).map Int32.ofInt
+
+private def readPayload (index : Scalar Nat) : Scalar Nat :=
+  .index (fun _ => .ok storedSnapshot) index
+
+private def verifySnapshot : Guard Nat :=
+  .and (.not (.index (fun _ => .ok (cppDefaultArray false 2)) (literal 0)))
+    (.and (eqWord (.index (fun _ => .ok (cppDefaultArray 0 2)) (literal 1)) (literal 0))
+      (.and (.index (fun _ => .ok ((cppDefaultArray false 2).set 1 true))
+          (readPayload (literal 1)))
+        (.and (eqWord (.negate (readPayload (readPayload (literal 1)))) (literal (-1)))
+          (eqWord (readPayload (literal 0)) (literal 7)))))
+
+def arraySchedule : Nat → List (Entry arrayLookup)
+  | 0 => [⟨1, 1, .primitive fun _ => .terminal (.advance 1)⟩]
+  | 1 => [⟨2, 2, .branch verifySnapshot
+    (.primitive fun _ => .terminal (.advance 2))
+    (.primitive fun _ => .terminal (.fault .assertion))⟩]
+  | _ => []
+
+def arrayDrained (s : Nat) : Bool := s == 2
+
+def arrayReference : Expansion Nat :=
+  AriaJournalHandlerControl.expand referenceBody (lowerSchedule reference arraySchedule) arrayDrained
+
+def arrayModeledNative : Expansion Nat :=
+  AriaJournalHandlerControl.expand (nativeBody arrayLayout) (lowerSchedule native arraySchedule)
+    arrayDrained
 
 example : assign ([7, 1] : List Int) (.ok 1) (.ok 2) = .ok [7, 2] := rfl
 example : checkedRead (readInts 2 (arraySnapshot.map Int.ofNat)) (.ok 1) = .ok 1 := rfl

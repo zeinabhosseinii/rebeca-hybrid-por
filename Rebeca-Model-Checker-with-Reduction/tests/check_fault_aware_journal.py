@@ -23,7 +23,14 @@ reactiveclass Probe(3) {
     }
     msgsrv consume(int[2] snapshot) {
         boolean[2] active;
+        int[2] counters;
+        byte small;
+        short half;
+        int zero;
+        boolean off;
         active[1] = true;
+        assertion(!off && !active[0] && counters[1] == 0 &&
+            small == 0 && half == 0 && zero == 0);
         assertion(active[snapshot[1]] && -snapshot[snapshot[1]] == -1 &&
             snapshot[0] == 7 && first[1] == 9);
     }
@@ -84,6 +91,10 @@ def array_case(jar, output):
     ids, edges = graph(
         rows, lambda state, actor, slot: int(frames[state, actor, slot][1]) if actor != -1 else 0
     )
+    cpp = (output / "array-audit" / "ProbeActor.cpp").read_text()
+    for local in ("active", "counters", "small", "half", "zero", "off"):
+        if f"_ref_{local}{{}};" not in cpp:
+            raise ValueError(f"Local {local} was not value-initialized in generated C++")
     receiver, = [frame for frame in frames.values() if frame[1] == "2"]
     return list(ids.values()), edges, list(bytes.fromhex(receiver[-1]))
 
@@ -140,6 +151,15 @@ example :
 theorem nativeArrayFull :
     checkAudit 0 emittedArrayStates arrayReference emittedArray emittedArray
       (fun _ => 0) observe (fun _ => .full) 0 = true := by decide
+
+theorem nativeArrayPublication :
+    AriaJournalTranscriptProducer.certify 0 emittedArrayStates arrayModeledNative emittedArray
+      emittedArray observe ([0, 1, 2].map live ++ [fault .deadlock]) [] =
+      some ⟨emittedArray, []⟩ := by decide
+
+example :=
+  AriaJournalScalarGuards.certified_scalar_transcript arrayLayout arraySchedule arrayDrained
+    nativeArrayPublication
 
 example : emittedBytes = arraySnapshot := by decide
 """)

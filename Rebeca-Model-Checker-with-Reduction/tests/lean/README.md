@@ -1617,3 +1617,22 @@ ordinary C++ journal runner does not call this independent checker.
 The link from all admitted real Java ASTs and C++ expressions to the
 reference, and universal validity of the ordinary online policy, remain
 separate obligations.
+
+### Default local values and native policy transcripts
+
+In journal mode, a local declaration without an initializer emits C++
+value initialization. Integral locals start at zero, Boolean locals
+start false, and fixed arrays receive the corresponding default in
+each element. The native fault audit checks these values in a handler
+before any explicit writes to them and checks the emitted declaration
+syntax. `default_array_read_exact` proves the value and bounds behavior
+for every array length and index in the reference model.
+
+`certified_scalar_transcript` connects the modeled handler expression
+evaluator and the transcript producer to exact fault reachability.
+For the conditional local and scalar integration fixtures,
+`certify_native_por_policy.py --journal-fragment` also emits
+`allNativeCommitsPublished`, a check that all recorded native commits
+are accepted without a fallback against the complete native baseline.
+The independent reference for a source program still comes from its
+modeled expansion.

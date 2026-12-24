@@ -36,6 +36,7 @@ public class FieldDeclarationStatementTranslator extends AbstractStatementTransl
 	public String translate(Statement statement, String tab)
 			throws StatementTranslationException {
 		FieldDeclaration fieldDeclaration = (FieldDeclaration) statement;
+		var properties = statementTranslatorContainer.getFileGenerationProperties();
 		String retValue = "";
 		for (VariableDeclarator vd : fieldDeclaration.getVariableDeclarators()) {
 			FormalParameterDeclaration formalParameterDeclaration = new FormalParameterDeclaration();
@@ -44,6 +45,8 @@ public class FieldDeclarationStatementTranslator extends AbstractStatementTransl
 			retValue += tab + resolveFormalParameterDeclarationStatement(formalParameterDeclaration);
 			if (vd.getVariableInitializer() != null)
 				retValue += " = " + resolveVariableInitializer(vd.getVariableInitializer());
+			else if (properties != null && properties.isJournalFragment())
+				retValue += "{}";
 			retValue += ";" + NEW_LINE;
 		}
 		return retValue;

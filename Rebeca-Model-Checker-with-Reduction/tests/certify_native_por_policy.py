@@ -121,7 +121,7 @@ def certificate(full, journal):
             [ranks[s] for s in range(len(states))], view, initial, sorted(enabled), transcript)
 
 
-def emit(output, module, data):
+def emit(output, module, data, journal_fragment=False):
     full, online, seen, decisions, ranks, view, initial, enabled, transcript = data
     import_name = module.replace("FinitePorPolicy", "OnlineCommitCertificate")
     rows = ", ".join(f"⟨{source}, {chosen}, {targets}⟩"
@@ -223,6 +223,35 @@ theorem observationsPreserved (bad : Nat → Prop) :
 #print axioms observationsPreserved
 """)
 
+    if journal_fragment:
+        namespace = module.removesuffix("FinitePorPolicy")
+        proof = output.read_text()
+        proof = proof.replace("\n\nopen ", f"\nimport {namespace}JournalTranscriptProducer\n\nopen ", 1)
+        output.write_text(proof + f"""
+namespace NativeJournalPublication
+
+open AriaFaultAuditCertificate AriaTimedJournalProof
+
+-- Native full expansion is the baseline for this comparison.
+def nativeBaseline : Expansion Nat := fun source =>
+  (outgoing full source).map fun (_, action, target) => (action, .advance target)
+
+def encodeEdges (edges : List Edge) : List Edge :=
+  edges.map fun (source, action, target) => (live source, action, live target)
+
+def encodeCommit (row : Row) : Row := ⟨live row.source, row.chosen, row.targets.map live⟩
+
+theorem allNativeCommitsPublished :
+    AriaJournalTranscriptProducer.certify {initial} vertices nativeBaseline
+      (encodeEdges full) (encodeEdges online) view (seen.map live) (nativeCommits.map encodeCommit) =
+      some ⟨encodeEdges online, nativeCommits.map encodeCommit⟩ := by decide
+
+def nativePublicationValidity :=
+  AriaJournalTranscriptProducer.certified_faults_and_commits allNativeCommitsPublished
+
+end NativeJournalPublication
+""")
+
 
 def check_inactive_trial_fallback(output, fixture, jar):
     journal, full = prepare_case(output, fixture, jar, journal_fragment=True)
@@ -276,7 +305,7 @@ def main():
             full_run = pool.submit(run, full, False)
             journal_run = pool.submit(run, journal, True)
             result = certificate(full_run.result(), journal_run.result())
-        emit(output / f"{name}Policy.lean", args.module, result)
+        emit(output / f"{name}Policy.lean", args.module, result, args.journal_fragment)
         print(name, "committed partial decisions", len(result[3]), flush=True)
 
 

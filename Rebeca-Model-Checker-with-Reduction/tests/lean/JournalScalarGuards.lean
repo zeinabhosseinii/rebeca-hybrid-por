@@ -1,7 +1,7 @@
 import JournalHandlerControl
 import LocalSviScalars
 import JournalArrayArgument
-import JournalFaultAwareAudit
+import JournalTranscriptProducer
 
 namespace AriaJournalScalarGuards
 
@@ -213,6 +213,49 @@ theorem fault_aware_scalar_publication
     show nativeBody select = (referenceBody : Handler lookup Nat → List (Outcome Nat)) from
       funext (body_exact select)] at accepted
   exact AriaJournalFaultAwareAudit.publication_faults_and_commits accepted
+
+/-- The aggregate declaration fills each element independently with the scalar
+    default. This also applies to the Boolean array type. -/
+def cppDefaultArray (value : V) : Nat → List V
+  | 0 => []
+  | n + 1 => value :: cppDefaultArray value n
+
+theorem default_array_exact (value : V) (size : Nat) :
+    cppDefaultArray value size = List.replicate size value := by
+  induction size with
+  | zero => rfl
+  | succ n ih => simp [cppDefaultArray, List.replicate_succ, ih]
+
+theorem default_array_read_exact (value : V) (size : Nat) (index : Int) :
+    AriaJournalArrayArgument.checkedRead (cppDefaultArray value size) (.ok index) =
+      (if index < 0 ∨ (size : Int) ≤ index then .error .arrayBounds else .ok value) := by
+  rw [default_array_exact]
+  by_cases negative : index < 0
+  · simp [AriaJournalArrayArgument.checkedRead, negative]
+  · have nonneg : 0 ≤ index := by omega
+    by_cases outside : (size : Int) ≤ index
+    · have h : ¬ index.toNat < size := by omega
+      simp [AriaJournalArrayArgument.checkedRead, negative, outside, List.getElem?_replicate, h]
+    · have h : index.toNat < size := by omega
+      simp [AriaJournalArrayArgument.checkedRead, negative, outside, List.getElem?_replicate, h]
+
+/-- Consume the actual trace certificate against the modeled expression and
+    handler expansion. All decisions in the certified result satisfy the
+    fault-aware policy against that same reference. -/
+theorem certified_scalar_transcript
+    (select : SelectLayouts) (schedule : Nat → List (Entry lookup)) (drained : Nat → Bool)
+    (accepted : AriaJournalTranscriptProducer.certify initial states
+      (AriaJournalHandlerControl.expand (nativeBody select) (lowerSchedule native schedule) drained)
+      full online observe seen rows = some publication) :
+    (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph
+      (AriaJournalHandlerControl.expand referenceBody (lowerSchedule reference schedule) drained)))
+      (.live initial) (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (AriaFinitePor.step publication.edges))
+        (AriaFaultAuditCertificate.live initial) (AriaFaultAuditCertificate.fault reason)) ∧
+    (∀ row ∈ publication.commits,
+      AriaJournalFaultAwareAudit.CommitValid full publication.edges observe
+        (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row) := by
+  exact fault_aware_scalar_publication select schedule drained accepted
 
 example : native.toByte 128 = (-128 : Int32) := by decide
 example : native.toByte (-129) = (127 : Int32) := by decide
