@@ -1596,6 +1596,7 @@ lean -o "$proof_cache/JournalArrayArgument.olean" tests/lean/JournalArrayArgumen
 lean -o "$proof_cache/JournalFaultAwareAuditFixture.olean" tests/lean/JournalFaultAwareAuditFixture.lean
 lean -o "$proof_cache/JournalTranscriptProducer.olean" tests/lean/JournalTranscriptProducer.lean
 lean -o "$proof_cache/JournalCycleWitness.olean" tests/lean/JournalCycleWitness.lean
+lean -o "$proof_cache/JournalFaultRollback.olean" tests/lean/JournalFaultRollback.lean
 lean /tmp/aria-fault-aware/NativeFaultAwareJournal.lean
 ```
 
@@ -1677,3 +1678,24 @@ The scalar guard model also covers indexed updates. It evaluates the
 subscript and checked read before arithmetic, propagates either fault,
 and changes the array only after success. The native snapshot fixture
 uses prefix and postfix increments around a send.
+
+### Faults during a speculative partial expansion
+
+When a journal partial attempt raises a modeled handler fault, the
+analyzer discards the staged row, restores the source, and expands it
+fully. Journal message-server choice cursors reset on exception. The
+full expansion can replay the successful choices that preceded the
+failed attempt. Fault-audit choice cursors continue advancing after
+faults so the audit can enumerate all outcomes.
+
+`JournalFaultRollback.lean` proves that a fault in an attempted batch
+selects the complete row and that the fault-safe certificate rejects
+a partial commit at a source with a recorded trial fault. The theorem
+connects an accepted publication to fault reachability and validity
+of the published decisions. The native regression compares ordinary
+full and journal runs on a handler that succeeds on its first choice
+and overflows on its second. The separate complete fault audit supplies
+the reference check for both the overflow and the sibling assertion.
+
+Compile the rollback module after the ordered evaluation, cycle witness
+and trial commit modules before checking `NativeFaultAwareJournal.lean`.

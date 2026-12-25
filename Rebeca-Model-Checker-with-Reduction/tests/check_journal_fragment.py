@@ -466,6 +466,51 @@ main { Loop left():(); Loop right():(); }
         raise ValueError(("self-loop trial must fall back to complete expansion", log))
     print("cycle-boundary rejected partial self-loop", flush=True)
 
+def check_faulting_trial_fallback(jar, output):
+    source = output / "FaultingTrial.rebeca"
+    source.write_text("""
+reactiveclass Candidate(2) {
+    Candidate() { self.run(); }
+    msgsrv run() {
+        int value = ?(0, 2147483647);
+        value++;
+        assertion(value == 1);
+    }
+}
+reactiveclass Other(2) {
+    Other() { self.run(); }
+    msgsrv run() { assertion(false); }
+}
+main { Candidate candidate():(); Other other():(); }
+""")
+
+    def verify(directory, *options):
+        generation = generate(jar, source, directory, *options)
+        if generation.returncode or not (directory / "TimedModelChecker.cpp").exists():
+            raise ValueError(generation.stdout)
+        return compile_run(directory, ["-DPOR_DIAGNOSTICS", "-DEXPORT_STATE_SPACE"])
+
+    journal = output / "faulting-trial-journal"
+    complete = output / "faulting-trial-full"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        trial = pool.submit(verify, journal, "--aria")
+        full = pool.submit(verify, complete)
+        reports = (trial.result(), full.result())
+    diagnostics = (journal / "errors.log").read_text()
+    if (reports[0] != reports[1] or reports[0]["result"] != "integer overflow"
+            or "POR_TRIAL_FAULT_REJECT state=1 actor=candidate fault=numericOverflow" not in diagnostics
+            or "POR_FULL state=1" not in diagnostics or "POR_COMMIT 1_0" in diagnostics):
+        raise ValueError((reports, diagnostics))
+    def graph_signature(directory):
+        states, queues, transitions = parse_graph(directory)
+        return states, queues, [ET.tostring(transition) for transition in transitions]
+
+    if graph_signature(journal) != graph_signature(complete):
+        raise ValueError("Faulting trial leaked a staged transition or skipped a replay choice")
+    print("faulting partial trial restored the initial node and replayed all choices", flush=True)
+    return source, diagnostics
+
+
 def check_independent_terminal_fault(jar, output):
     source = output / "IndependentFault.rebeca"
     source.write_text("""
@@ -588,6 +633,7 @@ def main():
     check_native_cycle_gate(jar, output)
     check_transactional_cycle_rejection(jar, output)
     check_independent_terminal_fault(jar, output)
+    check_faulting_trial_fallback(jar, output)
 
 
 if __name__ == "__main__":

@@ -34,9 +34,11 @@
     TimedBFSState* publishJournalTrial(JournalTrial& trial);
     #endif
     #endif
+    #[[#if defined(ARIA_FTTS_FAULT_AUDIT) || defined(ARIA_JOURNAL_FRAGMENT)]]#
+    static const char* auditFaultName(Exception& error);
+    #endif
     #ifdef ARIA_FTTS_FAULT_AUDIT
     OpenBorderNode auditSuccessor;
-    static const char* auditFaultName(Exception& error);
     void auditExpansion(TIME_TYPE clock, int highestPriority);
     #endif
 	#if ($fileGeneratorProperties.isReduction())
@@ -690,11 +692,7 @@ void TimedModelChecker::exportModelCheckingReportExtraDetails() {
 }
 
 
-#ifdef ARIA_FTTS_FAULT_AUDIT
-#ifdef SYMM
-#error FTTS fault audit requires original actor identities
-#endif
-
+#[[#if defined(ARIA_FTTS_FAULT_AUDIT) || defined(ARIA_JOURNAL_FRAGMENT)]]#
 const char* TimedModelChecker::auditFaultName(Exception& error) {
     if (dynamic_cast<AriaClockOverflowException*>(&error)) return "clockOverflow";
     if (dynamic_cast<IntOverflowException*>(&error)) return "numericOverflow";
@@ -708,6 +706,12 @@ const char* TimedModelChecker::auditFaultName(Exception& error) {
     return nullptr;
 }
 
+#endif
+
+#ifdef ARIA_FTTS_FAULT_AUDIT
+#ifdef SYMM
+#error FTTS fault audit requires original actor identities
+#endif
 void TimedModelChecker::auditExpansion(TIME_TYPE clock, int highestPriority) {
     const string source = std::to_string(current.state->stateID) + "_"
         + std::to_string(current.stateActiveBundleNumber);
@@ -981,8 +985,28 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                         #ifdef ARIA_JOURNAL_FRAGMENT
                         checkInactiveTrial = !candidateIsFull && candidate.inactiveGuard;
                         journalTrialSlot = candidateIsFull ? -1 : alternativesCounter;
-                        #endif
+                        try {
+                            nonDetTrans = executeRebec(r);
+                        } catch (Exception& error) {
+                            const char* fault = auditFaultName(error);
+                            if (candidateIsFull || !fault) throw;
+                            // Faults during a speculative partial attempt trigger
+                            // full expansion from the original scheduler state.
+                            journalTrials.clear();
+                            unmarshalRebecs(current.state->rebsIndex,
+                                current.state->shiftTimes[current.stateActiveBundleNumber].shift);
+                            currentTime = current.currentTime;
+                            provisoSatisfied = false;
+                            tryMoreCandidates = false;
+#ifdef POR_DIAGNOSTICS
+                            cerr << "POR_TRIAL_FAULT_REJECT state=" << current.state->stateID
+                                 << " actor=" << rebecs[r]->getName() << " fault=" << fault << endl;
+#endif
+                            break;
+                        }
+                        #[[#else]]#
                         nonDetTrans = executeRebec(r);
+                        #endif
                         #ifdef ARIA_JOURNAL_FRAGMENT
                         if (nonDetTrans == inactiveTrialMismatch) {
                             unmarshalRebecs(current.state->rebsIndex,

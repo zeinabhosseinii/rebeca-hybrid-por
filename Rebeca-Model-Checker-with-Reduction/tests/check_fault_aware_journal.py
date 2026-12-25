@@ -6,7 +6,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from check_journal_fragment import check_independent_terminal_fault, generate
+from check_journal_fragment import (
+    check_faulting_trial_fallback, check_independent_terminal_fault, generate,
+)
 from check_native_fault_audit import parse
 from run_cycle_barriers import ROOT, compile_run
 
@@ -118,6 +120,16 @@ main { Probe probe(): (2147483647 + 1, 5 > 1); }
     return list(ids.values()), edges
 
 
+def rollback_case(jar, output):
+    source, diagnostics = check_faulting_trial_fallback(jar, output)
+    rows, _ = audit(jar, source, output / "rollback-audit")
+    ids, edges = graph(rows, lambda _state, actor, _slot: actor + 1)
+    rejection, = [line.split()[1] for line in diagnostics.splitlines()
+                  if line.startswith("POR_TRIAL_FAULT_REJECT ")]
+    state = rejection.removeprefix("state=") + "_0"
+    return list(ids.values()), edges, ids[state]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
@@ -125,16 +137,18 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir()
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         disjoint = pool.submit(disjoint_case, args.rmc_jar.resolve(), output)
         array = pool.submit(array_case, args.rmc_jar.resolve(), output)
         constructor = pool.submit(constructor_case, args.rmc_jar.resolve(), output)
+        rollback = pool.submit(rollback_case, args.rmc_jar.resolve(), output)
         full, reduced, commit, cover = disjoint.result()
         array_states, array_edges, payload = array.result()
         initial_states, initial_edges = constructor.result()
+        rollback_states, rollback_edges, faulted = rollback.result()
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
-import JournalCycleWitness
+import JournalFaultRollback
 
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -210,6 +224,31 @@ theorem initialPublication :
 
 example :=
   certified_constructor_arguments overflowBeforeConstructor constructorBody initialPublication
+
+
+def rollbackFull : List Edge := {rollback_edges}
+def rollbackStates : List Nat := {rollback_states}
+def faultedSources : List Nat := [live {faulted}]
+
+def rollbackReference : Expansion Nat
+  | 0 => [(1, .advance 1), (1, .fault .numericOverflow), (2, .fault .assertion)]
+  | 1 => [(2, .fault .assertion)]
+  | _ => []
+
+def rollbackSeen : List Nat := [live 0, live 1, fault .numericOverflow, fault .assertion]
+
+theorem rollbackPublication :
+    AriaJournalFaultRollback.certify 0 rollbackStates rollbackReference
+      rollbackFull rollbackFull observe rollbackSeen [] [] faultedSources =
+      some ⟨rollbackFull, []⟩ := by decide
+
+example (reason : Failure) :=
+  (AriaJournalFaultRollback.fault_safe_publication rollbackPublication).2.1 reason
+
+example :
+    AriaJournalFaultRollback.certify 0 rollbackStates rollbackReference
+      rollbackFull rollbackFull observe rollbackSeen [⟨live 0, [1], [live 1]⟩]
+      [[live 1]] faultedSources = none := by decide
 """)
     print(f"Generated Lean audit {proof}", flush=True)
 

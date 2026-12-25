@@ -34,6 +34,10 @@ public:
     ~ChoiceReplay() noexcept {
         if (std::uncaught_exception()) ariaAuditHasMoreChoices() = advance();
     }
+    #[[#elif defined(ARIA_JOURNAL_FRAGMENT)]]#
+    ~ChoiceReplay() noexcept {
+        if (std::uncaught_exception()) path.clear();
+    }
     #endif
 
     size_t select(size_t width) {

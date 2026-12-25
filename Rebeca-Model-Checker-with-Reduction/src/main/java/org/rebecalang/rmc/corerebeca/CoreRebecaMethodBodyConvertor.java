@@ -96,7 +96,7 @@ public class CoreRebecaMethodBodyConvertor {
 		boolean timedResume = fileGenerationProperties instanceof TimedRebecaFileGeneratorProperties
 				&& ((TimedRebecaFileGeneratorProperties) fileGenerationProperties).isTTS();
 		if (!timedResume && statementTranslatorContainer.getTranslator(ProbabilisticExpression.class) == null
-				&& (fileGenerationProperties.isFttsFaultAudit() || containsLoop(methodDeclaration.getBlock()))) {
+				&& (fileGenerationProperties.isFttsFaultAudit() || fileGenerationProperties.isJournalFragment() || containsLoop(methodDeclaration.getBlock()))) {
 			CoreRebecaNondetExpressionTranslator choiceTranslator =
 					(CoreRebecaNondetExpressionTranslator) statementTranslatorContainer.getTranslator(NonDetExpression.class);
 			choiceTranslator.useDynamicReplay();
