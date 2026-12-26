@@ -441,6 +441,33 @@ main { Probe probe():(); }
                         if line.startswith("POR_ALTERNATIVE ")]
             if sequence != ["SEED", "HIGH", "LOW"]:
                 raise ValueError((name, sequence))
+            slots = [line.split()[1:] for line in diagnostics.splitlines()
+                     if line.startswith("POR_READY_SLOT ")]
+            if slots != [[f"{state}_0", "probe", "0"] for state in range(1, 4)]:
+                raise ValueError(("unexpected priority-selected slots", slots))
+            priority = {"HIGH": 1, "SEED": 2, "LOW": 3}
+            native = [priority[action] for action in sequence]
+            (output / "NativePrioritySelection.lean").write_text(f"""import JournalDispatchSymbols
+
+open AriaJournalDispatchSymbols
+
+def slot (rank : Nat) : Scheduled := ⟨rank, 0, rank, 0, 2147483647⟩
+def rank (s : Scheduled) : Int := s.message
+def beforePriority : Nat → List Scheduled
+  | 0 => [slot 2, slot 3]
+  | 1 => [slot 1, slot 3]
+  | 2 => [slot 3]
+  | _ => []
+
+def nativePriority (s : Nat) : List Scheduled :=
+  (({native} : List Nat)[s]?).toList.map slot
+
+theorem priorityRowsChecked :
+    checkPriorityTrace [0, 1, 2] rank beforePriority nativePriority = true := by decide
+
+example : checkPriorityTrace [0, 1, 2] rank beforePriority
+    (fun s => if s = 1 then [slot 3] else nativePriority s) = false := by decide
+""")
         print(name, result["result"], flush=True)
 
 

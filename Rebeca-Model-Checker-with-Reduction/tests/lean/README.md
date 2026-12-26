@@ -1781,3 +1781,11 @@ fixtures compare these records against the exported queue snapshots
 and require every committed slot to occur in the scheduler records.
 Their generated Lean certificates check equality of the occurrence
 lists alongside the existing fault-preserving publication check.
+
+`priority_ready_exact` characterizes the minimum-priority filter for
+any supplied list of ready occurrences and signed priorities within the
+native sentinel bound. `certified_priority_dispatch` connects a checked
+priority trace to dispatch coverage, fault preservation, and commit
+validity. The NativePrioritySelection fixture compares the C++ trace
+with an independently specified queue sequence and rejects a row that
+selects a weaker message.

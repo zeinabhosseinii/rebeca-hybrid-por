@@ -1,6 +1,7 @@
 import NativeMessageIds
 import VerifiedJournalResult
 import JournalTranscriptProducer
+import SchedulingPriorityGate
 
 namespace AriaJournalDispatchSymbols
 
@@ -74,6 +75,7 @@ structure Scheduled where
   message : Nat
   clock : Int32
   deadline : Int32
+  deriving DecidableEq
 
 def fromDeclarations (declared : Nat → List (String × Handler lookup S)) (a : Scheduled) :
     Option (Candidate lookup S) :=
@@ -260,6 +262,79 @@ example : checkReady [0] testHandlers (fun _ => [⟨1, 0, 2, 0, 2147483647⟩])
     (fun _ => false) = false := by decide
 example : checkReady [0] testHandlers (fun _ => [⟨1, 0, 1, 0, 2147483647⟩])
     (fun _ => true) = false := by decide
+
+/-- The same minimum selection applies when the priority is attached to
+    the actor or to the queued method. Its input is the ready occurrences
+    before priority filtering. The native journal checks queue order
+    separately. -/
+def priorityReady (priority : Scheduled → Int) (slots : List Scheduled) : List Scheduled :=
+  slots.filter fun s => priority s == AriaSchedulingPriorityGate.bestPriority (slots.map priority)
+
+private theorem lower_bound_on_best (table : List Int) (p : Int)
+    (fits : p ≤ 2147483647) (least : ∀ q ∈ table, p ≤ q) :
+    p ≤ AriaSchedulingPriorityGate.bestPriority table := by
+  induction table with
+  | nil => exact fits
+  | cons q rest ih =>
+    have head := least q (by simp)
+    have tail := ih (fun v listed => least v (by simp [listed]))
+    simp only [AriaSchedulingPriorityGate.bestPriority]
+    omega
+
+theorem priority_ready_exact (priority : Scheduled → Int) (slots : List Scheduled)
+    (fits : ∀ s ∈ slots, priority s ≤ 2147483647) (slot : Scheduled) :
+    slot ∈ priorityReady priority slots ↔
+      slot ∈ slots ∧ ∀ other ∈ slots, priority slot ≤ priority other := by
+  simp only [priorityReady, List.mem_filter, beq_iff_eq]
+  constructor
+  · rintro ⟨listed, atBest⟩
+    exact ⟨listed, fun other competing => atBest ▸
+      AriaSchedulingPriorityGate.best_le_member (List.mem_map.mpr ⟨other, competing, rfl⟩)⟩
+  · rintro ⟨listed, least⟩
+    have low := lower_bound_on_best (slots.map priority) (priority slot) (fits slot listed)
+      (by
+        intro q member
+        obtain ⟨other, competing, rfl⟩ := List.mem_map.mp member
+        exact least other competing)
+    have high : AriaSchedulingPriorityGate.bestPriority (slots.map priority) ≤ priority slot :=
+      AriaSchedulingPriorityGate.best_le_member
+      (List.mem_map.mpr ⟨slot, listed, rfl⟩)
+    exact ⟨listed, Int.le_antisymm low high⟩
+
+/-- Check the raw native ready list against the priority-selected list
+    before reusing the checked dispatch and publication theorem. -/
+def checkPriorityTrace (states : List Nat) (priority : Scheduled → Int)
+    (unfiltered native : Nat → List Scheduled) : Bool :=
+  states.all fun s => decide (native s = priorityReady priority (unfiltered s))
+
+theorem checked_priority_trace_exact
+    (accepted : checkPriorityTrace states priority unfiltered native = true)
+    (fits : ∀ s ∈ states, ∀ slot ∈ unfiltered s, priority slot ≤ 2147483647)
+    (listed : s ∈ states) (slot : Scheduled) :
+    slot ∈ native s ↔ slot ∈ unfiltered s ∧
+      ∀ other ∈ unfiltered s, priority slot ≤ priority other := by
+  have row : native s = priorityReady priority (unfiltered s) :=
+    of_decide_eq_true (List.all_eq_true.mp accepted s listed)
+  rw [row]
+  exact priority_ready_exact _ _ (fits s listed) slot
+
+theorem certified_priority_dispatch
+    (trace : checkPriorityTrace states priority unfiltered native = true)
+    (fits : ∀ s ∈ states, ∀ slot ∈ unfiltered s, priority slot ≤ 2147483647)
+    (accepted : certifyReady initial states declared native drained select full online observe seen rows =
+      some publication) :
+    (∀ s ∈ states, ∀ slot, slot ∈ native s ↔ slot ∈ unfiltered s ∧
+      ∀ other ∈ unfiltered s, priority slot ≤ priority other) ∧
+    ((∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph (batch referenceDispatch
+      (fun s => (native s).filterMap (fromDeclarations declared)) drained))) (.live initial)
+      (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (AriaFinitePor.step publication.edges))
+        (AriaFaultAuditCertificate.live initial) (AriaFaultAuditCertificate.fault reason)) ∧
+    (∀ row ∈ publication.commits,
+      AriaJournalFaultAwareAudit.CommitValid full publication.edges observe
+        (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row)) :=
+  ⟨fun _ listed slot => checked_priority_trace_exact trace fits listed slot,
+    (certified_ready_preserves_faults accepted).2⟩
 
 example : symbol "run" ≠ symbol "RUN" := by decide
 
