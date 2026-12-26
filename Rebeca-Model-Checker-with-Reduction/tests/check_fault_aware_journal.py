@@ -545,6 +545,7 @@ def main():
     proof.write_text(f"""import JournalFaultAwareAuditFixture
 import JournalFaultRollback
 import JournalAttemptRows
+import JournalBatchAudit
 
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -556,6 +557,38 @@ def emittedCycleCover : List Nat := [{rendered_cover}]
 def emittedArray : List Edge := {lean_edges(array_edges)}
 def emittedArrayStates : List Nat := {array_states}
 def emittedBytes : List Nat := {payload}
+
+-- Java generates and the native audit executes this array/send model.
+-- The scalar source checker cannot certify its run handler.
+def admittedArraySource := include_str "ArraySend.rebeca"
+
+theorem admittedArrayOutsideScalarBatch :
+    AriaScalarRebecaSource.parseHandler admittedArraySource "Probe" "run" = none := by
+  have missing :
+      (AriaScalarRebecaSource.parseHandler admittedArraySource "Probe" "run").isNone = true := by
+    native_decide
+  cases parsed : AriaScalarRebecaSource.parseHandler admittedArraySource "Probe" "run" with
+  | none => rfl
+  | some _ => simp [parsed] at missing
+
+theorem scalarBatchCannotCoverAdmittedArray (handlers : List AriaJournalBatchAudit.Handler) :
+    AriaJournalBatchAudit.checkHandlers admittedArraySource
+      [("Probe", "run"), ("Probe", "consume")] handlers = false := by
+  cases hcheck : AriaJournalBatchAudit.checkHandlers admittedArraySource
+      [("Probe", "run"), ("Probe", "consume")] handlers with
+  | false => rfl
+  | true =>
+    simp only [AriaJournalBatchAudit.checkHandlers, Bool.and_eq_true, decide_eq_true_eq,
+      List.all_eq_true] at hcheck
+    have declared : ("Probe", "run") ∈ handlers.map AriaJournalBatchAudit.Handler.key := by
+      rw [hcheck.1.2]
+      simp
+    obtain ⟨entry, member, sameKey⟩ := List.mem_map.mp declared
+    rcases entry with ⟨actor, name, cpp, body⟩
+    change (actor, name) = ("Probe", "run") at sameKey
+    cases sameKey
+    have checked := hcheck.2 _ member
+    simp [AriaJournalScalarText.check, admittedArrayOutsideScalarBatch] at checked
 
 def emittedSeen : List Nat := [live 0, live 1, fault .assertion]
 

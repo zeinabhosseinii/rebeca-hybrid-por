@@ -1843,3 +1843,9 @@ commit list. On acceptance, `accepted_online_batch_exact` applies fault
 reachability equivalence to the submitted graph and validates every submitted
 commit. The disjoint-fault test also checks that removing the commit or
 clearing its selected actions fails exact auditing.
+
+The array/send model exercised by the native fault audit is admitted by
+`--journal-fragment`. The generated proof shows that no scalar batch for
+its two handlers can pass `checkHandlers`. Its separately modeled array
+expansion still has an accepted fault-preservation certificate. This is
+a testable boundary between the Java admission rule and this Lean checker.
