@@ -1867,11 +1867,25 @@ overflow result and a transcript with a fabricated reduction commit.
 The independent frame schedule and handler declarations are provided inputs.
 
 `JournalDivergentChoice` records a limitation of a total extraction theorem.
-The Java fragment admits a handler with a nondeterministic choice between
-a divergent arm and an assertion. Lean proves that the modeled divergent
-arm has no finite result and that the sibling has a finite assertion
-outcome. The native regression compiles the corresponding fixture at
-`-O0` and observes the fault audit entering the handler without completing
-a transition before timeout. A total theorem for the current generator
-needs a termination condition on admitted executions or a change to how
-the native generator explores divergent alternatives.
+Before the counted-loop restriction, the Java fragment admitted a handler
+with a nondeterministic choice between a divergent arm and an assertion.
+Lean proves that the modeled divergent arm has no finite result and that
+the sibling has a finite assertion outcome. In the native reproduction
+at `-O0`, the fault audit entered the handler and timed out before completing
+a transition. The regression now checks rejection at the Java boundary.
+
+The Java journal fragment now admits counted `while` loops of the form
+`while (i < L) { ...; i++; }` (also `++i`), where `i` is an `int` and
+`L` is a canonical signed integer literal. The prefix may contain nested
+counted loops, but cannot write or shadow the enclosing counter. The
+divergent-choice fixture and loops with a reset or a conditional increment
+are rejected before C++ generation.
+
+`JournalCountedLoop` proves that every normal iteration decreases the
+remaining distance, that the increment fits signed 32-bit arithmetic,
+and that an infinite sequence of normal iterations is impossible. A
+modeled body with a finite result and the required increment has a finite
+loop result and a native replay budget. Fault preservation for checked
+schedules still uses `checked_online_handler_faults_and_commits`; linking
+Java's acceptance and the actual generated C++ to the model for every
+accepted source remains a separate proof obligation.

@@ -685,24 +685,10 @@ def check_divergent_choice(jar, output):
     source = ROOT / "tests/fixtures/JournalDivergentChoice.rebeca"
     directory = output / source.stem
     result = generate(jar, source, directory, "--aria-fault-audit")
-    if result.returncode or not (directory / "ProbeActor.cpp").is_file():
+    if "while loop needs an int counter below a literal bound" not in result.stdout \
+            or (directory / "ProbeActor.cpp").is_file():
         raise ValueError(result.stdout)
-    sources = [file.name for file in sorted(directory.glob("*.cpp"))]
-    subprocess.run(["c++", "-std=c++11", "-pthread", "-O0", *sources, "-o", "execute"],
-                   cwd=directory, check=True, timeout=90)
-    audit_log = directory / "errors.log"
-    with (directory / "report.xml").open("w") as report, audit_log.open("w") as errors:
-        try:
-            subprocess.run(["./execute"], cwd=directory, stdout=report, stderr=errors,
-                           check=True, timeout=2)
-        except subprocess.TimeoutExpired:
-            pass
-        else:
-            raise ValueError("Expected the admitted divergent choice to prevent audit completion")
-    trace = audit_log.read_text()
-    if "FTTS_AUDIT PROMOTED " not in trace or "FTTS_AUDIT EDGE " in trace:
-        raise ValueError(("Expected promotion without a completed transition", trace))
-    print("admitted divergent choice blocks the native fault audit", flush=True)
+    print("journal fragment rejected the divergent choice before C++ generation", flush=True)
 
 
 def main():
@@ -752,6 +738,10 @@ def main():
     check_transactional_cycle_rejection(jar, output)
     check_independent_terminal_fault(jar, output)
     check_faulting_trial_fallback(jar, output)
+    rejected(jar, output, "reset_counter", "int i = 0; while (i < 3) { i = 0; i++; }",
+             "while loop needs an int counter below a literal bound")
+    rejected(jar, output, "branch_increment", "int i = 0; while (i < 3) { if (i == 1) i++; }",
+             "while loop needs an int counter below a literal bound")
     check_divergent_choice(jar, output)
 
 

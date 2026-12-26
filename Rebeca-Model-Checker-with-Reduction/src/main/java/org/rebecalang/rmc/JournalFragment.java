@@ -124,6 +124,8 @@ final class JournalFragment {
                 branch.setElseStatement(statement(branch.getElseStatement(), selfType));
         } else if (node.getClass() == WhileStatement.class) {
             var loop = (WhileStatement) node;
+            require(countedLoop(loop), "while loop needs an int counter below a literal bound, " +
+                    "incremented once at the end of its body");
             expression(loop.getCondition());
             loop.setStatement(statement(loop.getStatement(), selfType));
         } else if (node instanceof Expression expression) {
@@ -135,6 +137,68 @@ final class JournalFragment {
             require(false, "unsupported statement " + node.getClass().getSimpleName());
         }
         return node;
+    }
+
+    /**
+     * The guard implies that incrementing the int cannot overflow. The
+     * prefix of the body may fault, but cannot change or shadow the counter.
+     * Each normal iteration therefore strictly decreases bound - counter.
+     */
+    private static boolean countedLoop(WhileStatement loop) {
+        if (!(loop.getCondition() instanceof BinaryExpression guard)
+                || !"<".equals(guard.getOperator())
+                || !(guard.getLeft() instanceof TermPrimary counter)
+                || !plainInt(counter)
+                || !(guard.getRight() instanceof Literal limit)
+                || !Set.of("int", "short", "byte").contains(limit.getType().getTypeName())
+                || !(loop.getStatement() instanceof BlockStatement block)
+                || block.getStatements().isEmpty()) return false;
+        try {
+            int value = Integer.parseInt(limit.getLiteralValue());
+            if (!Integer.toString(value).equals(limit.getLiteralValue())) return false;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+        var body = block.getStatements();
+        int last = body.size() - 1;
+        var tail = body.get(last);
+        Expression updated;
+        if (tail instanceof PlusSubExpression post && "++".equals(post.getOperator())) {
+            updated = post.getValue();
+        } else if (tail instanceof UnaryExpression pre && "++".equals(pre.getOperator())) {
+            updated = pre.getExpression();
+        } else {
+            return false;
+        }
+        return updated instanceof TermPrimary term && plainInt(term)
+                && counter.getName().equals(term.getName())
+                && counter.getLabel().equals(term.getLabel())
+                && body.subList(0, last).stream().noneMatch(node -> writesOrShadows(node, counter.getName()));
+    }
+
+    private static boolean plainInt(TermPrimary term) {
+        return term.getIndices().isEmpty() && term.getParentSuffixPrimary() == null
+                && term.getType() != null && "int".equals(term.getType().getTypeName());
+    }
+
+    private static boolean writesOrShadows(Statement node, String name) {
+        if (node instanceof BlockStatement block)
+            return block.getStatements().stream().anyMatch(child -> writesOrShadows(child, name));
+        if (node instanceof FieldDeclaration field)
+            return field.getVariableDeclarators().stream().anyMatch(v -> name.equals(v.getVariableName()));
+        if (node instanceof ConditionalStatement branch)
+            return writesOrShadows(branch.getStatement(), name) || writesOrShadows(branch.getElseStatement(), name);
+        if (node instanceof WhileStatement loop) return writesOrShadows(loop.getStatement(), name);
+        if (node instanceof BinaryExpression assign && "=".equals(assign.getOperator()))
+            return namesCounter(assign.getLeft(), name);
+        if (node instanceof PlusSubExpression update) return namesCounter(update.getValue(), name);
+        if (node instanceof UnaryExpression update && Set.of("++", "--").contains(update.getOperator()))
+            return namesCounter(update.getExpression(), name);
+        return false;
+    }
+
+    private static boolean namesCounter(Expression expression, String name) {
+        return expression instanceof TermPrimary term && name.equals(term.getName());
     }
 
     private static DotPrimary explicitSelfSend(TermPrimary call, Type selfType) {
