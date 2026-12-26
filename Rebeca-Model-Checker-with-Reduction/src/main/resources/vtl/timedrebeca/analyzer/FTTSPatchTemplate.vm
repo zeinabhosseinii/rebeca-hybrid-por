@@ -874,9 +874,22 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #ifdef ARIA_JOURNAL_FRAGMENT
             if (head && ready <= currentTime && rebecs[d]->getPriority() == highestPriority) {
                 const int slots = getNumberOfAlternatives(d, ready);
-                for (int slot = 0; slot < slots; ++slot)
+                const auto* actor = rebecs[d];
+                for (int slot = 0; slot < slots; ++slot) {
                     cerr << "POR_READY_SLOT " << current.state->stateID << "_0 "
-                         << rebecs[d]->getName() << ' ' << slot << endl;
+                         << actor->getName() << ' ' << slot << endl;
+                    cerr << "POR_READY_FRAME " << current.state->stateID << "_0 "
+                         << d << ' ' << slot << ' ' << actor->messageQueue[slot] << ' '
+                         << actor->senderQueue[slot] << ' ' << actor->executionTime[slot] << ' '
+                         << actor->deadline[slot] << ' ';
+                    const char* digits = "0123456789abcdef";
+                    if (actor->maxParamLength == 0) cerr << '-';
+                    for (int b = 0; b < actor->maxParamLength; ++b) {
+                        unsigned char value = actor->paramQueue[slot][b];
+                        cerr << digits[value >> 4] << digits[value & 15];
+                    }
+                    cerr << endl;
+                }
             }
 #endif
         }

@@ -1795,3 +1795,10 @@ minimum filter for checked, zero-time queue snapshots. The equality is
 on lists, preserving every tied occurrence and its order. The
 NativePriorityTies fixture checks the emitted C++ ready list for two
 distinct payloads at the strongest priority and a deferred actor.
+
+`POR_READY_FRAME` records the message ID, sender, timing metadata and
+payload bytes at each eligible slot. `JournalReadyFrames.lean` checks
+whole ready-frame rows and connects their acceptance to dispatch and
+fault preservation. NativePriorityTies verifies distinct payloads
+and rejects swapped frame records. Reference frame construction and
+handler-body correspondence are separate inputs to this check.

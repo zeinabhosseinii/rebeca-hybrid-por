@@ -497,7 +497,17 @@ main { Fast fast():(); Slow slow():(); }
     if result["result"] != "deadlock" or ready != [("fast", 0), ("fast", 1)]:
         raise ValueError((result, ready))
     indices = [index for _, index in ready]
-    (output / "NativePriorityTies.lean").write_text(f"""import JournalDispatchSymbols
+    frames = [line.split()[2:] for line in log.splitlines()
+              if line.startswith("POR_READY_FRAME 1_0 ")]
+    expected = [["0", str(index), "1", "0", "0", "2147483647",
+                 index.to_bytes(4, "little").hex()] for index in range(2)]
+    if frames != expected:
+        raise ValueError(("incorrect ready frame", frames, expected))
+    def frame_term(frame):
+        actor, index, message, sender, clock, deadline, payload = frame
+        return f"⟨⟨{index}, {actor}, {message}, {clock}, {deadline}⟩, {sender}, {list(bytes.fromhex(payload))}⟩"
+    native_frames = ", ".join(map(frame_term, frames))
+    (output / "NativePriorityTies.lean").write_text(f"""import JournalReadyFrames
 
 open AriaJournalDispatchSymbols
 
@@ -508,6 +518,18 @@ def actorQueues : List (List Scheduled) := [[fastSlot 0, fastSlot 1], [slowSlot]
 def nativeTies : List Scheduled := ({indices} : List Nat).map fastSlot
 
 theorem tiesExact : scanActorQueues tiesRank 1 actorQueues = nativeTies := by decide
+
+open AriaJournalReadyFrames
+
+def actualFrames : List Frame := [{native_frames}]
+def referenceFrames : List Frame :=
+  [⟨fastSlot 0, 0, [0, 0, 0, 0]⟩, ⟨fastSlot 1, 0, [1, 0, 0, 0]⟩]
+
+theorem readyFramesChecked :
+    checkFrames [0] (fun _ => referenceFrames) (fun _ => actualFrames) = true := by decide
+
+example : checkFrames [0] (fun _ => referenceFrames)
+    (fun _ => actualFrames.reverse) = false := by decide
 
 example : checkPriorityTrace [0] tiesRank (fun _ => actorQueues.flatten)
     (fun _ => [fastSlot 0]) = false := by decide
