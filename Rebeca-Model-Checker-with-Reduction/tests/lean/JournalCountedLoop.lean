@@ -68,6 +68,46 @@ theorem counted_loop_has_native_budget
   obtain ⟨budget, member⟩ := (native_finite_outcomes_exact select _ _ _).mpr result
   exact ⟨budget, out, member⟩
 
+/-- A common budget covers all outcomes, including faults in any
+    iteration, when the body has a common budget and advances its counter
+    on every successful branch. -/
+theorem counted_loop_outcomes_exact
+    (select : SelectLayouts) (counter : S → Int) (bound : Int) (body : Body lookup S)
+    (bodyBudget : Nat)
+    (covered : ∀ s out, counter s < bound → Finite body s out →
+      ∀ fuel ≥ bodyBudget, out ∈ execute referenceBody fuel body s)
+    (increments : ∀ s t, counter s < bound → Finite body s (.advance t) →
+      counter t = counter s + 1)
+    (source : S) (out : Outcome S) (fuel : Nat)
+    (enough : bodyBudget + remaining bound (counter source) + 1 ≤ fuel) :
+    out ∈ execute (nativeBody select) fuel
+      (.loop (fun s => .ok (decide (counter s < bound))) body) source ↔
+    Finite (.loop (fun s => .ok (decide (counter s < bound))) body) source out := by
+  rw [native_control_exact]
+  refine ⟨finite_sound fuel, ?_⟩
+  induction fuel generalizing source out with
+  | zero => omega
+  | succ fuel ih =>
+    intro outcome
+    cases outcome with
+    | loopFault guard => simp at guard
+    | loopDone guard => simp [execute, guard]
+    | loopBodyFault guard bodyRun =>
+      have below : counter source < bound := by simpa using guard
+      simp only [execute, guard]
+      exact List.mem_flatMap.mpr ⟨_, covered _ _ below bodyRun fuel (by omega), by
+        simp [afterSuccess]⟩
+    | @loopStep _ _ _ middle _ guard bodyRun rest =>
+      have below : counter source < bound := by simpa using guard
+      have decreases : remaining bound (counter middle) < remaining bound (counter source) := by
+        rw [increments source middle below bodyRun]
+        exact increment_decreases below
+      simp only [execute, guard]
+      exact List.mem_flatMap.mpr ⟨_, covered _ _ below bodyRun fuel (by omega),
+        ih middle out (by omega) rest⟩
+
+#print axioms counted_loop_outcomes_exact
+
 section FaultExample
 
 open AriaJournalScalarGuards AriaFaultAuditCertificate AriaFinitePor
@@ -79,23 +119,24 @@ private def neverDrained : Nat → Bool := fun _ => false
 private def code : Code noBindings Nat :=
   .seq (.loop (.compare (· < ·) (.read fun s => .ok (Int32.ofNat s))
       (.read fun _ => .ok 2)) (.primitive fun s => .terminal (.advance (s + 1))))
-    (.primitive fun _ => .terminal (.fault .assertion))
+    (.primitive fun s => .terminal (if s = 2 then .fault .assertion else .advance s))
 
 private def schedule : Nat → List (Entry noBindings)
   | 0 => [⟨1, 6, code⟩]
   | _ => []
 
-private def online : List Edge := [(live 0, 1, fault .assertion)]
-
-private theorem accepted : AriaJournalTranscriptProducer.checkOnline 0 [0]
+def checkCountedAssertion (online : List Edge) : Bool :=
+  AriaJournalTranscriptProducer.checkOnline 0 [0]
     (expand (nativeBody noLayout) (lowerSchedule native schedule) neverDrained)
-    online online (fun _ => 0) [live 0, fault .assertion] [] = true := by native_decide
+    online online (fun _ => 0) [live 0, fault .assertion] []
 
-example : AriaCond.Path (AriaPorSafety.Erase (graph
-    (expand referenceBody (lowerSchedule reference schedule) neverDrained)))
-    (.live 0) (.observed .assertion) :=
-  ((checked_online_handler_faults_and_commits noLayout schedule neverDrained accepted).1
-    .assertion).mpr (.cons ⟨1, by decide⟩ (.refl _))
+theorem audited_counted_assertion {online : List Edge}
+    (accepted : checkCountedAssertion online = true) (reason : Failure) :
+    AriaCond.Path (AriaPorSafety.Erase (graph
+      (expand referenceBody (lowerSchedule reference schedule) neverDrained)))
+      (.live 0) (.observed reason) ↔
+    AriaCond.Path (AriaPorSafety.Erase (step online)) (live 0) (fault reason) :=
+  (checked_online_handler_faults_and_commits noLayout schedule neverDrained accepted).1 reason
 
 end FaultExample
 

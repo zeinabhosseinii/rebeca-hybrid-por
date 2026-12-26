@@ -134,6 +134,13 @@ def array_case(jar, output):
     return list(ids.values()), edges, list(bytes.fromhex(receiver[-1]))
 
 
+def counted_loop_case(jar, output):
+    source = ROOT / "tests/fixtures/JournalCountedAssertion.rebeca"
+    rows, _ = audit(jar, source, output / "counted-loop-audit")
+    _, edges = graph(rows, lambda _state, _actor, _slot: 1)
+    return edges
+
+
 def constructor_case(jar, output):
     source = output / "ConstructorOverflow.rebeca"
     source.write_text("""
@@ -528,12 +535,14 @@ def main():
         array = pool.submit(array_case, args.rmc_jar.resolve(), output)
         constructor = pool.submit(constructor_case, args.rmc_jar.resolve(), output)
         rollback = pool.submit(rollback_case, args.rmc_jar.resolve(), output)
+        counted = pool.submit(counted_loop_case, args.rmc_jar.resolve(), output)
         disjoint_data = disjoint.result()
         full, reduced, (source, action, targets), cover = disjoint_data
         array_states, array_edges, payload = array.result()
         initial_states, initial_edges = constructor.result()
         rollback_data = rollback.result()
         dynamic.result()
+        counted_edges = counted.result()
         rollback_states, rollback_edges, faulted, attempt_cases = rollback_data
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
@@ -546,6 +555,7 @@ def main():
 import JournalFaultRollback
 import JournalAttemptRows
 import JournalBatchAudit
+import JournalCountedLoop
 
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -589,6 +599,16 @@ theorem scalarBatchCannotCoverAdmittedArray (handlers : List AriaJournalBatchAud
     cases sameKey
     have checked := hcheck.2 _ member
     simp [AriaJournalScalarText.check, admittedArrayOutsideScalarBatch] at checked
+
+def countedCppEdges : List Edge := {lean_edges(counted_edges)}
+
+theorem countedCppAccepted :
+    AriaJournalCountedLoop.checkCountedAssertion countedCppEdges = true := by native_decide
+
+def countedCppFaults := AriaJournalCountedLoop.audited_counted_assertion countedCppAccepted
+
+example : AriaJournalCountedLoop.checkCountedAssertion countedCppEdges.dropLast = false :=
+  by native_decide
 
 def emittedSeen : List Nat := [live 0, live 1, fault .assertion]
 

@@ -1889,3 +1889,12 @@ loop result and a native replay budget. Fault preservation for checked
 schedules still uses `checked_online_handler_faults_and_commits`; linking
 Java's acceptance and the actual generated C++ to the model for every
 accepted source remains a separate proof obligation.
+
+For a modeled counted loop, `counted_loop_outcomes_exact` gives one
+budget for all finite outcomes, including faults at any iteration:
+the body budget plus the remaining counter distance plus one. It
+requires a common budget for the body and an increment on every
+successful body outcome. The native fault audit now generates
+`JournalCountedAssertion` and checks its captured C++ transitions
+against the modeled loop. Removing its assertion edge fails the check.
+The modeled body is supplied explicitly for that fixture.
