@@ -1857,3 +1857,11 @@ It validates every row of the submitted transcript. The array fixture
 checks the captured payload separately, checks its native expansion
 against the modeled schedule, and rejects an online graph with its
 last transition removed. The fixture supplies the schedule explicitly.
+
+`JournalAttemptRows.checkOnline` requires occurrence-level queue equality,
+all replay outcomes per occurrence, and preservation of the exact online
+graph and commit list. Its theorem gives frame and outcome equality for
+each audited state plus fault equivalence and validity for every submitted
+commit. The rollback audit rejects a transcript missing only the numeric
+overflow result and a transcript with a fabricated reduction commit.
+The independent frame schedule and handler declarations are provided inputs.

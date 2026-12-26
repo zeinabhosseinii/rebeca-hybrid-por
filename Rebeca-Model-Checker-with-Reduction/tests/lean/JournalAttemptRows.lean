@@ -71,4 +71,48 @@ theorem certified_attempts_preserve_faults
       (certified_frames_preserve_faults checked).2⟩
   · contradiction
 
+open AriaFaultAuditCertificate AriaOnlineCommitCertificate AriaFinitePor
+
+/-- Audit ready occurrences, every outcome of each occurrence, and the
+    exact submitted online graph and decisions as one check. -/
+def checkOnline (initial : Nat) (states : List Nat)
+    (declared : Nat → List (String × Handler lookup Nat)) (frames emitted : Nat → List Frame)
+    (observed : Nat → AttemptRow) (drained : Nat → Bool) (select : SelectLayouts)
+    (full online : List Edge) (observe : Nat → Nat) (seen : List Nat) (rows : List Row) : Bool :=
+  certify initial states declared frames emitted observed drained select full online observe seen rows
+    == some ⟨online, rows⟩
+
+theorem checked_online_attempts_exact
+    (accepted : checkOnline initial states declared frames emitted observed drained select
+      full online observe seen rows = true) :
+    (∀ s ∈ states, emitted s = frames s ∧
+      (frames s).mapM (fun frame =>
+        (fromDeclarations declared frame.slot).map fun handler =>
+          (frame, referenceDispatch handler)) = some (observed s)) ∧
+    (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph (batch referenceDispatch
+      (fun s => ((emitted s).map Frame.slot).filterMap (fromDeclarations declared)) drained)))
+      (.live initial) (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (step online)) (live initial) (fault reason)) ∧
+    (∀ row ∈ rows,
+      AriaJournalFaultAwareAudit.CommitValid full online observe
+        (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row) := by
+  have certified : certify initial states declared frames emitted observed drained select
+      full online observe seen rows = some ⟨online, rows⟩ := by
+    simpa only [checkOnline, beq_iff_eq] using accepted
+  have outcomes := certified_attempts_preserve_faults certified
+  refine ⟨?_, outcomes.2⟩
+  intro s listed
+  have framesOK : AriaJournalReadyFrames.checkFrames states frames emitted = true := by
+    unfold certify AriaJournalReadyFrames.certify at certified
+    split at certified
+    · split at certified
+      · assumption
+      · contradiction
+    · contradiction
+  have same : frames s = emitted s :=
+    of_decide_eq_true (List.all_eq_true.mp framesOK s listed)
+  exact ⟨same.symm, by rw [same]; exact outcomes.1 s listed⟩
+
+#print axioms checked_online_attempts_exact
+
 end AriaJournalAttemptRows

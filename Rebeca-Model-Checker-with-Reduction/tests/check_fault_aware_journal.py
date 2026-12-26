@@ -723,6 +723,25 @@ theorem attemptsChecked :
 example :=
   AriaJournalAttemptRows.certified_attempts_preserve_faults attemptsChecked
 
+def checkRollbackOnline (recorded : Nat → AttemptRow) (rows : List Row) : Bool :=
+    AriaJournalAttemptRows.checkOnline 0 rollbackStates declaredAttempts expectedFrames
+      (fun state => (attemptRows state).map Prod.fst) recorded (fun _ => false)
+      replayLayout rollbackFull rollbackFull observe rollbackSeen rows
+
+theorem rollbackOnlineExact : checkRollbackOnline attemptRows [] = true := by native_decide
+
+def rollbackFaultsAndDecisions :=
+  AriaJournalAttemptRows.checked_online_attempts_exact rollbackOnlineExact
+
+-- Drop only the numeric-overflow result, leaving all ready occurrences.
+example : checkRollbackOnline (fun s => if s = 0 then
+    (attemptRows s).map (fun (frame, outcomes) =>
+      (frame, outcomes.filter (· != .fault .numericOverflow))) else attemptRows s) [] =
+    false := by native_decide
+
+-- The full fallback is valid, but cannot certify this fabricated commit.
+example : checkRollbackOnline attemptRows [⟨live 0, [1], [live 1]⟩] = false := by native_decide
+
 example : checkAttempts rollbackStates replayLayout declaredAttempts expectedFrames
     (fun s => if s = 0 then (attemptRows s).dropLast else attemptRows s) = false := by decide
 """)
