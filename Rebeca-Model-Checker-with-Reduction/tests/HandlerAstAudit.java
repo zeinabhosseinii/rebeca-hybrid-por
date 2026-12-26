@@ -313,11 +313,112 @@ public final class HandlerAstAudit {
         return rows;
     }
 
+    private static JsonArray syntaxList(List<? extends Statement> items) {
+        var result = new JsonArray();
+        for (var item : items) result.add(projectSyntax(item));
+        return result;
+    }
+
+    /** Preserve typed syntax without interpreting loops, array offsets or sends. */
+    private static JsonArray projectSyntax(Statement syntax) {
+        if (syntax == null) return node("absent");
+        if (syntax instanceof BlockStatement block)
+            return node("block", syntaxList(block.getStatements()));
+        if (syntax instanceof ConditionalStatement branch)
+            return node("if", projectSyntax(branch.getCondition()), projectSyntax(branch.getStatement()),
+                projectSyntax(branch.getElseStatement()));
+        if (syntax instanceof WhileStatement loop)
+            return node("while", projectSyntax(loop.getCondition()), projectSyntax(loop.getStatement()));
+        if (syntax instanceof FieldDeclaration fields) {
+            var declarations = new JsonArray();
+            for (var field : fields.getVariableDeclarators()) {
+                var value = field.getVariableInitializer();
+                require(value == null || value instanceof OrdinaryVariableInitializer, "unsupported initializer");
+                declarations.add(node("local", new JsonPrimitive(field.getVariableName()), projectSyntax(
+                    value == null ? null : ((OrdinaryVariableInitializer) value).getValue())));
+            }
+            return node("declare", projectType(fields.getType()), declarations);
+        }
+        if (syntax instanceof BinaryExpression binary)
+            return node("binary", new JsonPrimitive(binary.getOperator()), projectSyntax(binary.getLeft()),
+                projectSyntax(binary.getRight()));
+        if (syntax instanceof UnaryExpression unary)
+            return node("unary", new JsonPrimitive(unary.getOperator()), projectSyntax(unary.getExpression()));
+        if (syntax instanceof PlusSubExpression update)
+            return node("postfix", new JsonPrimitive(update.getOperator()), projectSyntax(update.getValue()));
+        if (syntax instanceof CastExpression cast)
+            return node("cast", projectType(cast.getType()), projectSyntax(cast.getExpression()));
+        if (syntax instanceof NonDetExpression choice)
+            return node("choice", syntaxList(choice.getChoices()));
+        if (syntax instanceof DotPrimary member)
+            return node("member", projectSyntax(member.getLeft()), projectSyntax(member.getRight()));
+        if (syntax instanceof Literal literal)
+            return node("literal", projectType(literal.getType()), new JsonPrimitive(literal.getLiteralValue()));
+        if (syntax instanceof TermPrimary term) {
+            var suffix = term.getParentSuffixPrimary();
+            var arguments = suffix == null ? node("absent") : node("args", syntaxList(suffix.getArguments()));
+            if (suffix instanceof TimedRebecaParentSuffixPrimary timed) {
+                require(timed.getAfterExpression() == null && timed.getDeadlineExpression() == null,
+                    "timed send is outside the journal AST projection");
+            }
+            return node("term", new JsonPrimitive(term.getName()),
+                new JsonPrimitive(term.getLabel() == null ? "" : term.getLabel().toString()),
+                projectType(term.getType()), syntaxList(term.getIndices()), arguments);
+        }
+        throw new IllegalArgumentException("unsupported journal syntax: " + syntax.getClass().getSimpleName());
+    }
+
+    private static JsonArray projectType(Type type) {
+        if (type == null) return node("absent");
+        if (type instanceof ArrayType array) {
+            var dimensions = new JsonArray();
+            array.getDimensions().forEach(dimensions::add);
+            return node("array", new JsonPrimitive(array.getOrdinaryPrimitiveType().getTypeName()), dimensions);
+        }
+        return node("type", new JsonPrimitive(type.getTypeName()));
+    }
+
+    private static JsonObject exportJournalSyntax(RebecaModel model) {
+        var classes = new JsonArray();
+        for (var actor : model.getRebecaCode().getReactiveClassDeclaration()) {
+            require(actor.getExtends() == null, "inherited handlers are outside the journal AST projection");
+            var row = new JsonObject();
+            row.addProperty("actor", actor.getName());
+            var handlers = new JsonArray();
+            int id = 1;
+            for (var handler : actor.getMsgsrvs()) {
+                var entry = new JsonObject();
+                entry.addProperty("name", handler.getName());
+                entry.addProperty("id", id++);
+                var parameters = new JsonArray();
+                for (var parameter : handler.getFormalParameters())
+                    parameters.add(node("parameter", new JsonPrimitive(parameter.getName()),
+                        projectType(parameter.getType())));
+                entry.add("parameters", parameters);
+                entry.add("body", projectSyntax(handler.getBlock()));
+                handlers.add(entry);
+            }
+            row.add("handlers", handlers);
+            classes.add(row);
+        }
+        var instances = new JsonArray();
+        for (var instance : model.getRebecaCode().getMainDeclaration().getMainRebecDefinition()) {
+            var row = new JsonObject();
+            row.addProperty("name", instance.getName());
+            row.addProperty("actor", instance.getType().getTypeName());
+            instances.add(row);
+        }
+        var result = new JsonObject();
+        result.add("classes", classes);
+        result.add("instances", instances);
+        return result;
+    }
+
     public static void main(String[] args) throws Exception {
-        boolean batch = args.length == 3 && "--scalar-batch".equals(args[2]);
+        boolean batch = args.length == 3 && Set.of("--scalar-batch", "--journal-syntax").contains(args[2]);
         require(batch || args.length == 4 || (args.length == 5 &&
             Set.of("--sends", "--layout").contains(args[4])),
-            "usage: HandlerAstAudit model.rebeca class handler output.json [--sends | --layout], or model.rebeca output.json --scalar-batch");
+            "usage: HandlerAstAudit model.rebeca class handler output.json [--sends | --layout], or model.rebeca output.json --scalar-batch|--journal-syntax");
         try (var context = new AnnotationConfigApplicationContext(CompilerConfig.class)) {
             var compiler = context.getBean(RebecaModelCompiler.class);
             var errors = context.getBean(ExceptionContainer.class);
@@ -326,7 +427,9 @@ public final class HandlerAstAudit {
                 Set.of(CompilerExtension.TIMED_REBECA), CoreVersion.CORE_2_3);
             require(errors.exceptionsIsEmpty(), "typed AST compilation failed");
             if (batch) {
-                Files.writeString(Path.of(args[1]), exportScalarBatch(model.getFirst()) + "\n");
+                var export = "--journal-syntax".equals(args[2])
+                    ? exportJournalSyntax(model.getFirst()) : exportScalarBatch(model.getFirst());
+                Files.writeString(Path.of(args[1]), export + "\n");
                 return;
             }
             var actor = model.getFirst().getRebecaCode().getReactiveClassDeclaration().stream()

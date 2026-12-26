@@ -1909,3 +1909,17 @@ statements in Lean. An empty export or a modified field name is rejected.
 The supported syntax is the scalar text checker's subset; a source with
 unsupported syntax fails the export or the audit. State and dispatch
 schedules beyond the handler bodies still require independent evidence.
+
+`HandlerAstAudit --journal-syntax` projects typed handler syntax, including
+counted loops, array dimensions and indices, and send receiver/argument
+expressions. It also exports the per-class message IDs and the instance
+order. `JournalJavaDispatch` builds declaration tables in that instance
+order and checks the actual C++ dispatch switch and message-ID definitions
+for nullary, single-int, and single fixed-int-array signatures. It rejects
+unresolved handlers or unsupported dispatch signatures. The native tests
+check the array dispatch and use the AST-built table to certify the
+disjoint-fault online graph and its commit. Mutating a message ID or the
+C++ dispatch call invalidates the certificate. For the wider syntax, the
+projection retains structure but does not yet lower every body to the
+reference interpreter. The ready occurrences and resolved handler
+semantics are still supplied separately.

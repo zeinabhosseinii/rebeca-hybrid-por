@@ -371,14 +371,34 @@ def export_scalar_batch(jar, output):
     subprocess.run(["javac", "--release", "17", "-cp", jar, "-d", classes, adapter],
                    check=True, timeout=90)
     classpath = os.pathsep.join(map(str, (classes, jar)))
-    subprocess.run(["java", "-cp", classpath, "HandlerAstAudit",
-                    output / "IndependentFault.rebeca", output / "journal-handler-ast.json",
-                    "--scalar-batch"], check=True, timeout=90)
+    def export(source, name, mode):
+        subprocess.run(["java", "-cp", classpath, "HandlerAstAudit", source, output / name, mode],
+                       check=True, timeout=90)
+
+    export(output / "IndependentFault.rebeca", "journal-handler-ast.json", "--scalar-batch")
+    export(output / "IndependentFault.rebeca", "journal-dispatch-ast.json", "--journal-syntax")
+    export(output / "ArraySend.rebeca", "journal-array-ast.json", "--journal-syntax")
+    export(ROOT / "tests/fixtures/JournalCountedAssertion.rebeca",
+           "journal-loop-ast.json", "--journal-syntax")
+
+    array_run, array_consume = json.loads((output / "journal-array-ast.json").read_text())[
+        "classes"][0]["handlers"]
+    if (array_run["id"], array_consume["id"]) != (1, 2):
+        raise ValueError("Array fixture handler IDs do not follow the AST declaration order")
+    if array_consume["parameters"] != [["parameter", "snapshot", ["array", "int", [2]]]]:
+        raise ValueError("Array parameter type or extent was lost")
+    if not any(node[0] == "member" and node[2][1] == "consume"
+               for node in array_run["body"][1]):
+        raise ValueError("Self send was lost from the AST projection")
+    loop_body = json.loads((output / "journal-loop-ast.json").read_text())[
+        "classes"][0]["handlers"][0]["body"]
+    if not any(node[0] == "while" for node in loop_body[1]):
+        raise ValueError("Counted loop was lost from the AST projection")
 
 
 def emit_dispatch_proof(output):
     (output / "NativeStrictDispatch.lean").write_text("""import JournalAuditCLI
-import JournalJavaScalarBatch
+import JournalJavaDispatch
 
 namespace NativeStrictDispatch
 
@@ -543,16 +563,42 @@ example : checkRows inputs.1.states inputs.1.expand (fun s =>
     else batch (nativeDispatch select) schedule drained s) = false := by native_decide
 
 open AriaJournalDispatchSymbols in
-theorem scheduled_occurrences_resolve :
-    let declared := fun actor => if actor = 0 then [("run", good.body)] else [("run", bad.body)]
-    let ready : Nat → List Scheduled := fun state => match state with
-      | 0 => [⟨1, 0, 1, 0, 2147483647⟩, ⟨2, 1, 1, 0, 2147483647⟩]
-      | 1 => [⟨2, 1, 1, 0, 2147483647⟩]
-      | _ => []
-    certifyReady inputs.1.initial inputs.1.states declared ready drained select
-      (inputs.2.full.map WireEdge.edge) (inputs.2.online.map WireEdge.edge)
-      inputs.1.observe inputs.2.seen (inputs.2.commits.map WireCommit.row) =
-      some result.publication := by native_decide
+def ready : Nat → List Scheduled
+  | 0 => [⟨1, 0, 1, 0, 2147483647⟩, ⟨2, 1, 1, 0, 2147483647⟩]
+  | 1 => [⟨2, 1, 1, 0, 2147483647⟩]
+  | _ => []
+
+def resolveExported : String → String → Option (Handler lookup Nat)
+  | "Safe", "run" => some good.body
+  | "Faulty", "run" => some bad.body
+  | _, _ => none
+
+def arrayDispatchExport := include_str "journal-array-ast.json"
+def arrayActorCpp := include_str "array-audit/ProbeActor.cpp"
+
+example : (AriaJournalJavaDispatch.decode arrayDispatchExport
+    (fun actor => if actor == "Probe" then some arrayActorCpp else none)
+    (fun _ name => some name)) = some [[("run", "run"), ("consume", "consume")]] :=
+  by native_decide
+
+def dispatchExport := include_str "journal-dispatch-ast.json"
+
+def checkDispatchExport (exported : String) (cpp : String → Option String) :=
+  AriaJournalJavaDispatch.checkOnline exported cpp resolveExported
+    inputs.1.initial inputs.1.states ready drained select
+    (inputs.2.full.map WireEdge.edge) (inputs.2.online.map WireEdge.edge)
+    inputs.1.observe inputs.2.seen (inputs.2.commits.map WireCommit.row)
+
+theorem auditedDispatchExport : checkDispatchExport dispatchExport actorCpp = true := by native_decide
+
+def exportedDispatchFaults := AriaJournalJavaDispatch.checked_dispatch_faults auditedDispatchExport
+
+example : checkDispatchExport (dispatchExport.replace "\\"id\\":1" "\\"id\\":2") actorCpp =
+    false := by native_decide
+
+example : checkDispatchExport dispatchExport (fun actor =>
+    (actorCpp actor).map (fun cpp => cpp.replace "return msgsrvrun" "return msgsrvother")) =
+    false := by native_decide
 
 end NativeStrictDispatch
 """)
