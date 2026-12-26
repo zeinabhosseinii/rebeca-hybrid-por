@@ -1741,3 +1741,29 @@ the reference check for both the overflow and the sibling assertion.
 
 Compile the rollback module after the ordered evaluation, cycle witness
 and trial commit modules before checking `NativeFaultAwareJournal.lean`.
+
+### Strict certification and checked dispatch rows
+
+Use `aria-journal-check --require-commits reference.json native.json`
+to require the supplied online graph and entire commit transcript to
+survive certification. A baseline fallback is a rejection in this mode
+whenever it changes the proposed graph or commits.
+
+`JournalScalarText.lean` checks the deterministic scalar handler grammar
+against the full function body emitted by the journal backend, including
+its case-sensitive return symbol. For accepted handlers, the modeled
+C++ evaluation agrees with the independently parsed source for every
+scalar store. The checker rejects dynamic choice syntax in this grammar.
+
+`modeled_online_run_exact` composes checked dispatch rows, the reference
+handler evaluator, and strict publication. It proves exact reachable
+faults and validity of every original commit under the supplied row
+correspondence. The native integration test emits
+`NativeStrictDispatch.lean`. It reads the actual source, C++ functions
+and JSON files from the same execution and checks the full chain for
+the disjoint-actor fixture.
+
+With the Lean dependencies compiled on `LEAN_PATH`, compile the CLI and
+scalar-text modules to the proof cache before checking the emitted
+`NativeStrictDispatch.lean`. The unmodeled handler grammar and arbitrary
+runtime schedule extraction still need a separate correspondence proof.

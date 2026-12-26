@@ -85,6 +85,41 @@ def check (r : Reference) (native : NativeInput) : Option Publication :=
     (native.online.map WireEdge.edge) r.observe native.seen (native.commits.map WireCommit.row)
     native.covers native.faulted
 
+/-- Checking a transcript depends only on the reference rows in the
+    declared state domain. The full audit checks closure in that domain. -/
+theorem certify_same_rows (r : Reference) (native : NativeInput) (model : Expansion Nat)
+    (aligned : checkRows r.states r.expand model = true) :
+    AriaJournalFaultRollback.certify r.initial r.states model (native.full.map WireEdge.edge)
+      (native.online.map WireEdge.edge) r.observe native.seen (native.commits.map WireCommit.row)
+      native.covers native.faulted = check r native := by
+  have lift (states : List Nat) (rowsEqual : ∀ s ∈ states, r.expand s = model s) :
+      edgesOf states model = edgesOf states r.expand := by
+    induction states with
+    | nil => rfl
+    | cons source later ih =>
+      have head := rowsEqual source (by simp)
+      have tail := ih (fun s member => rowsEqual s (by simp [member]))
+      unfold edgesOf at tail ⊢
+      rw [List.flatMap_cons, List.flatMap_cons, head, tail]
+  have same := lift r.states (fun s member =>
+    of_decide_eq_true (List.all_eq_true.mp aligned s member))
+  simp only [check, AriaJournalFaultRollback.certify, AriaJournalCycleWitness.certify,
+    AriaJournalTranscriptProducer.certify, AriaJournalFaultAwareAudit.publish,
+    AriaJournalFaultAwareAudit.checkProposal, AriaJournalFaultAwareAudit.checkFaultPolicy,
+    checkAudit, same]
+
+/-- Require the emitted graph and every commit to survive certification.
+    The usual CLI mode can also return the independently checked full graph. -/
+def keepsOnline (native : NativeInput) (p : Publication) : Bool :=
+  decide (p.edges = native.online.map WireEdge.edge ∧
+    p.commits = native.commits.map WireCommit.row)
+
+theorem kept_online_commits_exact {native : NativeInput} {p : Publication}
+    (kept : keepsOnline native p = true) :
+    p.edges = native.online.map WireEdge.edge ∧
+      p.commits = native.commits.map WireCommit.row :=
+  of_decide_eq_true kept
+
 /-- The CLI checks a finite submitted reference. A separate theorem is
     needed to identify that reference with source-language execution. -/
 theorem checked_input_preserves_faults (r : Reference) (native : NativeInput)
@@ -164,12 +199,22 @@ theorem closed_contains_paths {edges : List Edge} {initial t : Nat} {seen : List
 structure CheckedOutput where
   publication : Publication
   faults : List Nat
+  deriving DecidableEq
 
 def summarize (initial : Nat) (p : Publication) : Option CheckedOutput :=
   let seen := reachable p.edges (live initial) p.edges.length
   if checkClosed p.edges (live initial) seen then
     some ⟨p, (auditVertices []).filter (· ∈ seen)⟩
   else none
+
+private theorem summarized_publication {initial : Nat} {p : Publication} {out : CheckedOutput}
+    (summary : summarize initial p = some out) : out.publication = p := by
+  by_cases closed : checkClosed p.edges (live initial)
+      (reachable p.edges (live initial) p.edges.length) = true
+  · have same := summary
+    simp [summarize, closed] at same
+    exact (congrArg CheckedOutput.publication same).symm
+  · simp [summarize, closed] at summary
 
 theorem summarized_fault_exact {initial : Nat} {p : Publication} {out : CheckedOutput}
     (summarized : summarize initial p = some out) (reason : Failure) :
@@ -222,26 +267,77 @@ theorem accepted_files_preserve_faults {referenceText nativeText : String}
     | none => simp [checked] at bound
     | some p =>
       have summary : summarize r.initial p = some out := by simpa [checked] using bound
-      have published : out.publication = p := by
-        by_cases closed : checkClosed p.edges (live r.initial)
-            (reachable p.edges (live r.initial) p.edges.length) = true
-        · have same := summary
-          simp [summarize, closed] at same
-          exact (congrArg CheckedOutput.publication same).symm
-        · simp [summarize, closed] at summary
+      have published := summarized_publication summary
       exact ⟨r, native, rfl, published.symm ▸ checked, fun reason =>
         (summarized_fault_exact summary reason).trans
           ((checked_input_preserves_faults r native checked).1 reason).symm⟩
+
+/-- Lift an exact audit of the emitted dispatch rows through native
+    execution and require validity of each original online decision.
+    The schedule and handler bodies still need their source correspondence. -/
+theorem modeled_online_run_exact (r : Reference) (native : NativeInput)
+    (select : SelectLayouts) (schedule : Nat → List (Candidate lookup Nat))
+    (drained : Nat → Bool) {out : CheckedOutput}
+    (rowsExact : checkRows r.states r.expand (batch (nativeDispatch select) schedule drained) = true)
+    (checked : check r native = some out.publication)
+    (published : summarize r.initial out.publication = some out)
+    (kept : keepsOnline native out.publication = true) :
+    (∀ reason : Failure, fault reason ∈ out.faults ↔
+      Path (Erase (graph (batch referenceDispatch schedule drained))) (.live r.initial)
+        (.observed reason)) ∧
+    (∀ row ∈ native.commits.map WireCommit.row,
+      AriaJournalFaultAwareAudit.CommitValid (native.full.map WireEdge.edge)
+        (native.online.map WireEdge.edge) r.observe
+        (AriaJournalTranscriptProducer.proposal r.states (native.full.map WireEdge.edge)
+          (native.online.map WireEdge.edge) native.seen (native.commits.map WireCommit.row)).rank row) := by
+  have modelChecked := (certify_same_rows r native _ rowsExact).trans checked
+  rw [batch_exact] at modelChecked
+  have verified := (AriaJournalFaultRollback.fault_safe_publication modelChecked).2
+  obtain ⟨edges, commits⟩ := kept_online_commits_exact kept
+  constructor
+  · intro reason
+    exact (summarized_fault_exact published reason).trans (verified.1 reason).symm
+  · intro row member
+    rw [← edges]
+    exact verified.2 row (commits.symm ▸ member)
+
+def runStrict (referenceText nativeText : String) : Except String (Option CheckedOutput) := do
+  let (r, native) ← parseInputs referenceText nativeText
+  pure ((check r native).bind fun p =>
+    if keepsOnline native p then summarize r.initial p else none)
+
+theorem strict_files_keep_online {referenceText nativeText : String} {out : CheckedOutput}
+    (accepted : runStrict referenceText nativeText = .ok (some out)) :
+    ∃ r native, parseInputs referenceText nativeText = .ok (r, native) ∧
+      check r native = some out.publication ∧
+      summarize r.initial out.publication = some out ∧ keepsOnline native out.publication = true := by
+  unfold runStrict at accepted
+  cases parsed : parseInputs referenceText nativeText with
+  | error reason => simp [parsed, Bind.bind, Except.bind] at accepted
+  | ok pair =>
+    obtain ⟨r, native⟩ := pair
+    cases checked : check r native with
+    | none => simp [parsed, checked, Bind.bind, Except.bind, Pure.pure, Except.pure] at accepted
+    | some p =>
+      by_cases kept : keepsOnline native p = true
+      · have summary : summarize r.initial p = some out := by
+          simpa [parsed, checked, kept, Bind.bind, Except.bind, Pure.pure, Except.pure] using accepted
+        have same := summarized_publication summary
+        exact ⟨r, native, rfl, same.symm ▸ checked, same.symm ▸ summary, same.symm ▸ kept⟩
+      · simp [parsed, checked, kept, Bind.bind, Except.bind, Pure.pure, Except.pure] at accepted
 
 end AriaJournalAuditCLI
 
 open AriaJournalAuditCLI in
 def main (args : List String) : IO UInt32 := do
-  let [referencePath, nativePath] := args |
-    throw (IO.userError "usage: aria-journal-check reference.json native.json")
+  let (strict, paths) := match args with
+    | "--require-commits" :: rest => (true, rest)
+    | _ => (false, args)
+  let [referencePath, nativePath] := paths |
+    throw (IO.userError "usage: aria-journal-check [--require-commits] reference.json native.json")
   let referenceText ← IO.FS.readFile referencePath
   let nativeText ← IO.FS.readFile nativePath
-  match run referenceText nativeText with
+  match (if strict then runStrict else run) referenceText nativeText with
   | .error reason => throw (IO.userError reason)
   | .ok none =>
     IO.eprintln "Journal audit rejected"

@@ -180,14 +180,13 @@ def check_cli(checker, output, disjoint, rollback):
         "rows": [[[1, 2], [1, 5], [2, 1]], [[2, 1]]],
     }
 
-    def run(name, reference, native, expected):
+    def run(name, reference, native, expected, *, strict=False):
         reference_file = output / f"{name}-reference.json"
         native_file = output / f"{name}-native.json"
         reference_file.write_text(json.dumps(reference, indent=2) + "\n")
         native_file.write_text(json.dumps(native, indent=2) + "\n")
-        result = subprocess.run(
-            [checker, reference_file, native_file], capture_output=True, text=True, timeout=60,
-        )
+        command = [checker, *(["--require-commits"] if strict else []), reference_file, native_file]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
         if expected is None:
             if result.returncode != 1 or result.stdout:
                 raise ValueError((name, result))
@@ -199,7 +198,7 @@ def check_cli(checker, output, disjoint, rollback):
     run("disjoint", disjoint_reference, disjoint_native, {
         "status": "reduced", "edges": disjoint_native["online"],
         "commits": disjoint_native["commits"], "faults": [1],
-    })
+    }, strict=True)
     run("rollback", rollback_reference, rollback_native, {
         "status": "full", "edges": rollback_native["full"], "commits": [], "faults": [1, 5],
     })
@@ -207,6 +206,7 @@ def check_cli(checker, output, disjoint, rollback):
     run("visible", visible, disjoint_native, {
         "status": "full", "edges": disjoint_native["full"], "commits": [], "faults": [1],
     })
+    run("visible-strict", visible, disjoint_native, None, strict=True)
     unreachable = {"initial": 0, "observations": [0, 0],
                    "rows": [[[1, 1]], [[2, 5]]]}
     unreachable_edges = wire_edges([(0, 1, "assertion"), (1, 2, "numericOverflow")])
@@ -224,6 +224,115 @@ def check_cli(checker, output, disjoint, rollback):
     bad_reference["rows"][0][1][1] = 19
     run("unknown-fault", bad_reference, disjoint_native, None)
     print("Lean executable accepted the native cases and rejected malformed inputs", flush=True)
+
+
+def emit_dispatch_proof(output):
+    (output / "NativeStrictDispatch.lean").write_text("""import JournalAuditCLI
+import JournalScalarText
+
+namespace NativeStrictDispatch
+
+open AriaJournalAuditCLI AriaTimedJournalProof
+
+def referenceText := include_str "disjoint-reference.json"
+def nativeText := include_str "disjoint-native.json"
+def inputs := (parseInputs referenceText nativeText).toOption.getD
+  (⟨0, #[], #[]⟩, ⟨[], [], [], [], [], []⟩)
+def result := (runStrict referenceText nativeText).toOption.join.getD ⟨⟨[], []⟩, []⟩
+
+def lookup : String → Option AriaResolvedSend.Binding := fun _ => none
+def select : SelectLayouts := fun _ _ => none
+def drained (_ : Nat) : Bool := false
+
+def modelText := include_str "IndependentFault.rebeca"
+def goodText := include_str "disjoint-fault-journal/SafeActor.cpp"
+def badText := include_str "disjoint-fault-journal/FaultyActor.cpp"
+def goodBody : AriaScalarCppText.Statement := .block (.assign 0 (.literal (.integer 1)))
+def badBody : AriaScalarCppText.Statement := .block (.assert (.literal (.boolean false)))
+
+theorem goodTextChecked :
+    AriaJournalScalarText.check modelText goodText "Safe" "run" goodBody = true := by native_decide
+theorem badTextChecked :
+    AriaJournalScalarText.check modelText badText "Faulty" "run" badBody = true := by native_decide
+
+def goodSemantics := AriaJournalScalarText.accepted_source_cpp_run goodTextChecked
+def badSemantics := AriaJournalScalarText.accepted_source_cpp_run badTextChecked
+
+example : AriaJournalScalarText.check modelText
+    (goodText.replace "(_ref_value=1)" "(_ref_value=2)") "Safe" "run" goodBody =
+      false := by native_decide
+
+-- Reify the checked scalar outcomes into the state IDs used in the audit.
+def outcome (body : AriaScalarAst.Body) : Outcome Nat :=
+  match (AriaScalarAst.run (fun _ => 0) body (fun _ => 0)).headD .rejected with
+  | .normal store => .advance (if store 0 = 1 then 1 else 0)
+  | .assertion => .fault .assertion
+  | .rejected => .fault .numericOverflow
+
+def good : Candidate lookup Nat := ⟨1, 0, 2147483647, .terminal (outcome goodBody.lower)⟩
+def bad : Candidate lookup Nat := ⟨2, 0, 2147483647, .terminal (outcome badBody.lower)⟩
+
+def schedule : Nat → List (Candidate lookup Nat)
+  | 0 => [good, bad]
+  | 1 => [bad]
+  | _ => []
+
+theorem auditedDispatch :
+    checkRows inputs.1.states inputs.1.expand (batch (nativeDispatch select) schedule drained) =
+      true := by native_decide
+
+theorem auditedPublication : check inputs.1 inputs.2 = some result.publication := by native_decide
+theorem auditedFaults : summarize inputs.1.initial result.publication = some result := by native_decide
+theorem auditedCommits : keepsOnline inputs.2 result.publication = true := by native_decide
+
+def preserved := modeled_online_run_exact inputs.1 inputs.2 select schedule drained
+  auditedDispatch auditedPublication auditedFaults auditedCommits
+
+def sourceOutcome (actor : String) : Outcome Nat :=
+  ((AriaScalarRebecaSource.parseHandler modelText actor "run").map fun (_, body) =>
+    outcome body).getD (.fault .assertion)
+
+theorem source_outcome_exact {actor cpp : String} {body : AriaScalarCppText.Statement}
+    (checked : AriaJournalScalarText.check modelText cpp actor "run" body = true) :
+    sourceOutcome actor = outcome body.lower := by
+  obtain ⟨_, reference, _, _, _, _, parsed, _, _, _, exactRun⟩ :=
+    AriaJournalScalarText.accepted_source_cpp_run checked
+  unfold sourceOutcome
+  rw [parsed]
+  change outcome reference = outcome body.lower
+  unfold outcome
+  rw [exactRun]
+
+def sourceSchedule : Nat → List (Candidate lookup Nat)
+  | 0 => [⟨1, 0, 2147483647, .terminal (sourceOutcome "Safe")⟩,
+          ⟨2, 0, 2147483647, .terminal (sourceOutcome "Faulty")⟩]
+  | 1 => [⟨2, 0, 2147483647, .terminal (sourceOutcome "Faulty")⟩]
+  | _ => []
+
+theorem source_dispatch_exact : sourceSchedule = schedule := by
+  funext source
+  cases source with
+  | zero => simp [sourceSchedule, schedule, good, bad, source_outcome_exact goodTextChecked,
+      source_outcome_exact badTextChecked]
+  | succ source =>
+    cases source with
+    | zero => simp [sourceSchedule, schedule, bad, source_outcome_exact badTextChecked]
+    | succ _ => rfl
+
+theorem source_faults_preserved (reason : Failure) :
+    AriaFaultAuditCertificate.fault reason ∈ result.faults ↔
+      AriaCond.Path (AriaPorSafety.Erase (graph (batch referenceDispatch sourceSchedule drained)))
+        (.live inputs.1.initial) (.observed reason) := by
+  rw [source_dispatch_exact]
+  exact preserved.1 reason
+
+example : result.faults = [1] ∧ result.publication.commits.length = 1 := by native_decide
+example : checkRows inputs.1.states inputs.1.expand (fun s =>
+    if s = 0 then (batch (nativeDispatch select) schedule drained s).dropLast
+    else batch (nativeDispatch select) schedule drained s) = false := by native_decide
+
+end NativeStrictDispatch
+""")
 
 
 def main():
@@ -247,6 +356,7 @@ def main():
         rollback_states, rollback_edges, faulted = rollback_data
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
+        emit_dispatch_proof(output)
     rendered_targets = ", ".join(f"live {target}" for target in targets)
     commit = f"⟨live {source}, [{action}], [{rendered_targets}]⟩"
     rendered_cover = ", ".join(f"live {vertex}" for vertex in cover)
