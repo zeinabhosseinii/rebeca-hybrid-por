@@ -2,6 +2,9 @@
 """Check fault replay and an array argument against actual generated FTTS traces."""
 
 import argparse
+from copy import deepcopy
+import json
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -52,14 +55,40 @@ def audit(jar, source, output):
     return parse((output / "errors.log").read_text())
 
 
+# Fault offsets match AriaFaultAuditCertificate.faultOffset.
+FAULT_OFFSETS = {
+    name: offset for offset, name in enumerate((
+        "assertion", "queueOverflow", "numericOverflow", "zeroDivisor",
+        "invalidShift", "clockOverflow", "deadlineMissed", "deadlock", "arrayBounds",
+    ))
+}
+
+
 def graph(rows, label):
     ids = {state: n for n, state in enumerate(rows)}
     edges = []
     for state, attempts in rows.items():
         for actor, slot, kind, value in attempts:
-            target = f"live {ids[value]}" if kind == "advance" else f"fault .{value}"
-            edges.append(f"(live {ids[state]}, {label(state, actor, slot)}, {target})")
-    return ids, "[" + ", ".join(edges) + "]"
+            target = ids[value] if kind == "advance" else value
+            edges.append((ids[state], label(state, actor, slot), target))
+    return ids, edges
+
+
+def lean_edges(edges):
+    def render_target(target):
+        return f"live {target}" if isinstance(target, int) else f"fault .{target}"
+
+    return "[" + ", ".join(
+        f"(live {source}, {action}, {render_target(target)})" for source, action, target in edges
+    ) + "]"
+
+
+def wire_edges(edges):
+    return [
+        {"source": 2 * source, "action": action,
+         "target": 2 * target if isinstance(target, int) else 2 * FAULT_OFFSETS[target] + 1}
+        for source, action, target in edges
+    ]
 
 
 def disjoint_case(jar, output):
@@ -75,21 +104,19 @@ def disjoint_case(jar, output):
         source = ids[transition.attrib["source"]]
         action = labels[transition.find("messageserver").attrib["owner"]]
         destination = transition.attrib["destination"]
-        target = ("fault .assertion" if destination == "assertion failed"
-                  else f"live {ids[destination]}")
-        online.append(f"(live {source}, {action}, {target})")
+        target = "assertion" if destination == "assertion failed" else ids[destination]
+        online.append((source, action, target))
     diagnostics = (directory / "errors.log").read_text().splitlines()
     commit, = [line.split() for line in diagnostics if line.startswith("POR_COMMIT ")]
     cover_line, = [line.split() for line in diagnostics if line.startswith("POR_CYCLE_COVER ")]
     _, covered_source, *covered = cover_line
     if covered_source != commit[1]:
         raise ValueError("Cycle cover belongs to a different source")
-    cover = ", ".join(f"live {state}" for state in sorted(ids[vertex] for vertex in covered))
+    cover = sorted(ids[vertex] for vertex in covered)
     _, source, actor, slots, *targets = commit
     if slots != "0,":
         raise ValueError(("Unexpected selected slot", commit))
-    retained = ", ".join(f"live {ids[target]}" for target in targets)
-    return full, "[" + ", ".join(online) + "]", f"⟨live {ids[source]}, [{labels[actor]}], [{retained}]⟩", cover
+    return full, online, (ids[source], labels[actor], [ids[target] for target in targets]), cover
 
 
 def array_case(jar, output):
@@ -130,10 +157,80 @@ def rollback_case(jar, output):
     return list(ids.values()), edges, ids[state]
 
 
+def check_cli(checker, output, disjoint, rollback):
+    full, online, (source, action, targets), cover = disjoint
+    disjoint_native = {
+        "full": wire_edges(full), "online": wire_edges(online), "seen": [0, 2, 1],
+        "commits": [{"source": 2 * source, "chosen": [action],
+                     "targets": [2 * target for target in targets]}],
+        "covers": [[2 * vertex for vertex in cover]], "faulted": [],
+    }
+    _, rollback_edges, faulted = rollback
+    rollback_native = {
+        "full": wire_edges(rollback_edges), "online": wire_edges(rollback_edges),
+        "seen": [0, 2, 5, 1], "commits": [], "covers": [], "faulted": [2 * faulted],
+    }
+    # The reference transitions are authored independently of the C++ traces.
+    disjoint_reference = {
+        "initial": 0, "observations": [0, 0],
+        "rows": [[[1, 2], [2, 1]], [[2, 1]]],
+    }
+    rollback_reference = {
+        "initial": 0, "observations": [0, 0],
+        "rows": [[[1, 2], [1, 5], [2, 1]], [[2, 1]]],
+    }
+
+    def run(name, reference, native, expected):
+        reference_file = output / f"{name}-reference.json"
+        native_file = output / f"{name}-native.json"
+        reference_file.write_text(json.dumps(reference, indent=2) + "\n")
+        native_file.write_text(json.dumps(native, indent=2) + "\n")
+        result = subprocess.run(
+            [checker, reference_file, native_file], capture_output=True, text=True, timeout=60,
+        )
+        if expected is None:
+            if result.returncode != 1 or result.stdout:
+                raise ValueError((name, result))
+            return
+        if result.returncode or json.loads(result.stdout) != expected:
+            raise ValueError((name, result))
+        (output / f"{name}-checked.json").write_text(result.stdout)
+
+    run("disjoint", disjoint_reference, disjoint_native, {
+        "status": "reduced", "edges": disjoint_native["online"],
+        "commits": disjoint_native["commits"], "faults": [1],
+    })
+    run("rollback", rollback_reference, rollback_native, {
+        "status": "full", "edges": rollback_native["full"], "commits": [], "faults": [1, 5],
+    })
+    visible = {**disjoint_reference, "observations": [0, 1]}
+    run("visible", visible, disjoint_native, {
+        "status": "full", "edges": disjoint_native["full"], "commits": [], "faults": [1],
+    })
+    unreachable = {"initial": 0, "observations": [0, 0],
+                   "rows": [[[1, 1]], [[2, 5]]]}
+    unreachable_edges = wire_edges([(0, 1, "assertion"), (1, 2, "numericOverflow")])
+    run("unreachable-fault", unreachable, {
+        "full": unreachable_edges, "online": unreachable_edges, "seen": [0, 1, 2, 5],
+        "commits": [], "covers": [], "faulted": [],
+    }, {"status": "full", "edges": unreachable_edges, "commits": [], "faults": [1]})
+    incomplete = {**disjoint_native, "full": disjoint_native["full"][:-1]}
+    run("missing-edge", disjoint_reference, incomplete, None)
+    bad_cover = {**disjoint_native, "covers": [[0, 2]]}
+    run("cycle-cover", disjoint_reference, bad_cover, None)
+    faulted_commit = {**disjoint_native, "faulted": [2 * source]}
+    run("faulted-commit", disjoint_reference, faulted_commit, None)
+    bad_reference = deepcopy(disjoint_reference)
+    bad_reference["rows"][0][1][1] = 19
+    run("unknown-fault", bad_reference, disjoint_native, None)
+    print("Lean executable accepted the native cases and rejected malformed inputs", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rmc-jar", type=Path, default=ROOT / "target/rmc-2.14.jar")
+    parser.add_argument("--checker", type=Path, help="run the compiled aria-journal-check executable")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir()
@@ -142,10 +239,17 @@ def main():
         array = pool.submit(array_case, args.rmc_jar.resolve(), output)
         constructor = pool.submit(constructor_case, args.rmc_jar.resolve(), output)
         rollback = pool.submit(rollback_case, args.rmc_jar.resolve(), output)
-        full, reduced, commit, cover = disjoint.result()
+        disjoint_data = disjoint.result()
+        full, reduced, (source, action, targets), cover = disjoint_data
         array_states, array_edges, payload = array.result()
         initial_states, initial_edges = constructor.result()
-        rollback_states, rollback_edges, faulted = rollback.result()
+        rollback_data = rollback.result()
+        rollback_states, rollback_edges, faulted = rollback_data
+    if args.checker:
+        check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
+    rendered_targets = ", ".join(f"live {target}" for target in targets)
+    commit = f"⟨live {source}, [{action}], [{rendered_targets}]⟩"
+    rendered_cover = ", ".join(f"live {vertex}" for vertex in cover)
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
 import JournalFaultRollback
@@ -153,11 +257,11 @@ import JournalFaultRollback
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
 
-def emittedFull : List Edge := {full}
-def emittedReduced : List Edge := {reduced}
+def emittedFull : List Edge := {lean_edges(full)}
+def emittedReduced : List Edge := {lean_edges(reduced)}
 def emittedCommit : Row := {commit}
-def emittedCycleCover : List Nat := [{cover}]
-def emittedArray : List Edge := {array_edges}
+def emittedCycleCover : List Nat := [{rendered_cover}]
+def emittedArray : List Edge := {lean_edges(array_edges)}
 def emittedArrayStates : List Nat := {array_states}
 def emittedBytes : List Nat := {payload}
 
@@ -205,7 +309,7 @@ example : emittedBytes = arraySnapshot := by decide
 
 open AriaJournalOrderedEvaluation
 
-def emittedInitial : List Edge := {initial_edges}
+def emittedInitial : List Edge := {lean_edges(initial_edges)}
 def emittedInitialStates : List Nat := {initial_states}
 def constructorArgs : List (Eval (Sum Int32 Bool)) :=
   [((AriaJournalScalarGuards.native.binary .add 2147483647 1).map Sum.inl),
@@ -226,7 +330,7 @@ example :=
   certified_constructor_arguments overflowBeforeConstructor constructorBody initialPublication
 
 
-def rollbackFull : List Edge := {rollback_edges}
+def rollbackFull : List Edge := {lean_edges(rollback_edges)}
 def rollbackStates : List Nat := {rollback_states}
 def faultedSources : List Nat := [live {faulted}]
 

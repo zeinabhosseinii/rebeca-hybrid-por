@@ -1679,6 +1679,48 @@ subscript and checked read before arithmetic, propagates either fault,
 and changes the array only after success. The native snapshot fixture
 uses prefix and postfix increments around a send.
 
+### Running the journal auditor on JSON
+
+`JournalAuditCLI.lean` checks a native artifact against an independently
+supplied finite reference. It outputs the accepted graph, its published
+commits, and the reachable fault categories. The theorem
+`accepted_files_preserve_faults` is about the same input text consumed
+by the command. An invalid audit exits with a nonzero status, and a
+valid full fallback is marked `full`.
+
+With the Lean dependencies compiled on `LEAN_PATH`, run:
+
+```sh
+lean --run tests/lean/JournalAuditCLI.lean reference.json native.json
+```
+
+The reference file has `initial`, `observations`, and `rows`. Row
+indices are consecutive live-state indices starting at zero. Each row
+contains ordered pairs of action label and encoded target. The
+observation list has one entry for each row.
+
+The native file has `full`, `online`, `seen`, `commits`, `covers`, and
+`faulted`. Each edge has `source`, `action`, and `target`. Each commit
+has `source`, `chosen`, and `targets`. Covers follow the commit order.
+Live node IDs are twice their state indices. The fault IDs are 1 for
+assertion, 3 for queue overflow, 5 for numeric overflow, 7 for division
+by zero, 9 for an invalid shift, 11 for clock overflow, 13 for a missed
+deadline, 15 for deadlock, and 17 for an array bounds fault. The
+`initial` field uses a state index. The current checker expects the
+full edge list in reference row and outcome order.
+
+The test harness exports JSON from real C++ runs and can run a compiled
+checker directly.
+
+```sh
+python3 tests/check_fault_aware_journal.py --output /tmp/aria-json-audit \
+  --checker /path/to/aria-journal-check
+```
+
+The finite reference is a separate input. Source-to-reference
+correspondence for the whole Java/C++ fragment remains a separate
+proof obligation.
+
 ### Faults during a speculative partial expansion
 
 When a journal partial attempt raises a modeled handler fault, the
