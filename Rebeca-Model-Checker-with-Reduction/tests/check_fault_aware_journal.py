@@ -191,7 +191,7 @@ def dynamic_text_case(jar, output):
 reactiveclass Choice(2) {
     statevars { int value; }
     Choice() { self.run(); }
-    msgsrv run() { value = ?(7, 9); }
+    msgsrv run() { value = ?(7, 9); assertion((value + 1) < (value + 2)); }
 }
 main { Choice choice():(); }
 """)
@@ -204,8 +204,12 @@ open AriaScalarCppText AriaTimedJournalProof AriaFinitePor AriaFaultAuditCertifi
 
 def choiceSource := include_str "DynamicChoice.rebeca"
 def choiceCpp := include_str "dynamic-choice/ChoiceActor.cpp"
-def choiceBody : Statement := .block (.assign 0
-  (.choice .byte [.integer 7, .integer 9]))
+
+def choiceBody : Statement := .block (.seq
+  (.assign 0 (.choice .byte [.integer 7, .integer 9]))
+  (.assert (.binary .less
+    (.binary .add (.field 0) (.literal (.integer 1)))
+    (.binary .add (.field 0) (.literal (.integer 2))))))
 
 theorem dynamicTextChecked :
     AriaJournalScalarText.check choiceSource choiceCpp "Choice" "run" choiceBody =
@@ -215,6 +219,10 @@ def dynamicSourceExact := AriaJournalScalarText.accepted_source_cpp_run dynamicT
 
 example : AriaJournalScalarText.check choiceSource
     (choiceCpp.replace "choiceReplay.select(2)" "choiceReplay.select(1)")
+    "Choice" "run" choiceBody = false := by native_decide
+
+example : AriaJournalScalarText.check choiceSource
+    (choiceCpp.replace "return __aria_left < __aria_right" "return __aria_right < __aria_left")
     "Choice" "run" choiceBody = false := by native_decide
 
 def lowerOutcome : AriaScalarAst.Result → Outcome Nat

@@ -1814,3 +1814,7 @@ rollback fixture checks both the normal and faulting alternatives.
 handler with two literal choices. It rejects a mutated choice width and
 compares both emitted dispatch outcomes against the parsed source
 before applying fault preservation.
+
+The dynamic scalar fixture also checks the generated left-then-right
+comparison lambda. The native audit covers both choices under that
+comparison. The proof rejects a reversed comparison.

@@ -104,6 +104,10 @@ def choiceArms (site : String) : Nat → List Literal → List String
     [site, "==", toString n, "?", "("] ++ first.tokens ++ [")", ":"] ++
       choiceArms site (n + 1) (next :: rest)
 
+def Expression.requiresEvaluation : Expression → Bool
+  | .binary .. | .choice .. => true
+  | _ => false
+
 def Expression.render (names : Names) (dynamic : Bool := false) : Expression → Render (List String)
   | .literal v => do
     if (checkedInt v.value).isNone then failure
@@ -115,7 +119,12 @@ def Expression.render (names : Names) (dynamic : Bool := false) : Expression →
     let right ← r.render names dynamic
     match op with
     | .add => pure (["ariaCheckedIntAdd", "(", "{"] ++ left ++ [","] ++ right ++ ["}", ")"])
-    | _ => pure (["("] ++ left ++ [op.token] ++ right ++ [")"])
+    | _ =>
+      if dynamic && l.requiresEvaluation && r.requiresEvaluation then
+        pure (["(", "[", "&", "]", "(", ")", "{", "auto", "__aria_left", "="] ++
+          left ++ [";", "auto", "__aria_right", "="] ++ right ++
+          [";", "return", "__aria_left", op.token, "__aria_right", ";", "}", "(", ")", ")"])
+      else pure (["("] ++ left ++ [op.token] ++ right ++ [")"])
   | .choice kind vals => do
     if vals.isEmpty || !(vals.all kind.keepsValue) then failure
     let widths ← get
