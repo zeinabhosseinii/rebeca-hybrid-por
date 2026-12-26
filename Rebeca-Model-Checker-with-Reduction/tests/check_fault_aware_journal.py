@@ -331,6 +331,18 @@ example : checkRows inputs.1.states inputs.1.expand (fun s =>
     if s = 0 then (batch (nativeDispatch select) schedule drained s).dropLast
     else batch (nativeDispatch select) schedule drained s) = false := by native_decide
 
+open AriaJournalDispatchSymbols in
+theorem scheduled_occurrences_resolve :
+    let declared := fun actor => if actor = 0 then [("run", good.body)] else [("run", bad.body)]
+    let ready : Nat → List Scheduled := fun state => match state with
+      | 0 => [⟨1, 0, 1, 0, 2147483647⟩, ⟨2, 1, 1, 0, 2147483647⟩]
+      | 1 => [⟨2, 1, 1, 0, 2147483647⟩]
+      | _ => []
+    certifyReady inputs.1.initial inputs.1.states declared ready drained select
+      (inputs.2.full.map WireEdge.edge) (inputs.2.online.map WireEdge.edge)
+      inputs.1.observe inputs.2.seen (inputs.2.commits.map WireCommit.row) =
+      some result.publication := by native_decide
+
 end NativeStrictDispatch
 """)
 

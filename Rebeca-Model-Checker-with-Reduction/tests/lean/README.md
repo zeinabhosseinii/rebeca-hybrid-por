@@ -1767,3 +1767,10 @@ With the Lean dependencies compiled on `LEAN_PATH`, compile the CLI and
 scalar-text modules to the proof cache before checking the emitted
 `NativeStrictDispatch.lean`. The unmodeled handler grammar and arbitrary
 runtime schedule extraction still need a separate correspondence proof.
+
+`certifyReady` checks that all supplied ready occurrences resolve through
+the handler table and that drained rows have empty ready lists.
+`certified_ready_preserves_faults` combines this check with fault preservation
+and the published decision obligations. The disjoint native fixture checks
+this interface. Extraction of all ready occurrences from arbitrary executions
+remains a separate obligation.

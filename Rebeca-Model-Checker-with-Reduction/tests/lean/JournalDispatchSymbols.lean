@@ -200,6 +200,67 @@ theorem certified_switch_transcript
     funext (switch_schedule_entry_exact declared), batch_exact] at accepted
   exact AriaJournalTranscriptProducer.certified_faults_and_commits accepted
 
+/-- The modeled scheduler must resolve every promoted occurrence. In
+    particular, an unknown ID cannot disappear through filterMap. -/
+def checkReady (states : List Nat) (declared : Nat → List (String × Handler lookup Nat))
+    (ready : Nat → List Scheduled) (drained : Nat → Bool) : Bool :=
+  states.all fun s => (drained s == (ready s).isEmpty) &&
+    (ready s).all fun slot => (fromSwitch declared slot).isSome
+
+theorem checked_ready_dispatches_every_slot
+    (accepted : checkReady states declared ready drained = true)
+    (listed : s ∈ states) (selected : slot ∈ ready s) :
+    ∃ handler, fromSwitch declared slot = some handler ∧
+      fromDeclarations declared slot = some handler := by
+  have row := List.all_eq_true.mp accepted s listed
+  simp only [Bool.and_eq_true] at row
+  have found := List.all_eq_true.mp row.2 slot selected
+  cases h : fromSwitch declared slot with
+  | none => simp [h] at found
+  | some handler => exact ⟨handler, rfl, (switch_schedule_entry_exact _ _).symm.trans h⟩
+
+def certifyReady (initial : Nat) (states : List Nat)
+    (declared : Nat → List (String × Handler lookup Nat)) (ready : Nat → List Scheduled)
+    (drained : Nat → Bool) (select : SelectLayouts) (full online : List AriaFinitePor.Edge)
+    (observe : Nat → Nat) (seen : List Nat) (rows : List AriaOnlineCommitCertificate.Row) :
+    Option AriaVerifiedJournalResult.Publication :=
+  if checkReady states declared ready drained then
+    AriaJournalTranscriptProducer.certify initial states
+      (batch (nativeDispatch select) (fun s => (ready s).filterMap (fromSwitch declared)) drained)
+      full online observe seen rows
+  else none
+
+theorem certified_ready_preserves_faults
+    (accepted : certifyReady initial states declared ready drained select full online observe seen rows =
+      some publication) :
+    (∀ s ∈ states, ∀ slot ∈ ready s, ∃ handler, fromSwitch declared slot = some handler ∧
+      fromDeclarations declared slot = some handler) ∧
+    ((∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph (batch referenceDispatch
+      (fun s => (ready s).filterMap (fromDeclarations declared)) drained))) (.live initial)
+      (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (AriaFinitePor.step publication.edges))
+        (AriaFaultAuditCertificate.live initial) (AriaFaultAuditCertificate.fault reason)) ∧
+    (∀ row ∈ publication.commits,
+      AriaJournalFaultAwareAudit.CommitValid full publication.edges observe
+        (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row)) := by
+  unfold certifyReady at accepted
+  split at accepted
+  · rename_i readyOK
+    exact ⟨fun _ listed _ selected => checked_ready_dispatches_every_slot readyOK listed selected,
+      certified_switch_transcript declared ready drained select accepted⟩
+  · contradiction
+
+private def testLookup : String → Option AriaResolvedSend.Binding := fun _ => none
+private def testHandlers : Nat → List (String × Handler testLookup Nat) :=
+  fun _ => [("run", .terminal (.fault .assertion))]
+
+example : checkReady [0] testHandlers (fun _ => [⟨1, 0, 1, 0, 2147483647⟩])
+    (fun _ => false) = true := by decide
+example : checkReady [0] testHandlers (fun _ => [⟨1, 0, 2, 0, 2147483647⟩])
+    (fun _ => false) = false := by decide
+example : checkReady [0] testHandlers (fun _ => [⟨1, 0, 1, 0, 2147483647⟩])
+    (fun _ => true) = false := by decide
+
 example : symbol "run" ≠ symbol "RUN" := by decide
 
 #print axioms symbol_exact
