@@ -1,0 +1,15 @@
+reactiveclass Probe(2) {
+    Probe() { self.run(); }
+
+    msgsrv run() {
+        int route = ?(0, 1);
+        if (route == 0) {
+            while (true) {
+                route = 0;
+            }
+        }
+        assertion(false);
+    }
+}
+
+main { Probe probe():(); }

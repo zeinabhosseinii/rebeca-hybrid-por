@@ -1865,3 +1865,13 @@ each audited state plus fault equivalence and validity for every submitted
 commit. The rollback audit rejects a transcript missing only the numeric
 overflow result and a transcript with a fabricated reduction commit.
 The independent frame schedule and handler declarations are provided inputs.
+
+`JournalDivergentChoice` records a limitation of a total extraction theorem.
+The Java fragment admits a handler with a nondeterministic choice between
+a divergent arm and an assertion. Lean proves that the modeled divergent
+arm has no finite result and that the sibling has a finite assertion
+outcome. The native regression compiles the corresponding fixture at
+`-O0` and observes the fault audit entering the handler without completing
+a transition before timeout. A total theorem for the current generator
+needs a termination condition on admitted executions or a change to how
+the native generator explores divergent alternatives.
