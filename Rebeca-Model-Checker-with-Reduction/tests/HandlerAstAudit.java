@@ -362,7 +362,7 @@ public final class HandlerAstAudit {
                     "timed send is outside the journal AST projection");
             }
             return node("term", new JsonPrimitive(term.getName()),
-                new JsonPrimitive(term.getLabel() == null ? "" : term.getLabel().toString()),
+                new JsonPrimitive(term.getLabel() == null ? "" : term.getLabel().getName()),
                 projectType(term.getType()), syntaxList(term.getIndices()), arguments);
         }
         throw new IllegalArgumentException("unsupported journal syntax: " + syntax.getClass().getSimpleName());

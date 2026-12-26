@@ -137,9 +137,13 @@ def array_case(jar, output):
 
 def counted_loop_case(jar, output):
     source = ROOT / "tests/fixtures/JournalCountedAssertion.rebeca"
-    rows, _ = audit(jar, source, output / "counted-loop-audit")
-    _, edges = graph(rows, lambda _state, _actor, _slot: 1)
-    return edges
+    rows, frames = audit(jar, source, output / "counted-loop-audit")
+    ids, edges = graph(rows, lambda _state, _actor, _slot: 1)
+    captured = []
+    for (state, actor, slot), (_, msg, sender, clock, deadline, payload) in frames.items():
+        data = list(bytes.fromhex(payload)) if payload != "-" else []
+        captured.append((ids[state], actor, slot, int(msg), int(sender), int(clock), int(deadline), data))
+    return edges, captured
 
 
 def constructor_case(jar, output):
@@ -625,21 +629,27 @@ def main():
         initial_states, initial_edges = constructor.result()
         rollback_data = rollback.result()
         dynamic.result()
-        counted_edges = counted.result()
+        counted_edges, counted_frames = counted.result()
         rollback_states, rollback_edges, faulted, attempt_cases = rollback_data
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
-        export_scalar_batch(args.rmc_jar.resolve(), output)
         emit_dispatch_proof(output)
+    export_scalar_batch(args.rmc_jar.resolve(), output)
     rendered_targets = ", ".join(f"live {target}" for target in targets)
     commit = f"⟨live {source}, [{action}], [{rendered_targets}]⟩"
     rendered_cover = ", ".join(f"live {vertex}" for vertex in cover)
+    if any(slot != 0 for _, _, slot, *_ in counted_frames):
+        raise ValueError("Counted-loop fixture should promote only slot zero")
+    counted_ready = "\n".join(
+        f"  | {state} => [⟨⟨1, {actor}, {msg}, ({clock}), ({deadline})⟩, {sender}, {payload}⟩]"
+        for state, actor, _slot, msg, sender, clock, deadline, payload in counted_frames
+    )
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
 import JournalFaultRollback
 import JournalAttemptRows
 import JournalBatchAudit
-import JournalCountedLoop
+import JournalJavaCountedBody
 
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -686,13 +696,39 @@ theorem scalarBatchCannotCoverAdmittedArray (handlers : List AriaJournalBatchAud
 
 def countedCppEdges : List Edge := {lean_edges(counted_edges)}
 
-theorem countedCppAccepted :
-    AriaJournalCountedLoop.checkCountedAssertion countedCppEdges = true := by native_decide
+def countedExport := include_str "journal-loop-ast.json"
+def countedActorCpp := include_str "counted-loop-audit/ProbeActor.cpp"
 
-def countedCppFaults := AriaJournalCountedLoop.audited_counted_assertion countedCppAccepted
+example : (AriaJournalJavaDispatch.decode countedExport
+    (fun actor => if actor == "Probe" then some countedActorCpp else none)
+    (fun _ name => some name)) = some [[("run", "run")]] := by native_decide
 
-example : AriaJournalCountedLoop.checkCountedAssertion countedCppEdges.dropLast = false :=
+def countedExpected : Nat → List AriaJournalReadyFrames.Frame
+  | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, []⟩]
+  | _ => []
+
+def countedEmitted : Nat → List AriaJournalReadyFrames.Frame
+{counted_ready}
+  | _ => []
+
+def checkCountedModel (exported : String) (frames : Nat → List AriaJournalReadyFrames.Frame)
+    (edges : List Edge) :=
+  AriaJournalJavaCountedBody.checkReadyOnline exported "Probe" "run" 12 1 1
+    [0] countedExpected frames countedCppEdges edges observe [live 0, fault .assertion] []
+
+theorem countedCppAccepted : checkCountedModel countedExport countedEmitted countedCppEdges =
+    true := by native_decide
+
+def countedCppFaults := AriaJournalJavaCountedBody.checked_ready_body_faults countedCppAccepted
+
+example : checkCountedModel countedExport countedEmitted countedCppEdges.dropLast = false :=
   by native_decide
+
+example : checkCountedModel countedExport (fun _ => []) countedCppEdges = false :=
+  by native_decide
+
+example : checkCountedModel (countedExport.replace "while" "unsupported")
+    countedEmitted countedCppEdges = false := by native_decide
 
 def emittedSeen : List Nat := [live 0, live 1, fault .assertion]
 

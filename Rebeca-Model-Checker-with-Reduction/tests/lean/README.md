@@ -1923,3 +1923,14 @@ C++ dispatch call invalidates the certificate. For the wider syntax, the
 projection retains structure but does not yet lower every body to the
 reference interpreter. The ready occurrences and resolved handler
 semantics are still supplied separately.
+
+`JournalJavaCountedBody` lowers an exported nullary handler with one
+local int, comparisons, control flow, checked increments, and assertions
+to executable Lean code. In the native counted-assertion test, that
+lowering supplies the handler body. The audit checks the generated
+dispatcher, the captured ready occurrence against an independent expected
+queue, and the captured transitions against the executable model.
+Deleting the ready occurrence or the assertion edge, or altering the
+loop tag, fails the audit. The proof covers accepted frames and commits
+against this bounded model. The schedule, execution budget, and queue
+reference for this test are supplied separately.
