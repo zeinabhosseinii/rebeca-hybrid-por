@@ -471,6 +471,50 @@ example : checkPriorityTrace [0, 1, 2] rank beforePriority
         print(name, result["result"], flush=True)
 
 
+def check_priority_ties(jar, output):
+    source = output / "PriorityTies.rebeca"
+    source.write_text("""
+reactiveclass Fast(3) {
+    Fast() { self.run(0); self.run(1); }
+    @globalPriority(1)
+    msgsrv run(int payload) { assertion(payload == 0 || payload == 1); }
+}
+reactiveclass Slow(2) {
+    Slow() { self.run(); }
+    @globalPriority(3)
+    msgsrv run() {}
+}
+main { Fast fast():(); Slow slow():(); }
+""")
+    directory = output / "priority-ties"
+    generation = generate(jar, source, directory, "--aria")
+    if generation.returncode or not (directory / "TimedModelChecker.cpp").is_file():
+        raise ValueError(generation.stdout)
+    result = compile_run(directory, ["-DPOR_DIAGNOSTICS"])
+    log = (directory / "errors.log").read_text()
+    ready = [(actor, int(slot)) for _, _, actor, slot in
+             (line.split() for line in log.splitlines() if line.startswith("POR_READY_SLOT 1_0 "))]
+    if result["result"] != "deadlock" or ready != [("fast", 0), ("fast", 1)]:
+        raise ValueError((result, ready))
+    indices = [index for _, index in ready]
+    (output / "NativePriorityTies.lean").write_text(f"""import JournalDispatchSymbols
+
+open AriaJournalDispatchSymbols
+
+def fastSlot (index : Nat) : Scheduled := ⟨index, 0, 1, 0, 2147483647⟩
+def slowSlot : Scheduled := ⟨2, 1, 1, 0, 2147483647⟩
+def tiesRank (slot : Scheduled) : Int := if slot.actor = 0 then 1 else 3
+def actorQueues : List (List Scheduled) := [[fastSlot 0, fastSlot 1], [slowSlot]]
+def nativeTies : List Scheduled := ({indices} : List Nat).map fastSlot
+
+theorem tiesExact : scanActorQueues tiesRank 1 actorQueues = nativeTies := by decide
+
+example : checkPriorityTrace [0] tiesRank (fun _ => actorQueues.flatten)
+    (fun _ => [fastSlot 0]) = false := by decide
+""")
+    print("both strongest-priority occurrences were dispatched; the weaker actor was deferred", flush=True)
+
+
 def check_native_cycle_gate(jar, output):
     source = output / "CycleBoundary.rebeca"
     source.write_text("""
@@ -657,6 +701,7 @@ def main():
     check_constructor_argument_order(jar, output)
     check_truncated_actor_candidate(jar, output)
     check_priority_snapshot(jar, output)
+    check_priority_ties(jar, output)
     check_native_cycle_gate(jar, output)
     check_transactional_cycle_rejection(jar, output)
     check_independent_terminal_fault(jar, output)

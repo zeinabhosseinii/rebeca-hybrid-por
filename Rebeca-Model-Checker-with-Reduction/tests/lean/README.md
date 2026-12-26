@@ -1789,3 +1789,9 @@ priority trace to dispatch coverage, fault preservation, and commit
 validity. The NativePrioritySelection fixture compares the C++ trace
 with an independently specified queue sequence and rejects a row that
 selects a weaker message.
+
+`scan_actor_queues_exact` composes the local prefix scans into the global
+minimum filter for checked, zero-time queue snapshots. The equality is
+on lists, preserving every tied occurrence and its order. The
+NativePriorityTies fixture checks the emitted C++ ready list for two
+distinct payloads at the strongest priority and a deferred actor.

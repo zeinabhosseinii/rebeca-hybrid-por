@@ -2,6 +2,7 @@ import NativeMessageIds
 import VerifiedJournalResult
 import JournalTranscriptProducer
 import SchedulingPriorityGate
+import JournalPriorityAdmission
 
 namespace AriaJournalDispatchSymbols
 
@@ -335,6 +336,44 @@ theorem certified_priority_dispatch
         (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row)) :=
   ⟨fun _ listed slot => checked_priority_trace_exact trace fits listed slot,
     (certified_ready_preserves_faults accepted).2⟩
+
+/-- The native loop skips an actor with a weaker head. For a selected
+    actor it visits the contiguous prefix at the scheduler's minimum. -/
+def scanActorQueues (priority : Scheduled → Int) (floor : Int)
+    (queues : List (List Scheduled)) : List Scheduled :=
+  queues.flatMap (fun queue => queue.takeWhile (fun slot => priority slot == floor))
+
+theorem scan_actor_queues_exact (priority : Scheduled → Int) (floor : Int)
+    (queues : List (List Scheduled))
+    (ordered : ∀ queue ∈ queues,
+      AriaJournalPriorityAdmission.checkOrderFrom priority floor queue = true) :
+    scanActorQueues priority floor queues =
+      queues.flatten.filter (fun slot => priority slot == floor) := by
+  induction queues with
+  | nil => rfl
+  | cons queue rest ih =>
+    have head := AriaJournalPriorityAdmission.checked_priority_prefix_exact
+      (ordered queue (by simp)) (Int.le_refl floor)
+    have tail := ih (fun q member => ordered q (by simp [member]))
+    simp only [scanActorQueues, List.flatMap_cons, List.flatten_cons, List.filter_append]
+    unfold scanActorQueues at tail
+    rw [head, tail]
+
+/-- At the zero-time journal boundary, ordered actor prefixes reproduce
+    global priority filtering without discarding tied occurrences. -/
+theorem priority_trace_from_checked_queues (states : List Nat) (priority : Scheduled → Int)
+    (queues : Nat → List (List Scheduled))
+    (ordered : ∀ s ∈ states, ∀ q ∈ queues s,
+      AriaJournalPriorityAdmission.checkOrderFrom priority
+        (AriaSchedulingPriorityGate.bestPriority ((queues s).flatten.map priority)) q = true) :
+    checkPriorityTrace states priority (fun s => (queues s).flatten)
+      (fun s => scanActorQueues priority
+        (AriaSchedulingPriorityGate.bestPriority ((queues s).flatten.map priority)) (queues s)) =
+      true := by
+  apply List.all_eq_true.mpr
+  intro s listed
+  apply decide_eq_true
+  exact scan_actor_queues_exact priority _ _ (ordered s listed)
 
 example : symbol "run" ≠ symbol "RUN" := by decide
 
