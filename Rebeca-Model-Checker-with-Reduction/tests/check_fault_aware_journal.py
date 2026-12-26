@@ -4,6 +4,7 @@
 import argparse
 from copy import deepcopy
 import json
+import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -363,9 +364,21 @@ def check_cli(checker, output, disjoint, rollback):
     print("Lean executable accepted the native cases and rejected malformed inputs", flush=True)
 
 
+def export_scalar_batch(jar, output):
+    classes = output / "ast-classes"
+    classes.mkdir()
+    adapter = Path(__file__).with_name("HandlerAstAudit.java")
+    subprocess.run(["javac", "--release", "17", "-cp", jar, "-d", classes, adapter],
+                   check=True, timeout=90)
+    classpath = os.pathsep.join(map(str, (classes, jar)))
+    subprocess.run(["java", "-cp", classpath, "HandlerAstAudit",
+                    output / "IndependentFault.rebeca", output / "journal-handler-ast.json",
+                    "--scalar-batch"], check=True, timeout=90)
+
+
 def emit_dispatch_proof(output):
     (output / "NativeStrictDispatch.lean").write_text("""import JournalAuditCLI
-import JournalBatchAudit
+import JournalJavaScalarBatch
 
 namespace NativeStrictDispatch
 
@@ -384,8 +397,21 @@ def drained (_ : Nat) : Bool := false
 def modelText := include_str "IndependentFault.rebeca"
 def goodText := include_str "disjoint-fault-journal/SafeActor.cpp"
 def badText := include_str "disjoint-fault-journal/FaultyActor.cpp"
-def goodBody : AriaScalarCppText.Statement := .block (.assign 0 (.literal (.integer 1)))
-def badBody : AriaScalarCppText.Statement := .block (.assert (.literal (.boolean false)))
+def javaExport := include_str "journal-handler-ast.json"
+def actorCpp : String → Option String
+  | "Safe" => some goodText
+  | "Faulty" => some badText
+  | _ => none
+
+def submittedHandlers :=
+  (AriaJournalJavaScalarBatch.decode modelText javaExport actorCpp).getD []
+
+def bodyFor (actor : String) : AriaScalarCppText.Statement :=
+  ((submittedHandlers.find? (fun row => row.key == (actor, "run"))).map
+    AriaJournalBatchAudit.Handler.body).getD .empty
+
+def goodBody := bodyFor "Safe"
+def badBody := bodyFor "Faulty"
 
 theorem goodTextChecked :
     AriaJournalScalarText.check modelText goodText "Safe" "run" goodBody = true := by native_decide
@@ -415,8 +441,6 @@ def schedule : Nat → List (Candidate lookup Nat)
   | _ => []
 
 def handlerKeys := [("Safe", "run"), ("Faulty", "run")]
-def submittedHandlers : List AriaJournalBatchAudit.Handler :=
-  [⟨"Safe", "run", goodText, goodBody⟩, ⟨"Faulty", "run", badText, badBody⟩]
 def integerHeader := include_str "disjoint-fault-journal/Types.h"
 
 def checkDispatchBatch (handlers : List AriaJournalBatchAudit.Handler) :=
@@ -450,6 +474,19 @@ def exactOnlineFaultsAndDecisions :=
 example : checkExactOnline [] = false := by native_decide
 example : checkExactOnline ((inputs.2.commits.map WireCommit.row).map
     (fun row => { row with chosen := [] })) = false := by native_decide
+
+def checkJavaOnline (exported : String) :=
+  AriaJournalJavaScalarBatch.checkOnline exported actorCpp [integerHeader] modelText handlerKeys
+    inputs.1.initial inputs.1.states (batch referenceDispatch schedule drained)
+    (inputs.2.full.map WireEdge.edge) (inputs.2.online.map WireEdge.edge)
+    inputs.1.observe inputs.2.seen (inputs.2.commits.map WireCommit.row)
+
+theorem auditedJavaExport : checkJavaOnline javaExport = true := by native_decide
+
+def javaFaultsAndDecisions := AriaJournalJavaScalarBatch.checked_java_batch auditedJavaExport
+
+example : checkJavaOnline "[]" = false := by native_decide
+example : checkJavaOnline (javaExport.replace "value" "corrupt") = false := by native_decide
 
 theorem auditedDispatch :
     checkRows inputs.1.states inputs.1.expand (batch (nativeDispatch select) schedule drained) =
@@ -546,6 +583,7 @@ def main():
         rollback_states, rollback_edges, faulted, attempt_cases = rollback_data
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
+        export_scalar_batch(args.rmc_jar.resolve(), output)
         emit_dispatch_proof(output)
     rendered_targets = ", ".join(f"live {target}" for target in targets)
     commit = f"⟨live {source}, [{action}], [{rendered_targets}]⟩"

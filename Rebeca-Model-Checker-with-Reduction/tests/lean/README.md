@@ -1898,3 +1898,14 @@ successful body outcome. The native fault audit now generates
 `JournalCountedAssertion` and checks its captured C++ transitions
 against the modeled loop. Removing its assertion edge fails the check.
 The modeled body is supplied explicitly for that fixture.
+
+The test adapter's `--scalar-batch` mode walks all message-server
+declarations in the Java typed AST. `JournalJavaScalarBatch` decodes
+the export inside Lean, checks field and parameter names against the
+independent source parser, and submits the resulting bodies to the exact
+C++ and online transcript audit. The disjoint-fault fixture now builds
+both modeled bodies from this export, rather than spelling their
+statements in Lean. An empty export or a modified field name is rejected.
+The supported syntax is the scalar text checker's subset; a source with
+unsupported syntax fails the export or the audit. State and dispatch
+schedules beyond the handler bodies still require independent evidence.

@@ -25,8 +25,10 @@ public final class HandlerAstAudit {
     private static final Set<String> SCALARS = Set.of("int", "short", "byte", "boolean");
     private final List<String> fields;
     private final List<String> parameters;
+    private final boolean journalSyntax;
 
-    private HandlerAstAudit(ReactiveClassDeclaration actor, MsgsrvDeclaration handler) {
+    private HandlerAstAudit(ReactiveClassDeclaration actor, MsgsrvDeclaration handler, boolean journalSyntax) {
+        this.journalSyntax = journalSyntax;
         fields = new ArrayList<>();
         parameters = new ArrayList<>();
         for (var field : actor.getStatevars()) {
@@ -81,8 +83,12 @@ public final class HandlerAstAudit {
     private JsonArray expression(Expression e) {
         require(e.getType() != null && !(e.getType() instanceof ArrayType) && SCALARS.contains(e.getType().getTypeName()),
             "non-scalar expression");
-        if (e.getClass() == Literal.class)
+        if (e.getClass() == Literal.class) {
+            String text = ((Literal) e).getLiteralValue();
+            if (journalSyntax && ("true".equals(text) || "false".equals(text)))
+                return node("bool", new JsonPrimitive(Boolean.parseBoolean(text)));
             return node("literal", new JsonPrimitive(literalValue(e)));
+        }
         if (e.getClass() == TermPrimary.class) {
             var term = (TermPrimary) e;
             require(term.getIndices().isEmpty() && term.getParentSuffixPrimary() == null,
@@ -107,6 +113,7 @@ public final class HandlerAstAudit {
             var values = new JsonArray();
             for (var choice : ((NonDetExpression) e).getChoices()) values.add(literalValue(choice));
             require(!values.isEmpty(), "empty choice");
+            require(!journalSyntax, "choice syntax is outside the journal scalar batch adapter");
             return node("choice", values);
         }
         throw new IllegalArgumentException("unsupported expression: " + e.getClass().getSimpleName());
@@ -119,7 +126,7 @@ public final class HandlerAstAudit {
             JsonArray rest = node("skip");
             for (int i = children.size() - 1; i >= 0; i--)
                 rest = node("seq", statement(children.get(i)), rest);
-            return rest;
+            return journalSyntax ? node("block", rest) : rest;
         }
         if (s.getClass() == BinaryExpression.class) {
             var assign = (BinaryExpression) s;
@@ -129,6 +136,8 @@ public final class HandlerAstAudit {
         }
         if (s.getClass() == ConditionalStatement.class) {
             var conditional = (ConditionalStatement) s;
+            if (journalSyntax && conditional.getElseStatement() == null)
+                return node("ifOnly", expression(conditional.getCondition()), statement(conditional.getStatement()));
             return node("branch", expression(conditional.getCondition()),
                 statement(conditional.getStatement()), statement(conditional.getElseStatement()));
         }
@@ -280,10 +289,35 @@ public final class HandlerAstAudit {
         return result;
     }
 
+    private static JsonObject exportScalar(ReactiveClassDeclaration actor, MsgsrvDeclaration handler,
+            boolean journalSyntax) {
+        var adapter = new HandlerAstAudit(actor, handler, journalSyntax);
+        var result = new JsonObject();
+        result.add("fields", names(adapter.fields));
+        result.add("parameters", names(adapter.parameters));
+        result.add("body", adapter.statement(handler.getBlock()));
+        return result;
+    }
+
+    private static JsonArray exportScalarBatch(RebecaModel model) {
+        var rows = new JsonArray();
+        for (var actor : model.getRebecaCode().getReactiveClassDeclaration()) {
+            require(actor.getExtends() == null, "inherited fields are outside this adapter");
+            for (var handler : actor.getMsgsrvs()) {
+                var row = exportScalar(actor, handler, true);
+                row.addProperty("actor", actor.getName());
+                row.addProperty("name", handler.getName());
+                rows.add(row);
+            }
+        }
+        return rows;
+    }
+
     public static void main(String[] args) throws Exception {
-        require(args.length == 4 || (args.length == 5 &&
+        boolean batch = args.length == 3 && "--scalar-batch".equals(args[2]);
+        require(batch || args.length == 4 || (args.length == 5 &&
             Set.of("--sends", "--layout").contains(args[4])),
-            "usage: HandlerAstAudit model.rebeca class handler output.json [--sends | --layout]");
+            "usage: HandlerAstAudit model.rebeca class handler output.json [--sends | --layout], or model.rebeca output.json --scalar-batch");
         try (var context = new AnnotationConfigApplicationContext(CompilerConfig.class)) {
             var compiler = context.getBean(RebecaModelCompiler.class);
             var errors = context.getBean(ExceptionContainer.class);
@@ -291,6 +325,10 @@ public final class HandlerAstAudit {
             var model = compiler.compileRebecaFile(Path.of(args[0]).toFile(),
                 Set.of(CompilerExtension.TIMED_REBECA), CoreVersion.CORE_2_3);
             require(errors.exceptionsIsEmpty(), "typed AST compilation failed");
+            if (batch) {
+                Files.writeString(Path.of(args[1]), exportScalarBatch(model.getFirst()) + "\n");
+                return;
+            }
             var actor = model.getFirst().getRebecaCode().getReactiveClassDeclaration().stream()
                 .filter(item -> item.getName().equals(args[1])).findFirst().orElseThrow();
             require(actor.getExtends() == null, "inherited fields are outside this adapter");
@@ -304,12 +342,7 @@ public final class HandlerAstAudit {
                 Files.writeString(Path.of(args[3]), exportSends(actor, handler) + "\n");
                 return;
             }
-            var adapter = new HandlerAstAudit(actor, handler);
-            var result = new JsonObject();
-            result.add("fields", names(adapter.fields));
-            result.add("parameters", names(adapter.parameters));
-            result.add("body", adapter.statement(handler.getBlock()));
-            Files.writeString(Path.of(args[3]), result + "\n");
+            Files.writeString(Path.of(args[3]), exportScalar(actor, handler, false) + "\n");
         }
     }
 }
