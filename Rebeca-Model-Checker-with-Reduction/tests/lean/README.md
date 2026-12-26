@@ -1819,9 +1819,10 @@ The dynamic scalar fixture also checks the generated left-then-right
 comparison lambda. The native audit covers both choices under that
 comparison. The proof rejects a reversed comparison.
 
-The dynamic scalar fixture checks the emitted `Types.h` definitions of
-checked addition and narrowing before accepting the handler. Lean
-checks the normalized token sequences and pairs acceptance with the
-arithmetic correctness theorem for every signed operand. A changed
-addition helper invalidates the combined certificate. Other runtime
-helpers and preprocessing behavior remain outside this check.
+The dynamic scalar fixture checks the emitted `Types.h` definitions for
+checked integer arithmetic, narrowing, shifts, and updates before accepting
+the handler. Lean checks the normalized token sequences and pairs acceptance
+with the arithmetic correctness theorems for signed 32-bit operands.
+Mutations of addition, the shift boundary, and the postfix result invalidate
+the check. The token comparison covers these definitions in the fixture.
+Other runtime helpers and preprocessing behavior require separate validation.

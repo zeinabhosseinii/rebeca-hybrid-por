@@ -58,13 +58,54 @@ def additionText : String :=
 def narrowingText : String :=
   "constexpr int ariaNarrowInt(std::int64_t value, const char* message) { return value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max() ? throw IntOverflowException(message) : static_cast<int>(value); }"
 
+def integerDefinitions : List (List String × String) :=
+  [(["struct", "AriaIntAddOperands", "{"],
+    "struct AriaIntAddOperands { int left; int right; };"),
+   (["enum", "class", "AriaIntOp", "{"],
+    "enum class AriaIntOp { add, subtract, multiply, divide, remainder, leftShift, rightShift };"),
+   (["constexpr", "int", "ariaCheckedIntAdd", "("], additionText),
+   (["constexpr", "int", "ariaNarrowInt", "("], narrowingText),
+   (["constexpr", "std", "::", "int64_t", "ariaIntDivide", "("],
+    "constexpr std::int64_t ariaIntDivide(std::int64_t left, std::int64_t right, bool remainder) { return right == 0 ? throw InvalidIntOperationException(\"Integer division or remainder by zero\") : (remainder ? left % right : left / right); }"),
+   (["constexpr", "std", "::", "int64_t", "ariaIntShiftScale", "("],
+    "constexpr std::int64_t ariaIntShiftScale(std::int64_t count) { return count < 0 || count >= 32 ? throw InvalidIntOperationException(\"Integer shift count outside [0, 31]\") : std::int64_t(1) << count; }"),
+   (["constexpr", "std", "::", "int64_t", "ariaIntShiftRight", "("],
+    "constexpr std::int64_t ariaIntShiftRight(std::int64_t left, std::int64_t scale) { return left >= 0 ? left / scale : -1 - ((-1 - left) / scale); }"),
+   (["constexpr", "std", "::", "int64_t", "ariaWideInt", "("],
+    "constexpr std::int64_t ariaWideInt(std::int64_t left, std::int64_t right, AriaIntOp operation) {
+      return operation == AriaIntOp::add ? left + right
+        : operation == AriaIntOp::subtract ? left - right
+        : operation == AriaIntOp::multiply ? left * right
+        : operation == AriaIntOp::divide ? ariaIntDivide(left, right, false)
+        : operation == AriaIntOp::remainder ? ariaIntDivide(left, right, true)
+        : operation == AriaIntOp::leftShift ? left * ariaIntShiftScale(right)
+        : ariaIntShiftRight(left, ariaIntShiftScale(right)); }"),
+   (["constexpr", "int", "ariaCheckedInt", "("],
+    "constexpr int ariaCheckedInt(AriaIntAddOperands operands, AriaIntOp operation) {
+      return ariaNarrowInt(ariaWideInt(operands.left, operands.right, operation),
+                          \"Signed 32-bit integer arithmetic overflow\"); }"),
+   (["struct", "AriaIntTarget", "{"],
+    "struct AriaIntTarget { int* address; int original; };"),
+   (["inline", "AriaIntTarget", "ariaIntTarget", "("],
+    "inline AriaIntTarget ariaIntTarget(int& destination) { return {&destination, destination}; }"),
+   (["struct", "AriaIntUpdate", "{"],
+    "struct AriaIntUpdate { AriaIntTarget target; int right; };"),
+   (["inline", "int", "&", "ariaUpdateInt", "("],
+    "inline int& ariaUpdateInt(AriaIntUpdate update, AriaIntOp operation) {
+      const int result = ariaCheckedInt({update.target.original, update.right}, operation);
+      return *update.target.address = result; }"),
+   (["inline", "int", "ariaPostUpdateInt", "("],
+    "inline int ariaPostUpdateInt(int& destination, AriaIntOp operation) {
+      const int original = destination;
+      destination = ariaCheckedInt({original, 1}, operation);
+      return original; }")]
+
 def checkArithmeticHeader (header : String) : Bool :=
   let normalized := normalizeHeader header
-  match lex additionText, lex narrowingText with
-  | some addTokens, some narrowTokens =>
-    matchesTokens normalized ["constexpr", "int", "ariaCheckedIntAdd", "("] addTokens &&
-      matchesTokens normalized ["constexpr", "int", "ariaNarrowInt", "("] narrowTokens
-  | _, _ => false
+  integerDefinitions.all fun (signature, text) =>
+    match lex text with
+    | some expected => matchesTokens normalized signature expected
+    | none => false
 
 def checkWithArithmetic (header source cpp actor handler : String) (native : Statement) : Bool :=
   checkArithmeticHeader header && check source cpp actor handler native
@@ -83,5 +124,20 @@ theorem checked_header_addition_exact
       AriaNativeCheckedIntAdd.referenceResult (AriaNativeCheckedIntAdd.execute left right) =
         checkedInt (left.toInt + right.toInt)) :=
   ⟨accepted, AriaNativeCheckedIntAdd.execute_matches_reference⟩
+
+/-- Pair the checked generated definitions with the existing arithmetic
+    and update models, including all modeled fault results. -/
+theorem checked_integer_helpers_exact
+    (accepted : checkArithmeticHeader header = true) :
+    checkArithmeticHeader header = true ∧
+    (∀ op (left right : Int32),
+      (AriaNativeCheckedIntOps.execute op left right).map Int32.toInt =
+        AriaNativeCheckedIntOps.reference op left.toInt right.toInt) ∧
+    (∀ returnOld op (old right : Int32),
+      (AriaNativeCheckedIntOps.executeUpdate returnOld op old right).map
+        (fun (stored, value) => (stored.toInt, value.toInt)) =
+      AriaNativeCheckedIntOps.referenceUpdate returnOld op old.toInt right.toInt) :=
+  ⟨accepted, AriaNativeCheckedIntOps.execute_matches_reference,
+    AriaNativeCheckedIntOps.update_matches_reference⟩
 
 end AriaJournalScalarText

@@ -223,6 +223,15 @@ theorem dynamicTextChecked :
 def dynamicHelperExact := AriaJournalScalarText.checked_header_addition_exact
   (AriaJournalScalarText.checked_arithmetic_handler dynamicChecked).1
 
+def integerHelpersExact := AriaJournalScalarText.checked_integer_helpers_exact
+  (AriaJournalScalarText.checked_arithmetic_handler dynamicChecked).1
+
+example : AriaJournalScalarText.checkArithmeticHeader
+    (choiceHeader.replace "count >= 32" "count >= 31") = false := by native_decide
+
+example : AriaJournalScalarText.checkArithmeticHeader
+    (choiceHeader.replace "return original;" "return destination;") = false := by native_decide
+
 example : AriaJournalScalarText.checkWithArithmetic
     (choiceHeader.replace "operands.left) + operands.right" "operands.left) - operands.right")
     choiceSource choiceCpp "Choice" "run" choiceBody = false := by native_decide
