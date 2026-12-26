@@ -204,6 +204,7 @@ open AriaScalarCppText AriaTimedJournalProof AriaFinitePor AriaFaultAuditCertifi
 
 def choiceSource := include_str "DynamicChoice.rebeca"
 def choiceCpp := include_str "dynamic-choice/ChoiceActor.cpp"
+def choiceHeader := include_str "dynamic-choice/Types.h"
 
 def choiceBody : Statement := .block (.seq
   (.assign 0 (.choice .byte [.integer 7, .integer 9]))
@@ -211,9 +212,20 @@ def choiceBody : Statement := .block (.seq
     (.binary .add (.field 0) (.literal (.integer 1)))
     (.binary .add (.field 0) (.literal (.integer 2))))))
 
+theorem dynamicChecked :
+    AriaJournalScalarText.checkWithArithmetic choiceHeader choiceSource choiceCpp
+      "Choice" "run" choiceBody = true := by native_decide
+
 theorem dynamicTextChecked :
-    AriaJournalScalarText.check choiceSource choiceCpp "Choice" "run" choiceBody =
-      true := by native_decide
+    AriaJournalScalarText.check choiceSource choiceCpp "Choice" "run" choiceBody = true :=
+  (AriaJournalScalarText.checked_arithmetic_handler dynamicChecked).2
+
+def dynamicHelperExact := AriaJournalScalarText.checked_header_addition_exact
+  (AriaJournalScalarText.checked_arithmetic_handler dynamicChecked).1
+
+example : AriaJournalScalarText.checkWithArithmetic
+    (choiceHeader.replace "operands.left) + operands.right" "operands.left) - operands.right")
+    choiceSource choiceCpp "Choice" "run" choiceBody = false := by native_decide
 
 def dynamicSourceExact := AriaJournalScalarText.accepted_source_cpp_run dynamicTextChecked
 

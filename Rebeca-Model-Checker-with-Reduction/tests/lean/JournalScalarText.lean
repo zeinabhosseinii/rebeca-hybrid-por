@@ -47,4 +47,41 @@ theorem accepted_source_cpp_run {source cpp actor handler : String} {native : St
       exact ⟨names, reference, items, expected, before, after, rfl, lexical, rendered, segment,
         AriaScalarTranslationCertificate.accepted_same_run accepted.2⟩
 
+/-- Normalize the line continuations used by generated header macros.
+    Ordinary handler text still uses the stricter unnormalized lexer. -/
+def normalizeHeader (header : String) : String :=
+  String.join ((header.replace "\r\n" "\n").splitOn "\\\n")
+
+def additionText : String :=
+  "constexpr int ariaCheckedIntAdd(AriaIntAddOperands operands) { return ariaNarrowInt(static_cast<std::int64_t>(operands.left) + operands.right, \"Signed 32-bit integer addition overflow\"); }"
+
+def narrowingText : String :=
+  "constexpr int ariaNarrowInt(std::int64_t value, const char* message) { return value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max() ? throw IntOverflowException(message) : static_cast<int>(value); }"
+
+def checkArithmeticHeader (header : String) : Bool :=
+  let normalized := normalizeHeader header
+  match lex additionText, lex narrowingText with
+  | some addTokens, some narrowTokens =>
+    matchesTokens normalized ["constexpr", "int", "ariaCheckedIntAdd", "("] addTokens &&
+      matchesTokens normalized ["constexpr", "int", "ariaNarrowInt", "("] narrowTokens
+  | _, _ => false
+
+def checkWithArithmetic (header source cpp actor handler : String) (native : Statement) : Bool :=
+  checkArithmeticHeader header && check source cpp actor handler native
+
+theorem checked_arithmetic_handler
+    (accepted : checkWithArithmetic header source cpp actor handler native = true) :
+    checkArithmeticHeader header = true ∧ check source cpp actor handler native = true := by
+  simpa only [checkWithArithmetic, Bool.and_eq_true] using accepted
+
+/-- Pair the successful check of the emitted helper text with the
+    arithmetic model's statement for every signed operand. -/
+theorem checked_header_addition_exact
+    (accepted : checkArithmeticHeader header = true) :
+    checkArithmeticHeader header = true ∧
+    (∀ left right : Int32,
+      AriaNativeCheckedIntAdd.referenceResult (AriaNativeCheckedIntAdd.execute left right) =
+        checkedInt (left.toInt + right.toInt)) :=
+  ⟨accepted, AriaNativeCheckedIntAdd.execute_matches_reference⟩
+
 end AriaJournalScalarText
