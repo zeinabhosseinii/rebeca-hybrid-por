@@ -384,6 +384,16 @@ public final class HandlerAstAudit {
             require(actor.getExtends() == null, "inherited handlers are outside the journal AST projection");
             var row = new JsonObject();
             row.addProperty("actor", actor.getName());
+            row.addProperty("capacity", actor.getQueueSize());
+            row.add("state", syntaxList(actor.getStatevars()));
+            var constructors = new JsonArray();
+            for (var constructor : actor.getConstructors()) {
+                var entry = new JsonObject();
+                entry.addProperty("arity", constructor.getFormalParameters().size());
+                entry.add("body", projectSyntax(constructor.getBlock()));
+                constructors.add(entry);
+            }
+            row.add("constructors", constructors);
             var handlers = new JsonArray();
             int id = 1;
             for (var handler : actor.getMsgsrvs()) {
@@ -406,6 +416,8 @@ public final class HandlerAstAudit {
             var row = new JsonObject();
             row.addProperty("name", instance.getName());
             row.addProperty("actor", instance.getType().getTypeName());
+            row.addProperty("bindings", instance.getBindings().size());
+            row.addProperty("arguments", instance.getArguments().size());
             instances.add(row);
         }
         var result = new JsonObject();

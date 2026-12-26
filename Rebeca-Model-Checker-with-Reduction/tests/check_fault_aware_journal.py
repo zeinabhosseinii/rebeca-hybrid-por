@@ -120,6 +120,24 @@ def disjoint_case(jar, output):
     return full, online, (ids[source], labels[actor], [ids[target] for target in targets]), cover
 
 
+def ready_rows(ids, frames):
+    grouped = {state: [] for state in ids.values()}
+    for (state, actor, slot), (_, msg, sender, clock, deadline, payload) in frames.items():
+        data = list(bytes.fromhex(payload)) if payload != "-" else []
+        grouped[ids[state]].append((slot, actor, int(msg), int(sender), int(clock), int(deadline), data))
+    return grouped
+
+
+def lean_ready_rows(ready, label):
+    def render(entries):
+        return ", ".join(
+            f"⟨⟨{label(msg)}, {actor}, {msg}, ({clock}), ({deadline})⟩, {sender}, {payload}⟩"
+            for _slot, actor, msg, sender, clock, deadline, payload in entries
+        )
+    return "\n".join(f"  | {state} => [{render(entries)}]"
+                     for state, entries in ready.items() if entries)
+
+
 def array_case(jar, output):
     source = output / "ArraySend.rebeca"
     source.write_text(ARRAY_MODEL)
@@ -132,18 +150,16 @@ def array_case(jar, output):
         if f"_ref_{local}{{}};" not in cpp:
             raise ValueError(f"Local {local} was not value-initialized in generated C++")
     receiver, = [frame for frame in frames.values() if frame[1] == "2"]
-    return list(ids.values()), edges, list(bytes.fromhex(receiver[-1]))
+    return list(ids.values()), edges, list(bytes.fromhex(receiver[-1])), ready_rows(ids, frames)
 
 
 def counted_loop_case(jar, output):
     source = ROOT / "tests/fixtures/JournalCountedAssertion.rebeca"
     rows, frames = audit(jar, source, output / "counted-loop-audit")
     ids, edges = graph(rows, lambda _state, _actor, _slot: 1)
-    captured = []
-    for (state, actor, slot), (_, msg, sender, clock, deadline, payload) in frames.items():
-        data = list(bytes.fromhex(payload)) if payload != "-" else []
-        captured.append((ids[state], actor, slot, int(msg), int(sender), int(clock), int(deadline), data))
-    return edges, captured
+    if any(slot != 0 for _, _, slot in frames):
+        raise ValueError("Counted-loop fixture should promote only slot zero")
+    return edges, ready_rows(ids, frames)
 
 
 def constructor_case(jar, output):
@@ -625,7 +641,7 @@ def main():
         counted = pool.submit(counted_loop_case, args.rmc_jar.resolve(), output)
         disjoint_data = disjoint.result()
         full, reduced, (source, action, targets), cover = disjoint_data
-        array_states, array_edges, payload = array.result()
+        array_states, array_edges, payload, array_frames = array.result()
         initial_states, initial_edges = constructor.result()
         rollback_data = rollback.result()
         dynamic.result()
@@ -638,18 +654,15 @@ def main():
     rendered_targets = ", ".join(f"live {target}" for target in targets)
     commit = f"⟨live {source}, [{action}], [{rendered_targets}]⟩"
     rendered_cover = ", ".join(f"live {vertex}" for vertex in cover)
-    if any(slot != 0 for _, _, slot, *_ in counted_frames):
-        raise ValueError("Counted-loop fixture should promote only slot zero")
-    counted_ready = "\n".join(
-        f"  | {state} => [⟨⟨1, {actor}, {msg}, ({clock}), ({deadline})⟩, {sender}, {payload}⟩]"
-        for state, actor, _slot, msg, sender, clock, deadline, payload in counted_frames
-    )
+    counted_ready = lean_ready_rows(counted_frames, lambda _msg: 1)
+    array_ready = lean_ready_rows(array_frames, lambda msg: msg)
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
 import JournalFaultRollback
 import JournalAttemptRows
 import JournalBatchAudit
 import JournalJavaCountedBody
+import JournalJavaArraySend
 
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -784,6 +797,41 @@ example :
   native_decide
 
 example : emittedBytes = arraySnapshot := by decide
+
+def arrayExport := include_str "journal-array-ast.json"
+
+def arrayReady : Nat → List AriaJournalReadyFrames.Frame
+{array_ready}
+  | _ => []
+
+def checkArrayExport (exported : String) (frames : Nat → List AriaJournalReadyFrames.Frame)
+    (edges : List Edge) (commits : List Row := []) :=
+  AriaJournalJavaArraySend.checkOnline exported 6 emittedArrayStates frames emittedArray edges observe
+    ([0, 1, 2].map live ++ [fault .deadlock]) commits
+
+theorem nativeJavaArraySend : checkArrayExport arrayExport arrayReady emittedArray = true :=
+  by native_decide
+
+def javaArrayFaultsAndDecisions :=
+  AriaJournalJavaArraySend.checked_array_send_faults nativeJavaArraySend
+
+example : checkArrayExport arrayExport (fun s => if s = 1 then [] else arrayReady s)
+    emittedArray = false := by native_decide
+
+example : checkArrayExport arrayExport (fun s => if s = 1 then
+    (arrayReady s).map (fun frame => {{ frame with payload := frame.payload.set 4 2 }})
+    else arrayReady s) emittedArray = false := by native_decide
+
+example : checkArrayExport arrayExport arrayReady emittedArray.dropLast = false :=
+  by native_decide
+
+example : checkArrayExport arrayExport arrayReady emittedArray
+    [⟨live 0, [1], [fault .assertion]⟩] = false := by native_decide
+
+-- Exhausting the traversal budget at the last live state cannot certify a partial graph.
+example : AriaJournalJavaArraySend.checkOnline arrayExport 2 emittedArrayStates arrayReady
+    emittedArray emittedArray observe ([0, 1, 2].map live ++ [fault .deadlock]) [] =
+    false := by native_decide
 
 open AriaJournalOrderedEvaluation
 

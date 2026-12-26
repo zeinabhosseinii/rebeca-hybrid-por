@@ -1934,3 +1934,18 @@ Deleting the ready occurrence or the assertion edge, or altering the
 loop tag, fails the audit. The proof covers accepted frames and commits
 against this bounded model. The schedule, execution budget, and queue
 reference for this test are supplied separately.
+
+`JournalJavaArraySend` executes the typed constructor, state declarations
+and message handlers exported by Java for a restricted one-actor model.
+It evaluates array indices, checks writes, encodes snapshots of int-array
+arguments and computes the ready queue after an untimed self send. The
+`ArraySend` certificate now compares every captured ready frame and
+every full transition with that derived execution, including the final
+deadlock and byte-for-byte payload. Removing a ready occurrence or edge,
+mutating the payload, fabricating a commit target, or exhausting the
+exploration budget makes the check fail. The theorem supplies exact
+full transitions, occurrence equality, validity of submitted online
+decisions and fault reachability equivalence for accepted certificates.
+This path requires one ready occurrence at a time and straight-line
+handlers of the supported syntax. It does not assert universal success
+of native extraction or implement general multi-actor scheduling.
