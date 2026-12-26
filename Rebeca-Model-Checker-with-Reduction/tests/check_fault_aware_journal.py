@@ -149,12 +149,40 @@ main { Probe probe(): (2147483647 + 1, 5 > 1); }
 
 def rollback_case(jar, output):
     source, diagnostics = check_faulting_trial_fallback(jar, output)
-    rows, _ = audit(jar, source, output / "rollback-audit")
+    rows, frames = audit(jar, source, output / "rollback-audit")
     ids, edges = graph(rows, lambda _state, actor, _slot: actor + 1)
     rejection, = [line.split()[1] for line in diagnostics.splitlines()
                   if line.startswith("POR_TRIAL_FAULT_REJECT ")]
     state = rejection.removeprefix("state=") + "_0"
-    return list(ids.values()), edges, ids[state]
+    attempt_cases = []
+    for sid, attempts in rows.items():
+        by_frame = {}
+        for actor, slot, kind, value in attempts:
+            key = (actor, slot)
+            by_frame.setdefault(key, []).append(
+                f".advance {ids[value]}" if kind == "advance" else f".fault .{value}"
+            )
+        rendered = []
+        for (actor, slot), outcomes in by_frame.items():
+            _, message, sender, clock, deadline, payload = frames[sid, actor, slot]
+            data = list(bytes.fromhex(payload)) if payload != "-" else []
+            frame = f"⟨⟨{actor + 1}, {actor}, {message}, {clock}, {deadline}⟩, {sender}, {data}⟩"
+            rendered.append(f"({frame}, [{', '.join(outcomes)}])")
+        attempt_cases.append(f"  | {ids[sid]} => [{', '.join(rendered)}]")
+    log = (output / "rollback-audit" / "errors.log").read_text()
+    lines = log.splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("FTTS_AUDIT PROMOTED "))
+    tokens = lines[first].split()
+    tokens[7] = "99"  # Replace the promoted sender without changing the prior frame.
+    lines[first] = " ".join(tokens)
+    try:
+        parse("\n".join(lines))
+    except ValueError as error:
+        if "Wrong promoted frame" not in str(error):
+            raise
+    else:
+        raise ValueError("A wrong promoted sender was accepted")
+    return list(ids.values()), edges, ids[state], "\n".join(attempt_cases)
 
 
 def check_cli(checker, output, disjoint, rollback):
@@ -165,7 +193,7 @@ def check_cli(checker, output, disjoint, rollback):
                      "targets": [2 * target for target in targets]}],
         "covers": [[2 * vertex for vertex in cover]], "faulted": [],
     }
-    _, rollback_edges, faulted = rollback
+    _, rollback_edges, faulted, _ = rollback
     rollback_native = {
         "full": wire_edges(rollback_edges), "online": wire_edges(rollback_edges),
         "seen": [0, 2, 5, 1], "commits": [], "covers": [], "faulted": [2 * faulted],
@@ -365,7 +393,7 @@ def main():
         array_states, array_edges, payload = array.result()
         initial_states, initial_edges = constructor.result()
         rollback_data = rollback.result()
-        rollback_states, rollback_edges, faulted = rollback_data
+        rollback_states, rollback_edges, faulted, attempt_cases = rollback_data
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
         emit_dispatch_proof(output)
@@ -375,6 +403,7 @@ def main():
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
 import JournalFaultRollback
+import JournalAttemptRows
 
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -475,6 +504,40 @@ example :
     AriaJournalFaultRollback.certify 0 rollbackStates rollbackReference
       rollbackFull rollbackFull observe rollbackSeen [⟨live 0, [1], [live 1]⟩]
       [[live 1]] faultedSources = none := by decide
+
+open AriaJournalReadyFrames AriaJournalAttemptRows
+
+def attemptRows : Nat → AttemptRow
+{attempt_cases}
+  | _ => []
+
+def candidateFrame : Frame := ⟨⟨1, 0, 1, 0, 2147483647⟩, 0, []⟩
+def otherFrame : Frame := ⟨⟨2, 1, 1, 0, 2147483647⟩, 1, []⟩
+def expectedFrames : Nat → List Frame
+  | 0 => [candidateFrame, otherFrame]
+  | 1 => [otherFrame]
+  | _ => []
+
+def replayLookup : String → Option AriaResolvedSend.Binding := fun _ => none
+def replayLayout : SelectLayouts := fun _ _ => none
+
+def declaredAttempts (actor : Nat) : List (String × Handler replayLookup Nat) :=
+  if actor = 0 then [("run", .choose
+      (.arithmetic .add 0 1 (fun _ => .terminal (.advance 1)))
+      (.arithmetic .add 2147483647 1 (fun _ => .terminal (.fault .assertion))))]
+  else [("run", .terminal (.fault .assertion))]
+
+theorem attemptsChecked :
+    AriaJournalAttemptRows.certify 0 rollbackStates declaredAttempts expectedFrames
+      (fun state => (attemptRows state).map Prod.fst) attemptRows (fun _ => false)
+      replayLayout rollbackFull rollbackFull observe rollbackSeen [] =
+      some ⟨rollbackFull, []⟩ := by decide
+
+example :=
+  AriaJournalAttemptRows.certified_attempts_preserve_faults attemptsChecked
+
+example : checkAttempts rollbackStates replayLayout declaredAttempts expectedFrames
+    (fun s => if s = 0 then (attemptRows s).dropLast else attemptRows s) = false := by decide
 """)
     print(f"Generated Lean audit {proof}", flush=True)
 

@@ -82,10 +82,13 @@ def parse(log):
     """Read the ordered trace, rejecting incomplete rows and attempts."""
     rows, slots, frames, attempts = {}, {}, {}, defaultdict(list)
     source, complete = None, False
+    promoted = None
     for line in log.splitlines():
         if not line.startswith(AUDIT):
             continue
         kind, *fields = line[len(AUDIT):].split()
+        if promoted is not None and kind != "ATTEMPT":
+            raise ValueError("Promoted frame has no corresponding attempt")
         if complete:
             raise ValueError("Audit event after completion")
         if kind == "COMPLETE":
@@ -110,9 +113,18 @@ def parse(log):
             if key in frames or len(frame) != 5:
                 raise ValueError(("Invalid promoted frame", fields))
             frames[key] = (int(actor), *frame)
+        elif kind == "PROMOTED":
+            actor, slot, index, *frame = data
+            key = (state, int(actor), int(slot))
+            if frames.get(key) != (int(actor), *frame) or int(index) != len(attempts[key]):
+                raise ValueError(("Wrong promoted frame", fields))
+            promoted = key, int(index)
         elif kind == "ATTEMPT":
             actor, slot, index, more, outcome, value = data
             key = (state, int(actor), int(slot))
+            if promoted != (key, int(index)):
+                raise ValueError(("Attempt has no matching promoted frame", fields))
+            promoted = None
             batch = attempts[key]
             if key not in frames or int(index) != len(batch) or (batch and not batch[-1]):
                 raise ValueError(("Invalid attempt sequence", fields))

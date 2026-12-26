@@ -725,9 +725,8 @@ void TimedModelChecker::auditExpansion(TIME_TYPE clock, int highestPriority) {
         ready = true;
         const int slots = getNumberOfAlternatives(actor, start);
         cerr << "FTTS_AUDIT SLOTS " << source << ' ' << actor << ' ' << slots << endl;
-        for (int slot = 0; slot < slots; ++slot) {
-            cerr << "FTTS_AUDIT FRAME " << source << ' ' << actor << ' ' << slot << ' '
-                 << rebec->messageQueue[slot] << ' ' << rebec->senderQueue[slot] << ' '
+        auto writeFrameColumns = [&](int slot) {
+            cerr << rebec->messageQueue[slot] << ' ' << rebec->senderQueue[slot] << ' '
                  << rebec->executionTime[slot] << ' ' << rebec->deadline[slot] << ' ';
             const char* digits = "0123456789abcdef";
             if (rebec->maxParamLength == 0) cerr << '-';
@@ -736,11 +735,18 @@ void TimedModelChecker::auditExpansion(TIME_TYPE clock, int highestPriority) {
                 cerr << digits[value >> 4] << digits[value & 15];
             }
             cerr << endl;
+        };
+        for (int slot = 0; slot < slots; ++slot) {
+            cerr << "FTTS_AUDIT FRAME " << source << ' ' << actor << ' ' << slot << ' ';
+            writeFrameColumns(slot);
             bool more;
             size_t attempt = 0;
             do {
                 ariaAuditHasMoreChoices() = false;
                 changeOrder(actor, slot);
+                cerr << "FTTS_AUDIT PROMOTED " << source << ' ' << actor << ' '
+                     << slot << ' ' << attempt << ' ';
+                writeFrameColumns(0);
                 const char* fault = nullptr;
                 more = false;
                 if (rebec->deadline[0] < clock) {

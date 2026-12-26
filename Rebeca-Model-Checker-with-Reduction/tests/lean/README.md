@@ -1802,3 +1802,10 @@ whole ready-frame rows and connects their acceptance to dispatch and
 fault preservation. NativePriorityTies verifies distinct payloads
 and rejects swapped frame records. Reference frame construction and
 handler-body correspondence are separate inputs to this check.
+
+The complete fault audit pairs every attempt with a `PROMOTED` record
+from the actual queue head after rotation. The parser rejects attempts
+with missing or changed head records. `JournalAttemptRows.lean`
+compares each complete batch against modeled reference dispatch and
+composes that check with the fault and decision theorem. The native
+rollback fixture checks both the normal and faulting alternatives.
