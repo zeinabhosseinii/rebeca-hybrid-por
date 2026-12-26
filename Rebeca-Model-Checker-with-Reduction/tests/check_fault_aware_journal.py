@@ -358,7 +358,7 @@ def check_cli(checker, output, disjoint, rollback):
 
 def emit_dispatch_proof(output):
     (output / "NativeStrictDispatch.lean").write_text("""import JournalAuditCLI
-import JournalScalarText
+import JournalBatchAudit
 
 namespace NativeStrictDispatch
 
@@ -406,6 +406,27 @@ def schedule : Nat → List (Candidate lookup Nat)
   | 0 => [good, bad]
   | 1 => [bad]
   | _ => []
+
+def handlerKeys := [("Safe", "run"), ("Faulty", "run")]
+def submittedHandlers : List AriaJournalBatchAudit.Handler :=
+  [⟨"Safe", "run", goodText, goodBody⟩, ⟨"Faulty", "run", badText, badBody⟩]
+def integerHeader := include_str "disjoint-fault-journal/Types.h"
+
+def checkDispatchBatch (handlers : List AriaJournalBatchAudit.Handler) :=
+  AriaJournalBatchAudit.checkAndCertify [integerHeader] modelText handlerKeys handlers
+    inputs.1.initial inputs.1.states (batch referenceDispatch schedule drained)
+    (inputs.2.full.map WireEdge.edge) (inputs.2.online.map WireEdge.edge)
+    inputs.1.observe inputs.2.seen (inputs.2.commits.map WireCommit.row)
+
+theorem auditedHandlerBatch : checkDispatchBatch submittedHandlers = some result.publication := by
+  native_decide
+
+def batchFaultsAndDecisions := AriaJournalBatchAudit.accepted_batch auditedHandlerBatch
+def batchHandlerRuns := AriaJournalBatchAudit.accepted_handler_runs auditedHandlerBatch
+
+example : checkDispatchBatch (submittedHandlers.dropLast) = none := by native_decide
+example : checkDispatchBatch (submittedHandlers.take 1 ++ submittedHandlers.take 1) = none := by
+  native_decide
 
 theorem auditedDispatch :
     checkRows inputs.1.states inputs.1.expand (batch (nativeDispatch select) schedule drained) =

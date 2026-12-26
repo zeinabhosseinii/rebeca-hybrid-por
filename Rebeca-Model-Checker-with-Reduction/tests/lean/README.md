@@ -1826,3 +1826,13 @@ with the arithmetic correctness theorems for signed 32-bit operands.
 Mutations of addition, the shift boundary, and the postfix result invalidate
 the check. The token comparison covers these definitions in the fixture.
 Other runtime helpers and preprocessing behavior require separate validation.
+
+`JournalBatchAudit` checks a list of scalar handler bodies against an
+independently supplied ordered dispatch inventory, along with a nonempty
+list of generated arithmetic headers. Acceptance gives the modeled
+run equality for each inventory key, fault reachability equivalence,
+and validity of each published commit. The native disjoint-fault fixture
+exercises two bodies and rejects an omitted or duplicated dispatch key.
+The inventory and reference expansion remain supplied inputs. The theorem
+does not establish their completeness for every Java/C++ model or acceptance
+of every attempted native reduction.
