@@ -1774,3 +1774,10 @@ the handler table and that drained rows have empty ready lists.
 and the published decision obligations. The disjoint native fixture checks
 this interface. Extraction of all ready occurrences from arbitrary executions
 remains a separate obligation.
+
+Journal diagnostics also emit `POR_READY_SLOT` for each occurrence in
+the scheduler's eligible prefix. The single-priority native policy
+fixtures compare these records against the exported queue snapshots
+and require every committed slot to occur in the scheduler records.
+Their generated Lean certificates check equality of the occurrence
+lists alongside the existing fault-preserving publication check.

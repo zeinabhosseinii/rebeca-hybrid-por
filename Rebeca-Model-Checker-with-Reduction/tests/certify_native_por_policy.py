@@ -14,7 +14,7 @@ from validate_expansion_coverage import collect, instrument, parse_graph
 from validate_local_svi_gate import prepare_case, scalar_expression_variant
 
 
-def run(directory, use_por):
+def run(directory, use_por, journal_fragment=False):
     source = directory / "TimedModelChecker.cpp"
     complete_worklist(directory)
     instrument(source)
@@ -30,6 +30,21 @@ def run(directory, use_por):
     states, rows, _ = collect(directory)
     if len(expanded) != len(states) or set(expanded) != states.keys():
         raise ValueError((directory, "incomplete native worklist"))
+    if use_por and journal_fragment:
+        ready = {sid: set() for sid in states}
+        for line in diagnostics.splitlines():
+            if line.startswith("POR_READY_SLOT "):
+                _, sid, actor, slot = line.split()
+                occurrence = (actor, int(slot))
+                if occurrence in ready[sid]:
+                    raise ValueError(f"duplicate ready slot at {sid}: {occurrence}")
+                ready[sid].add(occurrence)
+        # These fixtures have one priority and zero arrival times.
+        for sid, (_, actors) in states.items():
+            expected = {(actor, slot) for actor, _, _, queue in actors for slot in range(len(queue))}
+            if ready[sid] != expected:
+                raise ValueError(("incomplete scheduler trace", sid, ready[sid], expected))
+            rows[sid]["ready_occurrences"] = sorted(ready[sid])
     commits = []
     if use_por:
         for line in diagnostics.splitlines():
@@ -41,6 +56,8 @@ def run(directory, use_por):
             if line.startswith("POR_COMMIT "):
                 _, source, actor, indices, *targets = line.split()
                 slots = [int(index) for index in indices.rstrip(",").split(",")]
+                if journal_fragment and any((actor, slot) not in ready[source] for slot in slots):
+                    raise ValueError(f"commit selected a slot absent from the scheduler trace at {source}")
                 commits.append((source, actor, slots, targets))
     return states, rows, commits
 
@@ -126,12 +143,21 @@ def certificate(full, journal):
         cover = journal_rows[source].get("cycle_cover")
         cycle_covers.append(None if cover is None else
                             sorted(states[journal_states[vertex]] for vertex in cover))
+    emitted_ready, expected_ready = [], []
+    for sid, (props, actors) in journal_states.items():
+        state = states[(props, actors)]
+        actor_ids = {name: index for index, (name, _, _, _) in enumerate(actors)}
+        observed = journal_rows[sid].get("ready_occurrences", [])
+        emitted_ready.extend((state, actor_ids[actor], slot) for actor, slot in observed)
+        expected_ready.extend((state, index, slot)
+                              for index, (_, _, _, queue) in enumerate(actors)
+                              for slot in range(len(queue)))
     return (sorted(full_edges), sorted(online_edges), sorted(seen), decisions,
-            [ranks[s] for s in range(len(states))], view, initial, sorted(enabled), transcript, cycle_covers)
+            [ranks[s] for s in range(len(states))], view, initial, sorted(enabled), transcript, cycle_covers, sorted(emitted_ready), sorted(expected_ready))
 
 
 def emit(output, module, data, journal_fragment=False):
-    full, online, seen, decisions, ranks, view, initial, enabled, transcript, cycle_covers = data
+    full, online, seen, decisions, ranks, view, initial, enabled, transcript, cycle_covers, emitted_ready, expected_ready = data
     import_name = module.replace("FinitePorPolicy", "OnlineCommitCertificate")
     rows = ", ".join(f"⟨{source}, {chosen}, {targets}⟩"
                      for source, chosen, targets in transcript)
@@ -252,6 +278,14 @@ def encodeEdges (edges : List Edge) : List Edge :=
 
 def encodeCommit (row : Row) : Row := ⟨live row.source, row.chosen, row.targets.map live⟩
 
+def nativeReady : List (Nat × Nat × Nat) := {emitted_ready}
+def queueReady : List (Nat × Nat × Nat) := {expected_ready}
+
+theorem nativeReadyExact : nativeReady = queueReady := by decide
+
+example (occurrence : Nat × Nat × Nat) :
+    occurrence ∈ nativeReady ↔ occurrence ∈ queueReady := by rw [nativeReadyExact]
+
 def emittedCycleCovers : List (List Nat) := ({cycle_covers} : List (List Nat)).map (List.map live)
 
 theorem allNativeCommitsPublished :
@@ -320,7 +354,7 @@ def main():
         journal, full = prepare_case(output / name, model, args.rmc_jar.resolve(), journal_fragment=args.journal_fragment)
         with ThreadPoolExecutor(max_workers=2) as pool:
             full_run = pool.submit(run, full, False)
-            journal_run = pool.submit(run, journal, True)
+            journal_run = pool.submit(run, journal, True, args.journal_fragment)
             result = certificate(full_run.result(), journal_run.result())
         emit(output / f"{name}Policy.lean", args.module, result, args.journal_fragment)
         print(name, "committed partial decisions", len(result[3]), flush=True)

@@ -871,6 +871,14 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
             cerr << "POR_ACTOR state=" << current.state->stateID
                  << " actor=" << rebecs[d]->getName() << " head=" << head
                  << " status=" << status << endl;
+#ifdef ARIA_JOURNAL_FRAGMENT
+            if (head && ready <= currentTime && rebecs[d]->getPriority() == highestPriority) {
+                const int slots = getNumberOfAlternatives(d, ready);
+                for (int slot = 0; slot < slots; ++slot)
+                    cerr << "POR_READY_SLOT " << current.state->stateID << "_0 "
+                         << rebecs[d]->getName() << ' ' << slot << endl;
+            }
+#endif
         }
 #endif
         // Try explicitly certified action representatives in configured actor preference order.
