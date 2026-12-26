@@ -68,4 +68,21 @@ theorem certified_faults_and_commits
       CommitValid full publication.edges observe (proposal states full online seen rows).rank row) :=
   AriaJournalFaultAwareAudit.publication_faults_and_commits accepted
 
+/-- Certify the submitted online graph and all of its commit rows exactly. -/
+def checkOnline (initial : Nat) (states : List Nat) (reference : Expansion Nat)
+    (full online : List Edge) (observe : Nat → Nat) (seen : List Nat) (rows : List Row) : Bool :=
+  certify initial states reference full online observe seen rows == some ⟨online, rows⟩
+
+theorem checked_online_faults_and_commits
+    (accepted : checkOnline initial states reference full online observe seen rows = true) :
+    (∀ reason : Failure,
+      AriaCond.Path (AriaPorSafety.Erase (graph reference)) (.live initial) (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (step online)) (live initial) (fault reason)) ∧
+    (∀ row ∈ rows,
+      CommitValid full online observe (proposal states full online seen rows).rank row) := by
+  have certified : certify initial states reference full online observe seen rows =
+      some ⟨online, rows⟩ := by
+    simpa only [checkOnline, beq_iff_eq] using accepted
+  exact certified_faults_and_commits certified
+
 end AriaJournalTranscriptProducer

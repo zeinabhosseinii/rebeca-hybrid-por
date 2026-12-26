@@ -630,6 +630,19 @@ example :=
   AriaJournalScalarGuards.certified_scalar_transcript arrayLayout arraySchedule arrayDrained
     nativeArrayPublication
 
+theorem nativeArrayOnline :
+    AriaJournalTranscriptProducer.checkOnline 0 emittedArrayStates arrayModeledNative emittedArray
+      emittedArray observe ([0, 1, 2].map live ++ [fault .deadlock]) [] = true := by native_decide
+
+def arrayOnlineFaultsAndDecisions :=
+  AriaJournalScalarGuards.checked_online_handler_faults_and_commits
+    arrayLayout arraySchedule arrayDrained nativeArrayOnline
+
+example :
+    AriaJournalTranscriptProducer.checkOnline 0 emittedArrayStates arrayModeledNative emittedArray
+      emittedArray.dropLast observe ([0, 1, 2].map live ++ [fault .deadlock]) [] = false := by
+  native_decide
+
 example : emittedBytes = arraySnapshot := by decide
 
 open AriaJournalOrderedEvaluation

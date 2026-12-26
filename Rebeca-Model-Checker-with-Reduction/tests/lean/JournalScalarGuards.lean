@@ -277,6 +277,29 @@ theorem certified_scalar_transcript
         (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row) := by
   exact fault_aware_scalar_publication select schedule drained accepted
 
+/-- Audit arbitrary schedules of modeled handlers, including indexed
+    expressions and send primitives. Use the same native expansion for the
+    transcript check and the source-level fault refinement. -/
+theorem checked_online_handler_faults_and_commits
+    (select : SelectLayouts) (schedule : Nat → List (Entry lookup)) (drained : Nat → Bool)
+    (accepted : AriaJournalTranscriptProducer.checkOnline initial states
+      (AriaJournalHandlerControl.expand (nativeBody select) (lowerSchedule native schedule) drained)
+      full online observe seen rows = true) :
+    (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph
+      (AriaJournalHandlerControl.expand referenceBody (lowerSchedule reference schedule) drained)))
+      (.live initial) (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (AriaFinitePor.step online))
+        (AriaFaultAuditCertificate.live initial) (AriaFaultAuditCertificate.fault reason)) ∧
+    (∀ row ∈ rows,
+      AriaJournalFaultAwareAudit.CommitValid full online observe
+        (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row) := by
+  rw [arithmetic_exact,
+    show nativeBody select = (referenceBody : Handler lookup Nat → List (Outcome Nat)) from
+      funext (body_exact select)] at accepted
+  exact AriaJournalTranscriptProducer.checked_online_faults_and_commits accepted
+
+#print axioms checked_online_handler_faults_and_commits
+
 example : updateIndexed native .add [2147483647] (.ok 1) = .error .arrayBounds := rfl
 example : updateIndexed native .add [2147483647] (.ok 0) = .error .numericOverflow := rfl
 example : updateIndexed native .subtract [0, 7] (.ok 1) = .ok [0, 6] := rfl

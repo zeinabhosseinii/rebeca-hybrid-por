@@ -1849,3 +1849,11 @@ The array/send model exercised by the native fault audit is admitted by
 its two handlers can pass `checkHandlers`. Its separately modeled array
 expansion still has an accepted fault-preservation certificate. This is
 a testable boundary between the Java admission rule and this Lean checker.
+
+`checked_online_handler_faults_and_commits` connects strict transcript
+acceptance to source-model fault reachability for arbitrary modeled
+`Code` schedules, including indexed guards and certified send primitives.
+It validates every row of the submitted transcript. The array fixture
+checks the captured payload separately, checks its native expansion
+against the modeled schedule, and rejects an online graph with its
+last transition removed. The fixture supplies the schedule explicitly.
