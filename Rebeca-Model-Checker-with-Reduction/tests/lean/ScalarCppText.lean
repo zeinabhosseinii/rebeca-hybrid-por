@@ -104,15 +104,15 @@ def choiceArms (site : String) : Nat → List Literal → List String
     [site, "==", toString n, "?", "("] ++ first.tokens ++ [")", ":"] ++
       choiceArms site (n + 1) (next :: rest)
 
-def Expression.render (names : Names) : Expression → Render (List String)
+def Expression.render (names : Names) (dynamic : Bool := false) : Expression → Render (List String)
   | .literal v => do
     if (checkedInt v.value).isNone then failure
     pure v.tokens
   | .field i => do pure [← refName names.fields i]
   | .parameter i => do pure [← refName names.parameters i]
   | .binary op l r => do
-    let left ← l.render names
-    let right ← r.render names
+    let left ← l.render names dynamic
+    let right ← r.render names dynamic
     match op with
     | .add => pure (["ariaCheckedIntAdd", "(", "{"] ++ left ++ [","] ++ right ++ ["}", ")"])
     | _ => pure (["("] ++ left ++ [op.token] ++ right ++ [")"])
@@ -121,33 +121,36 @@ def Expression.render (names : Names) : Expression → Render (List String)
     let widths ← get
     let site := widths.length
     set (vals.length :: widths)
-    pure (["(", usedName site, "=", "true", ",", "static_cast", "<", kind.name, ">", "("] ++
+    let select := if dynamic then
+      [indexName site, "=", "choiceReplay", ".", "select", "(", toString vals.length, ")"]
+      else [usedName site, "=", "true"]
+    pure (["("] ++ select ++ [",", "static_cast", "<", kind.name, ">", "("] ++
       choiceArms (indexName site) 0 vals ++ [")", ")"])
 
-def Statement.render (names : Names) : Statement → Render (List String)
+def Statement.render (names : Names) (dynamic : Bool := false) : Statement → Render (List String)
   | .empty => pure []
   | .seq first next => do
-    let left ← first.render names
-    let right ← next.render names
+    let left ← first.render names dynamic
+    let right ← next.render names dynamic
     pure (left ++ right)
   | .block body => do
-    pure (["{"] ++ (← body.render names) ++ ["}"])
+    pure (["{"] ++ (← body.render names dynamic) ++ ["}"])
   | .assign i e => do
     let field ← refName names.fields i
-    pure (["(", field, "="] ++ (← e.render names) ++ [")", ";"])
+    pure (["(", field, "="] ++ (← e.render names dynamic) ++ [")", ";"])
   | .ifOnly test yes => do
     if !yes.isBlock then failure
-    let cond ← test.render names
-    let consequent ← yes.render names
+    let cond ← test.render names dynamic
+    let consequent ← yes.render names dynamic
     pure (["if", "("] ++ cond ++ [")"] ++ consequent)
   | .ifElse test yes no => do
     if !yes.isBlock || !no.isBlock then failure
-    let cond ← test.render names
-    let consequent ← yes.render names
-    let alternative ← no.render names
+    let cond ← test.render names dynamic
+    let consequent ← yes.render names dynamic
+    let alternative ← no.render names dynamic
     pure (["if", "("] ++ cond ++ [")"] ++ consequent ++ ["else"] ++ alternative)
   | .assert test => do
-    pure (["assertion", "("] ++ (← test.render names) ++ [")", ";"])
+    pure (["assertion", "("] ++ (← test.render names dynamic) ++ [")", ";"])
 
 def declaration (i : Nat) : List String :=
   ["static", "int", indexName i, "=", "0", ";", "bool", usedName i, "=", "false", ";"]
@@ -159,18 +162,25 @@ def carry (width site : Nat) : List String :=
 def signature (actor handler : String) : List String :=
   ["long", actor ++ "Actor", "::", "msgsrv" ++ handler, "("]
 
-def handlerTokens (actor handler : String) (names : Names) (body : Statement) : Option (List String) := do
+def handlerTokens (actor handler : String) (names : Names) (body : Statement)
+    (dynamic : Bool := false) (returnLabel : Option String := none) : Option (List String) := do
   if !body.isBlock then failure
-  let (statements, widths) ← (body.render names).run []
+  let (statements, widths) ← (body.render names dynamic).run []
   let params := (List.intersperse [","] (names.parameters.map (fun p => ["int", "_ref_" ++ p]))).flatten
-  let head := (List.range widths.length).flatMap declaration
-  let tail := (widths.zip (List.range widths.length).reverse).flatMap (fun (n, i) => carry n i)
+  let head := if dynamic && !widths.isEmpty then
+      ["static", "std", "::", "vector", "<", "ChoiceCursor", ">", "choicePath", ";",
+       "ChoiceReplay", "choiceReplay", "(", "choicePath", ")", ";"] ++
+      (List.range widths.length).flatMap (fun i => ["size_t", indexName i, ";"])
+    else (List.range widths.length).flatMap declaration
+  let tail := if dynamic && !widths.isEmpty then
+      ["if", "(", "choiceReplay", ".", "advance", "(", ")", ")", "return", "1", ";"]
+    else (widths.zip (List.range widths.length).reverse).flatMap (fun (n, i) => carry n i)
   pure (signature actor handler ++ params ++ [")", "{",
     "long", "arrayIndexChecker", "=", "0", ";", "shift", "=", "1", ";",
     "#", "ifdef", "SAFE_MODE", "string", "reactiveClassName", "=", "this", "->", "getName", "(", ")", ";",
     "string", "methodName", "=", "\"" ++ handler ++ "\"", ";", "#", "endif"] ++
     head ++ ["#", "ifdef", "TTS", "#", "endif"] ++ statements ++
-    ["_RETURN_POINT_" ++ handler.toUpper, ":"] ++ tail ++ ["return", "0", ";", "}"])
+    [returnLabel.getD ("_RETURN_POINT_" ++ handler.toUpper), ":"] ++ tail ++ ["return", "0", ";", "}"])
 
 /-- The lexical scan is limited to the generated dialect. Block comments,
     line comments and quoted literals are never searched as code. -/

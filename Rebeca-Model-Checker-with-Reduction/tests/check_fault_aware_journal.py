@@ -185,6 +185,79 @@ def rollback_case(jar, output):
     return list(ids.values()), edges, ids[state], "\n".join(attempt_cases)
 
 
+def dynamic_text_case(jar, output):
+    source = output / "DynamicChoice.rebeca"
+    source.write_text("""
+reactiveclass Choice(2) {
+    statevars { int value; }
+    Choice() { self.run(); }
+    msgsrv run() { value = ?(7, 9); }
+}
+main { Choice choice():(); }
+""")
+    rows, _ = audit(jar, source, output / "dynamic-choice")
+    ids, edges = graph(rows, lambda _state, actor, _slot: 1 if actor >= 0 else 0)
+    (output / "NativeDynamicText.lean").write_text(f"""import JournalScalarText
+import JournalFaultRollback
+
+open AriaScalarCppText AriaTimedJournalProof AriaFinitePor AriaFaultAuditCertificate
+
+def choiceSource := include_str "DynamicChoice.rebeca"
+def choiceCpp := include_str "dynamic-choice/ChoiceActor.cpp"
+def choiceBody : Statement := .block (.assign 0
+  (.choice .byte [.integer 7, .integer 9]))
+
+theorem dynamicTextChecked :
+    AriaJournalScalarText.check choiceSource choiceCpp "Choice" "run" choiceBody =
+      true := by native_decide
+
+def dynamicSourceExact := AriaJournalScalarText.accepted_source_cpp_run dynamicTextChecked
+
+example : AriaJournalScalarText.check choiceSource
+    (choiceCpp.replace "choiceReplay.select(2)" "choiceReplay.select(1)")
+    "Choice" "run" choiceBody = false := by native_decide
+
+def lowerOutcome : AriaScalarAst.Result → Outcome Nat
+  | .normal store => .advance (if store 0 = 7 then 1 else 2)
+  | .assertion => .fault .assertion
+  | .rejected => .fault .numericOverflow
+
+def dynamicReference : Expansion Nat
+  | 0 => (AriaScalarAst.run (fun _ => 0) choiceBody.lower (fun _ => 0)).map
+      (fun result => (1, lowerOutcome result))
+  | _ => [(0, .fault .deadlock)]
+
+def dynamicEdges : List Edge := {lean_edges(edges)}
+def dynamicStates : List Nat := {list(ids.values())}
+
+theorem dynamicPublication :
+    AriaJournalFaultRollback.certify 0 dynamicStates dynamicReference
+      dynamicEdges dynamicEdges (fun _ => 0) (dynamicStates.map live ++ [fault .deadlock])
+      [] [] [] = some ⟨dynamicEdges, []⟩ := by decide
+
+def sourceReference (body : AriaScalarAst.Body) : Expansion Nat
+  | 0 => (AriaScalarAst.run (fun _ => 0) body (fun _ => 0)).map
+      (fun result => (1, lowerOutcome result))
+  | _ => [(0, .fault .deadlock)]
+
+theorem parsed_source_faults :
+    ∃ names body, AriaScalarRebecaSource.parseHandler choiceSource "Choice" "run" =
+        some (names, body) ∧
+      ∀ reason : Failure, AriaCond.Path
+        (AriaPorSafety.Erase (graph (sourceReference body))) (.live 0) (.observed reason) ↔
+        AriaCond.Path (AriaPorSafety.Erase (step dynamicEdges)) (live 0) (fault reason) := by
+  obtain ⟨names, body, _, _, _, _, parsed, _, _, _, same⟩ := dynamicSourceExact
+  have expansion : sourceReference body = dynamicReference := by
+    funext state
+    cases state with
+    | zero => simp only [sourceReference, dynamicReference, same]
+    | succ _ => rfl
+  refine ⟨names, body, parsed, ?_⟩
+  rw [expansion]
+  exact (AriaJournalFaultRollback.fault_safe_publication dynamicPublication).2.1
+""")
+
+
 def check_cli(checker, output, disjoint, rollback):
     full, online, (source, action, targets), cover = disjoint
     disjoint_native = {
@@ -383,7 +456,8 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir()
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        dynamic = pool.submit(dynamic_text_case, args.rmc_jar.resolve(), output)
         disjoint = pool.submit(disjoint_case, args.rmc_jar.resolve(), output)
         array = pool.submit(array_case, args.rmc_jar.resolve(), output)
         constructor = pool.submit(constructor_case, args.rmc_jar.resolve(), output)
@@ -393,6 +467,7 @@ def main():
         array_states, array_edges, payload = array.result()
         initial_states, initial_edges = constructor.result()
         rollback_data = rollback.result()
+        dynamic.result()
         rollback_states, rollback_edges, faulted, attempt_cases = rollback_data
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)

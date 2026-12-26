@@ -1749,11 +1749,11 @@ to require the supplied online graph and entire commit transcript to
 survive certification. A baseline fallback is a rejection in this mode
 whenever it changes the proposed graph or commits.
 
-`JournalScalarText.lean` checks the deterministic scalar handler grammar
+`JournalScalarText.lean` checks the supported scalar handler grammar
 against the full function body emitted by the journal backend, including
 its case-sensitive return symbol. For accepted handlers, the modeled
 C++ evaluation agrees with the independently parsed source for every
-scalar store. The checker rejects dynamic choice syntax in this grammar.
+scalar store. The checker verifies dynamic choice widths, declarations, and the replay tail within this grammar.
 
 `modeled_online_run_exact` composes checked dispatch rows, the reference
 handler evaluator, and strict publication. It proves exact reachable
@@ -1809,3 +1809,8 @@ with missing or changed head records. `JournalAttemptRows.lean`
 compares each complete batch against modeled reference dispatch and
 composes that check with the fault and decision theorem. The native
 rollback fixture checks both the normal and faulting alternatives.
+
+`NativeDynamicText.lean` checks the actual C++ generated from a scalar
+handler with two literal choices. It rejects a mutated choice width and
+compares both emitted dispatch outcomes against the parsed source
+before applying fault preservation.

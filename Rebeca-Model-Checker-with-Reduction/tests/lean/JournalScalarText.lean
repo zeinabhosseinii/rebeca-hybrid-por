@@ -5,16 +5,11 @@ namespace AriaJournalScalarText
 
 open AriaScalarAst AriaScalarCppText
 
-/-- This text checker covers the deterministic scalar grammar. The
-    journal backend uses a case-sensitive return symbol. Its dynamic
-    choice cursor needs its own text-level model. -/
-def tokens (actor handler : String) (names : Names) (body : Statement) : Option (List String) := do
-  let (_, sites) ← (body.render names).run []
-  if !sites.isEmpty then failure
-  let emitted ← handlerTokens actor handler names body
-  let oldLabel := "_RETURN_POINT_" ++ handler.toUpper
-  let journalLabel := "_RETURN_POINT_" ++ AriaJournalDispatchSymbols.symbol handler
-  pure (emitted.map fun item => if item = oldLabel then journalLabel else item)
+/-- The journal uses a case-sensitive return symbol and a dynamic
+    choice cursor. Check both the choice widths and the replay tail. -/
+def tokens (actor handler : String) (names : Names) (body : Statement) : Option (List String) :=
+  handlerTokens actor handler names body true
+    (some ("_RETURN_POINT_" ++ AriaJournalDispatchSymbols.symbol handler))
 
 def matchesCpp (cpp actor handler : String) (names : Names) (native : Statement) : Bool :=
   match tokens actor handler names native with
