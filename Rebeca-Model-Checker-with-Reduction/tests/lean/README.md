@@ -1836,3 +1836,10 @@ exercises two bodies and rejects an omitted or duplicated dispatch key.
 The inventory and reference expansion remain supplied inputs. The theorem
 does not establish their completeness for every Java/C++ model or acceptance
 of every attempted native reduction.
+
+For exact online auditing, `checkOnlineBatch` requires the certified graph
+and the entire certified commit list to equal the submitted online graph and
+commit list. On acceptance, `accepted_online_batch_exact` applies fault
+reachability equivalence to the submitted graph and validates every submitted
+commit. The disjoint-fault test also checks that removing the commit or
+clearing its selected actions fails exact auditing.

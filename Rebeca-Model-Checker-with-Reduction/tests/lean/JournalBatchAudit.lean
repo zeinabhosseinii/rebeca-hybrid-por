@@ -69,6 +69,30 @@ theorem accepted_handler_runs
     accepted_source_cpp_run (batch.2.2.1 h member)
   exact ⟨h, member, sameKey, names, body, parsed, sameRun⟩
 
+/-- A strict audit confirms the exact submitted graph and transcript. A
+    full fallback cannot erase an invalid proposed reduction in this mode. -/
+def checkOnlineBatch (headers : List String) (source : String)
+    (inventory : List (String × String)) (handlers : List Handler)
+    (initial : Nat) (states : List Nat) (reference : Expansion Nat)
+    (full online : List Edge) (observe : Nat → Nat) (seen : List Nat) (rows : List Row) : Bool :=
+  checkAndCertify headers source inventory handlers initial states reference
+    full online observe seen rows == some ⟨online, rows⟩
+
+theorem accepted_online_batch_exact
+    (accepted : checkOnlineBatch headers source inventory handlers initial states reference
+      full online observe seen rows = true) :
+    (∀ reason : Failure,
+      AriaCond.Path (AriaPorSafety.Erase (graph reference)) (.live initial) (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (step online)) (live initial) (fault reason)) ∧
+    (∀ row ∈ rows,
+      AriaJournalFaultAwareAudit.CommitValid full online observe
+        (proposal states full online seen rows).rank row) := by
+  have certified : checkAndCertify headers source inventory handlers initial states reference
+      full online observe seen rows = some ⟨online, rows⟩ := by
+    simpa only [checkOnlineBatch, beq_iff_eq] using accepted
+  exact (accepted_batch certified).2.2.2
+
+#print axioms accepted_online_batch_exact
 #print axioms accepted_batch
 #print axioms accepted_handler_runs
 

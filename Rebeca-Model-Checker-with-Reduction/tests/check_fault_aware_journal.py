@@ -428,6 +428,22 @@ example : checkDispatchBatch (submittedHandlers.dropLast) = none := by native_de
 example : checkDispatchBatch (submittedHandlers.take 1 ++ submittedHandlers.take 1) = none := by
   native_decide
 
+def checkExactOnline (rows : List AriaOnlineCommitCertificate.Row) :=
+  AriaJournalBatchAudit.checkOnlineBatch [integerHeader] modelText handlerKeys submittedHandlers
+    inputs.1.initial inputs.1.states (batch referenceDispatch schedule drained)
+    (inputs.2.full.map WireEdge.edge) (inputs.2.online.map WireEdge.edge)
+    inputs.1.observe inputs.2.seen rows
+
+theorem auditedExactOnline :
+    checkExactOnline (inputs.2.commits.map WireCommit.row) = true := by native_decide
+
+def exactOnlineFaultsAndDecisions :=
+  AriaJournalBatchAudit.accepted_online_batch_exact auditedExactOnline
+
+example : checkExactOnline [] = false := by native_decide
+example : checkExactOnline ((inputs.2.commits.map WireCommit.row).map
+    (fun row => { row with chosen := [] })) = false := by native_decide
+
 theorem auditedDispatch :
     checkRows inputs.1.states inputs.1.expand (batch (nativeDispatch select) schedule drained) =
       true := by native_decide
