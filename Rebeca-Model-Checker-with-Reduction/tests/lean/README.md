@@ -1935,17 +1935,30 @@ loop tag, fails the audit. The proof covers accepted frames and commits
 against this bounded model. The schedule, execution budget, and queue
 reference for this test are supplied separately.
 
-`JournalJavaArraySend` executes the typed constructor, state declarations
-and message handlers exported by Java for a restricted one-actor model.
-It evaluates array indices, checks writes, encodes snapshots of int-array
-arguments and computes the ready queue after an untimed self send. The
-`ArraySend` certificate now compares every captured ready frame and
-every full transition with that derived execution, including the final
-deadlock and byte-for-byte payload. Removing a ready occurrence or edge,
-mutating the payload, fabricating a commit target, or exhausting the
-exploration budget makes the check fail. The theorem supplies exact
-full transitions, occurrence equality, validity of submitted online
-decisions and fault reachability equivalence for accepted certificates.
-This path requires one ready occurrence at a time and straight-line
-handlers of the supported syntax. It does not assert universal success
-of native extraction or implement general multi-actor scheduling.
+`JournalJavaArraySend` executes typed constructors, state declarations,
+and straight-line message handlers exported by Java. It resolves known
+actor references using the AST instance bindings, maintains an ordered
+mailbox for each actor, and expands every ready slot. Action identities
+include the recipient, message tag, sender and binary payload. The
+worklist registers a world once and accepts only when every registered
+world has an expansion row. The theorem supplies exact full transitions,
+ready-occurrence equality, validity of submitted reduction decisions,
+and fault reachability equivalence for accepted certificates.
+
+In `JournalMultiActorArraySend`, the sender and receiver can both be ready
+while the receiver holds two messages targeting the same handler with
+different array arguments. The regression matches the full C++ audit to
+Lean and checks the native reduction commit. Online state IDs are mapped
+using the ordered queue snapshots because the fixture has no persistent
+state fields. The counterexample report uses a separate ID space. Strict
+checking rejects the native first-error prefix. The test completes only
+the discovered, unexpanded frontier with its audited full rows, and
+checks the resulting graph and the original commit. Mutations that erase
+an alternative, actor or transition, or give a commit an invalid target,
+are rejected.
+
+The interpreter handles the supported scalar and array syntax and
+untimed sends in finite models with default priorities. This proves
+soundness of accepted traces against the executable reference, while
+universal completeness of Java/C++ extraction and acceptance for all
+`--journal-fragment` models remain separate obligations.

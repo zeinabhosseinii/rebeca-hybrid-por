@@ -7,10 +7,23 @@ namespace AriaJournalJavaArraySend
 open Lean AriaTimedJournalProof AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaJournalReadyFrames
 
+private inductive Atom where
+  | word (n : Int32)
+  | flag (b : Bool)
+
 private inductive Value where
   | word (n : Int32)
   | flag (b : Bool)
-  | array (values : List Value)
+  | array (values : List Atom)
+
+private def Atom.value : Atom → Value
+  | .word n => .word n
+  | .flag b => .flag b
+
+private def Value.atom : Value → Option Atom
+  | .word n => some (.word n)
+  | .flag b => some (.flag b)
+  | .array _ => none
 
 private inductive Kind where
   | word | short | byte | flag
@@ -19,7 +32,29 @@ private inductive Shape where
   | scalar (kind : Kind)
   | array (kind : Kind) (length : Nat)
 
-private def Kind.default : Kind → Value
+private def atomEqual : Atom → Atom → Bool
+  | .word a, .word b => a == b
+  | .flag a, .flag b => a == b
+  | _, _ => false
+
+private def valueEqual : Value → Value → Bool
+  | .word a, .word b => a == b
+  | .flag a, .flag b => a == b
+  | .array a, .array b => List.isEqv a b atomEqual
+  | _, _ => false
+
+private def Kind.code : Kind → Nat
+  | .word => 0
+  | .short => 1
+  | .byte => 2
+  | .flag => 3
+
+private def shapeEqual : Shape → Shape → Bool
+  | .scalar a, .scalar b => a.code == b.code
+  | .array a n, .array b m => a.code == b.code && n == m
+  | _, _ => false
+
+private def Kind.default : Kind → Atom
   | .flag => .flag false
   | _ => .word 0
 
@@ -31,18 +66,18 @@ private def Kind.store : Kind → Value → Option Value
   | _, _ => none
 
 private def Shape.default : Shape → Value
-  | .scalar kind => kind.default
+  | .scalar kind => kind.default.value
   | .array kind length => .array (List.replicate length kind.default)
 
 private def Shape.store : Shape → Value → Option Value
   | .scalar kind, v => kind.store v
   | .array kind n, .array xs =>
-    if xs.length == n then (xs.mapM kind.store).map Value.array else none
+    if xs.length == n then (xs.mapM (fun x => kind.store x.value >>= Value.atom)).map Value.array else none
   | _, _ => none
 
-private def items (node : Json) : Option (List Json) := node.getArr?.toOption.map Array.toList
-private def field (node : Json) (name : String) : Option Json := (node.getObjVal? name).toOption
-private def attr [FromJson α] (node : Json) (name : String) : Option α :=
+@[noinline] private def items (node : Json) : Option (List Json) := node.getArr?.toOption.map Array.toList
+@[noinline] private def field (node : Json) (name : String) : Option Json := (node.getObjVal? name).toOption
+@[noinline] private def attr [FromJson α] (node : Json) (name : String) : Option α :=
   (node.getObjValAs? α name).toOption
 
 private def kind : String → Option Kind
@@ -88,7 +123,7 @@ private def flag : Value → Eval Bool
 private def arithmetic (op : AriaNativeCheckedIntOps.Op) (a b : Int32) : Eval Int32 :=
   (AriaJournalScalarGuards.reference.binary op a b).mapError some
 
-private def checkedIndex (xs : List Value) (idx : Int32) : Eval Nat :=
+private def checkedIndex (xs : List α) (idx : Int32) : Eval Nat :=
   if idx.toInt < 0 || xs.length ≤ idx.toInt.toNat then .error (some .arrayBounds)
   else .ok idx.toInt.toNat
 
@@ -149,23 +184,60 @@ private def expr : Nat → Json → Option Expr
           let (_, value) ← read vars key
           let .array xs := value | .error none
           let n ← checkedIndex xs i
-          requireValue xs[n]?
+          (requireValue xs[n]?).map Atom.value
       | _ => none
 
 private abbrev Parameter := String × Shape
 private structure Message where
   tag : Nat
+  sender : Nat
   args : List Value
+
+private structure ActorState where
+  fields : Store
+  queue : List Message
+
+private def actorStateEqual (left right : ActorState) : Bool :=
+  List.isEqv left.fields right.fields
+    (fun (key, ty, value) (key', ty', value') =>
+      key == key' && shapeEqual ty ty' && valueEqual value value') &&
+  List.isEqv left.queue right.queue
+    (fun a b => a.tag == b.tag && a.sender == b.sender && List.isEqv a.args b.args valueEqual)
 
 private structure Machine where
   vars : Store
-  queue : List Message
+  world : List ActorState
 
 private abbrev Target := String × Nat × List Parameter
 
-private structure Context where
+private structure MailboxLayout where
   capacity : Nat
   targets : List Target
+  payloadWidth : Nat
+
+private structure Context where
+  actor : Nat
+  known : List (String × Nat)
+  layouts : List MailboxLayout
+  executing : Bool
+
+private def packedArgs : List Value → Option (List Int)
+  | [] => some []
+  | [.array values] => values.mapM fun v => (word v.value).toOption.map Int32.toInt
+  | _ => none
+
+private def payload (width : Nat) (args : List Value) : Option (List Nat) :=
+  (packedArgs args).map (fun words => AriaScalarSnapshot.wordBytes (AriaScalarSnapshot.payload width words))
+
+/-- For untimed messages with equal declared priorities, the generated
+    FTTS queue orders by tag, sender and then unsigned payload bytes. -/
+private def insertMessage (width : Nat) (item : Message) (queue : List Message) :
+    Option (List Message) := do
+  let bytes ← payload width item.args
+  let keys ← queue.mapM (fun msg => do return (msg, ← payload width msg.args))
+  let before := keys.takeWhile (fun (msg, raw) =>
+    (compare (msg.tag, msg.sender, raw) (item.tag, item.sender, bytes)) != .gt)
+  return before.map Prod.fst ++ item :: (keys.drop before.length).map Prod.fst
 
 private abbrev Command := Context → Machine → Eval Machine
 
@@ -189,8 +261,8 @@ private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : 
         let .array element _ := ty | .error none
         let .array xs := old | .error none
         let n ← checkedIndex xs i
-        let v ← change (← requireValue xs[n]?) m.vars
-        let stored ← requireValue (element.store v)
+        let v ← change (← requireValue xs[n]?).value m.vars
+        let stored ← requireValue (element.store v >>= Value.atom)
         return write key (.array (xs.set n stored)) m
     | _ => none
 
@@ -217,21 +289,28 @@ private def bind : List Parameter → List Value → Option Store
     return (⟨"method-param-variable", name⟩, ty, ← ty.store v) :: (← bind rest values)
   | _, _ => none
 
-private def enqueue (name : String) (arguments : List Expr) : Command := fun c m => do
+private def enqueue (receiver name : String) (arguments : List Expr) : Command := fun c m => do
   let values ← arguments.mapM (fun arg => arg m.vars)
-  let (_, tag, params) ← requireValue (c.targets.find? (fun row => row.1 == name))
+  let destination ← if receiver == "self" then .ok c.actor
+    else requireValue ((c.known.find? (fun entry => entry.1 == receiver)).map Prod.snd)
+  let actor ← requireValue m.world[destination]?
+  let layout ← requireValue c.layouts[destination]?
+  let (_, tag, params) ← requireValue (layout.targets.find? (fun row => row.1 == name))
   let bound ← requireValue (bind params values)
-  if m.queue.length + 1 < c.capacity then
-    return { m with queue := m.queue ++ [⟨tag, bound.map (fun entry => entry.2.2)⟩] }
+  let occupied := actor.queue.length + (if destination == c.actor && c.executing then 1 else 0)
+  if occupied < layout.capacity then
+    let entry : Message := ⟨tag, c.actor, bound.map (fun field => field.2.2)⟩
+    let queue ← requireValue (insertMessage layout.payloadWidth entry actor.queue)
+    return { m with world := m.world.set destination { actor with queue := queue } }
   else .error (some .queueOverflow)
 
-private def call (fuel : Nat) (node : Json) : Option Command := do
+private def call (fuel : Nat) (receiver : String) (node : Json) : Option Command := do
   let [.str "term", .str name, .str scope, _, indices, suffix] ← items node | none
   let [] ← items indices | none
   let [.str "args", .arr args] ← items suffix | none
   let arguments ← args.toList.mapM (expr fuel)
-  if scope == "message-server" then return enqueue name arguments
-  else if scope == "built-in-method" && name == "assertion" then
+  if scope == "message-server" then return enqueue receiver name arguments
+  else if receiver == "self" && scope == "built-in-method" && name == "assertion" then
     let [guardValue] := arguments | none
     return fun _ m => do
       if ← guardValue m.vars >>= flag then return m else .error (some .assertion)
@@ -255,112 +334,277 @@ private def stmt (scope : String) : Nat → Json → Option Command
         assignment fuel target (fun current _ => (word current >>= fun n => arithmetic .add n 1).map .word)
       else none
     | [.str "member", receiver, message] =>
-      let [.str "term", .str "self", _, _, index, suffix] ← items receiver | none
-      if items index == some [] && items suffix == some [.str "absent"] then call fuel message else none
-    | _ => call fuel node
+      let [.str "term", .str name, .str receiverScope, _, index, suffix] ← items receiver | none
+      if items index == some [] && items suffix == some [.str "absent"] &&
+          ((name == "self" && receiverScope == "reserved-word") || receiverScope == "known-rebec") then
+        call fuel name message
+      else none
+    | _ => call fuel "self" node
 termination_by structural fuel _ => fuel
 
 private structure HandlerRow where
   target : Target
   body : Command
 
-private structure Program where
-  context : Context
-  initial : Machine
+private structure ClassProgram where
+  name : String
+  layout : MailboxLayout
+  references : List (String × String)
+  setup : List Command
+  construct : Command
   handlers : List HandlerRow
-  payloadWidth : Nat
+
+private structure InstanceProgram where
+  actorClass : ClassProgram
+  known : List (String × Nat)
+
+private structure Program where
+  actors : List InstanceProgram
+  initial : List ActorState
+
+private def handlerParameter (arg : Json) : Option Parameter := do
+  let [.str "parameter", .str parameter, typeNode] ← items arg | none
+  let .array .word size ← shape typeNode | none
+  return (parameter, .array .word size)
+
+private def handlerParameters (node : Json) : Option (List Parameter) := do
+  match ← items (← field node "parameters") with
+  | [] => some []
+  | [arg] => (handlerParameter arg).map (fun parameter => [parameter])
+  | _ => none
+
+private def handlerTarget (node : Json) : Option Target := do
+  let name : String ← attr node "name"
+  let tag : Nat ← attr node "id"
+  let annotations : Nat ← attr node "annotations"
+  if annotations == 0 then return (name, tag, ← handlerParameters node) else none
 
 private def handlerRow (fuel : Nat) (node : Json) : Option HandlerRow := do
-  let name ← attr node "name"
-  let tag ← attr node "id"
-  let args ← items (← field node "parameters")
-  let params ← args.mapM fun arg => do
-    let [.str "parameter", .str parameter, typeNode] ← items arg | none
-    let .array .word size ← shape typeNode | none
-    return (parameter, .array .word size)
-  if params.length > 1 then none
-  else return ⟨(name, tag, params), ← stmt "local-variable" fuel (← field node "body")⟩
+  let target ← handlerTarget node
+  let bodyNode ← field node "body"
+  let command ← stmt "local-variable" fuel bodyNode
+  return ⟨target, command⟩
 
 private def width (row : HandlerRow) : Nat :=
   match row.target.2.2 with
   | [(_, .array .word count)] => 4 * count
   | _ => 0
 
-private def selectedClass (ast : Json) : Option Json := do
-  let [instanceRow] ← items (← field ast "instances") | none
-  let [cls] ← items (← field ast "classes") | none
-  let actor : String ← attr instanceRow "actor"
-  let className : String ← attr cls "actor"
-  let bindings : Nat ← attr instanceRow "bindings"
-  let arguments : Nat ← attr instanceRow "arguments"
-  if actor == className && bindings == 0 && arguments == 0 then some cls else none
+private def nullaryConstructor (fuel : Nat) (cls : Json) : Option Command := do
+  let [row] ← items (← field cls "constructors") | none
+  let arity : Nat ← attr row "arity"
+  if arity == 0 then stmt "local-variable" fuel (← field row "body") else none
 
-private def initializeMachine (fuel : Nat) (context : Context) (cls : Json) : Option Machine := do
-  let [constructor] ← items (← field cls "constructors") | none
-  let arity : Nat ← attr constructor "arity"
-  if arity != 0 then none else
-    let constructorCode ← stmt "local-variable" fuel (← field constructor "body")
-    let fields ← items (← field cls "state")
-    let setup ← fields.mapM (stmt "state-variable" fuel)
-    let machine ← (setup.foldlM (fun (m : Machine) (cmd : Command) => cmd context m) ⟨[], []⟩).toOption
-    (constructorCode context machine).toOption
+private def referenceDeclaration (row : Json) : Option (String × String) := do
+  let [.str "reference", .str member, .str clsName] ← items row | none
+  return (member, clsName)
 
-/-- This interpreter covers straight-line single-actor handlers with
-    integer-array payloads and untimed self sends. Multiple ready slots,
-    unsupported syntax and exhausted exploration are rejected. -/
+private def distinctNames (names : List String) : Bool :=
+  names.eraseDups.length == names.length
+
+private def classList (cls : Json) (key : String) : Option (List Json) :=
+  field cls key >>= items
+
+private def collectHandlers (fuel : Nat) (cls : Json) : Option (List HandlerRow) :=
+  (classList cls "handlers").bind (fun methods => methods.mapM (handlerRow fuel))
+
+private def collectState (fuel : Nat) (cls : Json) : Option (List Command) :=
+  (classList cls "state").bind (fun fields => fields.mapM (stmt "state-variable" fuel))
+
+private def collectReferences (cls : Json) : Option (List (String × String)) :=
+  (classList cls "known").bind (fun declarations => declarations.mapM referenceDeclaration)
+
+private def classHeader (cls : Json) : Option (String × Nat) := do
+  let annotations : Nat ← attr cls "annotations"
+  if annotations == 0 then return (← attr cls "actor", ← attr cls "capacity") else none
+
+private def classProgram (fuel : Nat) (cls : Json) : Option ClassProgram :=
+  match classHeader cls, nullaryConstructor fuel cls, collectState fuel cls,
+      collectHandlers fuel cls, collectReferences cls with
+  | some (name, capacity), some ctor, some setup, some handlers, some references =>
+    let targets := handlers.map HandlerRow.target
+    if targets.map (fun entry => entry.2.1) != List.range' 1 targets.length ||
+        !distinctNames (targets.map Prod.fst) then none else
+      some ⟨name, ⟨capacity, targets, handlers.foldl (fun n row => max n (width row)) 0⟩,
+        references, setup, ctor, handlers⟩
+  | _, _, _, _, _ => none
+
+private structure InstanceRow where
+  name : String
+  className : String
+  bindings : List String
+
+private def bindingTerm (node : Json) : Option String := do
+  let [.str "term", .str target, _, _, indices, suffix] ← items node | none
+  if items indices == some [] && items suffix == some [.str "absent"] then some target else none
+
+private def instanceRow (row : Json) : Option InstanceRow := do
+  let name : String ← attr row "name"
+  let className : String ← attr row "actor"
+  let arguments : Nat ← attr row "arguments"
+  let annotations : Nat ← attr row "annotations"
+  if arguments != 0 || annotations != 0 then none else
+    let terms ← items (← field row "bindingTerms")
+    let refs ← terms.mapM bindingTerm
+    return ⟨name, className, refs⟩
+
+private def bindKnown (rows : List (InstanceRow × Nat)) :
+    List (String × String) → List String → Option (List (String × Nat))
+  | [], [] => some []
+  | (member, expected) :: rest, target :: bindings =>
+    match rows.find? (fun entry => entry.1.name == target && entry.1.className == expected) with
+    | none => none
+    | some (_, index) => (bindKnown rows rest bindings).map (fun known => (member, index) :: known)
+  | _, _ => none
+
+private def instantiate (classes : List ClassProgram) (rows : List (InstanceRow × Nat))
+    (row : InstanceRow) : Option InstanceProgram :=
+  match classes.find? (fun entry => entry.name == row.className) with
+  | none => none
+  | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known⟩)
+
+private def layoutFor (actors : List InstanceProgram) : List MailboxLayout :=
+  actors.map (fun a => a.actorClass.layout)
+
+private def saveActorFields (id : Nat) (machine : Machine) : Eval (List ActorState) :=
+  match machine.world[id]? with
+  | none => .error none
+  | some current =>
+    let fields := machine.vars.filter (fun row => row.1.scope == "state-variable")
+    .ok (machine.world.set id { current with fields := fields })
+
+private def runSetup (context : Context) : List Command → Machine → Eval Machine
+  | [], machine => .ok machine
+  | command :: rest, machine =>
+    match command context machine with
+    | .error reason => .error reason
+    | .ok next => runSetup context rest next
+
+private def initializeActor (layouts : List MailboxLayout) (world : List ActorState)
+    (actor : InstanceProgram) (id : Nat) : Eval (List ActorState) :=
+  let c : Context := ⟨id, actor.known, layouts, false⟩
+  match runSetup c actor.actorClass.setup ⟨[], world⟩ with
+  | .error reason => .error reason
+  | .ok prepared =>
+    match actor.actorClass.construct c prepared with
+    | .error reason => .error reason
+    | .ok initial => saveActorFields id initial
+
+private def initializeWorld (actors : List InstanceProgram) : Option (List ActorState) := do
+  let empty : List ActorState := actors.map (fun _ => ⟨[], []⟩)
+  let layouts := layoutFor actors
+  (actors.zipIdx.foldlM (fun world (actor, id) => initializeActor layouts world actor id) empty).toOption
+
+/-- Only equally prioritized untimed actors and messages are admitted by
+    this interpreter. Its finite worklist rejects exhaustion. -/
 private def program (text : String) : Option Program := do
   let ast ← (Json.parse text).toOption
-  let cls ← selectedClass ast
-  let capacity ← attr cls "capacity"
-  let handlerNodes ← items (← field cls "handlers")
-  let handlers ← handlerNodes.mapM (handlerRow text.length)
-  let targets := handlers.map HandlerRow.target
-  if targets.map (fun entry => entry.2.1) != List.range' 1 targets.length ||
-      !(decide (targets.map Prod.fst).Nodup) then none else
-    let context : Context := ⟨capacity, targets⟩
-    let initial ← initializeMachine text.length context cls
-    return ⟨context, initial, handlers, handlers.foldl (fun n row => max n (width row)) 0⟩
-
-private def packedArgs : List Value → Option (List Int)
-  | [] => some []
-  | [.array values] => values.mapM fun v => (word v).toOption.map Int32.toInt
-  | _ => none
+  let classes ← (← items (← field ast "classes")).mapM (classProgram text.length)
+  let rows ← (← items (← field ast "instances")).mapM instanceRow
+  if rows.isEmpty || !distinctNames (rows.map InstanceRow.name) ||
+      !distinctNames (classes.map ClassProgram.name) then none else
+    let actors ← rows.mapM (instantiate classes rows.zipIdx)
+    return ⟨actors, ← initializeWorld actors⟩
 
 private structure AuditRow where
   frames : List Frame
-  action : Nat
-  result : Outcome Nat
+  outcomes : List (Nat × Outcome Nat)
 
-private def frame (width : Nat) (message : Message) : Option Frame := do
-  let args ← packedArgs message.args
-  let bytes := AriaScalarSnapshot.wordBytes (AriaScalarSnapshot.payload width args)
-  return ⟨⟨message.tag, 0, message.tag, 0, 2147483647⟩, 0, bytes.map UInt8.ofNat⟩
+private abbrev World := List ActorState
 
-private def walk (p : Program) : Nat → Nat → Machine → Option (List AuditRow)
-  | 0, _, _ => none
-  | fuel + 1, index, state => do
-    match state.queue with
-    | [] => return [⟨[], 0, .fault .deadlock⟩]
-    | [message] =>
-      let occurrence ← frame p.payloadWidth message
-      let handler ← p.handlers.find? (fun row => row.target.2.1 == message.tag)
-      let params ← bind handler.target.2.2 message.args
-      let fields := state.vars.filter (fun row => row.1.scope == "state-variable")
-      match handler.body p.context ⟨params ++ fields, []⟩ with
+private def frame (actor width : Nat) (message : Message) : Option Frame := do
+  let bytes ← payload width message.args
+  return ⟨⟨0, actor, message.tag, 0, 2147483647⟩, message.sender, bytes.map UInt8.ofNat⟩
+
+private def dispatch (p : Program) (world : World) (id slot : Nat)
+    (message : Message) : Eval World := do
+  let actor ← requireValue p.actors[id]?
+  let state ← requireValue world[id]?
+  let handler ← requireValue (actor.actorClass.handlers.find? (fun row => row.target.2.1 == message.tag))
+  let params ← requireValue (bind handler.target.2.2 message.args)
+  let remaining := world.set id { state with queue := state.queue.eraseIdx slot }
+  let context : Context := ⟨id, actor.known, layoutFor p.actors, true⟩
+  let result ← handler.body context ⟨params ++ state.fields, remaining⟩
+  saveActorFields id result
+
+private structure Search where
+  worlds : List World
+  actions : List Frame
+  rows : List AuditRow
+
+private def register (entries : List World) (entry : World) : List World × Nat :=
+  match entries.findIdx? (fun world => List.isEqv world entry actorStateEqual) with
+  | some id => (entries, id)
+  | none => (entries ++ [entry], entries.length)
+
+private def registerFrame (entries : List Frame) (entry : Frame) : List Frame × Nat :=
+  match entries.findIdx? (fun frame => decide (frame = entry)) with
+  | some id => (entries, id + 1)
+  | none => (entries ++ [entry], entries.length + 1)
+
+private def expandActor (p : Program) (world : World) (id : Nat) (mailbox : List Message)
+    (search : Search) (row : AuditRow) : Option (Search × AuditRow) := do
+  let actor ← p.actors[id]?
+  mailbox.zipIdx.foldlM (fun (current, row) (message, slot) => do
+    let raw ← frame id actor.actorClass.layout.payloadWidth message
+    let (actions, label) := registerFrame current.actions raw
+    let (worlds, outcome) ← match dispatch p world id slot message with
       | .error none => none
-      | .error (some reason) => return [⟨[occurrence], message.tag, .fault reason⟩]
-      | .ok next =>
-        let tail ← walk p fuel (index + 1) next
-        return ⟨[occurrence], message.tag, .advance (index + 1)⟩ :: tail
-    | _ => none
+      | .error (some reason) => some (current.worlds, Outcome.fault reason)
+      | .ok successor =>
+        let (worlds, target) := register current.worlds successor
+        some (worlds, Outcome.advance target)
+    let item := { raw with slot := { raw.slot with label := label } }
+    return ({ current with worlds := worlds, actions := actions },
+      ⟨row.frames ++ [item], row.outcomes ++ [(label, outcome)]⟩))
+    (search, row)
+
+private def expandWorld (p : Program) (world : World) (search : Search) : Option Search := do
+  let (next, row) ← world.zipIdx.foldlM (fun (current, row) (actor, id) =>
+    expandActor p world id actor.queue current row) (search, ⟨[], []⟩)
+  let completed := if row.frames.isEmpty then ⟨[], [(0, .fault .deadlock)]⟩ else row
+  return { next with rows := next.rows ++ [completed] }
+
+private def finishSearch (search : Search) : Option Search :=
+  if search.rows.length == search.worlds.length then some search else none
+
+private def explore (p : Program) : Nat → Search → Option Search
+  | 0, search => finishSearch search
+  | fuel + 1, search => do
+    match search.worlds[search.rows.length]? with
+    | none => finishSearch search
+    | some world => explore p fuel (← expandWorld p world search)
+
+private theorem finishedSearch_is_complete
+    (accepted : finishSearch search = some result) :
+    result.rows.length = result.worlds.length := by
+  unfold finishSearch at accepted
+  split at accepted
+  · rename_i complete
+    cases accepted
+    exact beq_iff_eq.mp complete
+  · contradiction
+
+private theorem exploration_rows_cover_worlds (fuel : Nat)
+    (accepted : explore p fuel search = some result) :
+    result.rows.length = result.worlds.length := by
+  induction fuel generalizing search with
+  | zero => exact finishedSearch_is_complete accepted
+  | succ fuel ih =>
+    cases found : search.worlds[search.rows.length]? with
+    | none => exact finishedSearch_is_complete (by simpa only [explore, found] using accepted)
+    | some world =>
+      cases expanded : expandWorld p world search with
+      | none => simp [explore, found, expanded] at accepted
+      | some next => exact ih (by simpa only [explore, found, expanded, Option.bind_some] using accepted)
 
 def model (exported : String) (fuel : Nat) :
     Option (List Nat × (Nat → List Frame) × Expansion Nat) := do
   let p ← program exported
-  let rows ← walk p fuel 0 p.initial
-  return (List.range rows.length,
-    fun s => (rows[s]?.map AuditRow.frames).getD [],
-    fun s => (rows[s]?.map (fun row => [(row.action, row.result)])).getD [])
+  let result ← explore p fuel ⟨[p.initial], [], []⟩
+  return (List.range result.rows.length,
+    fun s => (result.rows[s]?.map AuditRow.frames).getD [],
+    fun s => (result.rows[s]?.map AuditRow.outcomes).getD [])
 
 def checkOnline (exported : String) (fuel : Nat) (states : List Nat)
     (emitted : Nat → List Frame) (full online : List Edge) (observe : Nat → Nat)

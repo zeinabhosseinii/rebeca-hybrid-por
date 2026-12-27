@@ -385,6 +385,15 @@ public final class HandlerAstAudit {
             var row = new JsonObject();
             row.addProperty("actor", actor.getName());
             row.addProperty("capacity", actor.getQueueSize());
+            row.addProperty("annotations", actor.getAnnotations().size());
+            var references = new JsonArray();
+            for (var field : actor.getKnownRebecs()) {
+                for (var declaration : field.getVariableDeclarators()) {
+                    references.add(node("reference", new JsonPrimitive(declaration.getVariableName()),
+                        new JsonPrimitive(field.getType().getTypeName())));
+                }
+            }
+            row.add("known", references);
             row.add("state", syntaxList(actor.getStatevars()));
             var constructors = new JsonArray();
             for (var constructor : actor.getConstructors()) {
@@ -399,6 +408,7 @@ public final class HandlerAstAudit {
             for (var handler : actor.getMsgsrvs()) {
                 var entry = new JsonObject();
                 entry.addProperty("name", handler.getName());
+                entry.addProperty("annotations", handler.getAnnotations().size());
                 entry.addProperty("id", id++);
                 var parameters = new JsonArray();
                 for (var parameter : handler.getFormalParameters())
@@ -416,6 +426,8 @@ public final class HandlerAstAudit {
             var row = new JsonObject();
             row.addProperty("name", instance.getName());
             row.addProperty("actor", instance.getType().getTypeName());
+            row.addProperty("annotations", instance.getAnnotations().size());
+            row.add("bindingTerms", syntaxList(instance.getBindings()));
             row.addProperty("bindings", instance.getBindings().size());
             row.addProperty("arguments", instance.getArguments().size());
             instances.add(row);

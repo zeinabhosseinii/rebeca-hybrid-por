@@ -5,6 +5,7 @@ import argparse
 from copy import deepcopy
 import json
 import os
+import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -131,11 +132,132 @@ def ready_rows(ids, frames):
 def lean_ready_rows(ready, label):
     def render(entries):
         return ", ".join(
-            f"⟨⟨{label(msg)}, {actor}, {msg}, ({clock}), ({deadline})⟩, {sender}, {payload}⟩"
+            f"⟨⟨{label(actor, msg, sender, clock, deadline, payload)}, {actor}, {msg}, "
+            f"({clock}), ({deadline})⟩, {sender}, {payload}⟩"
             for _slot, actor, msg, sender, clock, deadline, payload in entries
         )
     return "\n".join(f"  | {state} => [{render(entries)}]"
                      for state, entries in ready.items() if entries)
+
+
+def breadth_first_ids(rows):
+    order = ["1_0"]
+    ids = {order[0]: 0}
+    for state in order:
+        for _, _, kind, target in rows[state]:
+            if kind == "advance" and target not in ids:
+                ids[target] = len(order)
+                order.append(target)
+    return ids
+
+
+def multi_online(jar, source, output, ready, edges, label):
+    directory = output / "multi-online"
+    generation = generate(jar, source, directory, "--aria")
+    if generation.returncode or not (directory / "TimedModelChecker.cpp").is_file():
+        raise ValueError(generation.stdout)
+    result = compile_run(directory, ["-DPOR_DIAGNOSTICS", "-DEXPORT_STATE_SPACE"])
+    if result["result"] != "assertion failed":
+        raise ValueError(result)
+    xml = ET.parse(directory / "statespace.xml").getroot()
+    report = ET.parse(directory / "report.xml").getroot()
+    names = {"collector": 0, "source": 1}
+    tags = {(0, "consume"): 1, (1, "start"): 1, (1, "tick"): 2}
+
+    def signature(state):
+        queue = []
+        for actor in state.findall("rebec"):
+            owner = names[actor.attrib["name"]]
+            if list(actor.find("statevariables")):
+                raise ValueError("Multi-actor fixture unexpectedly has persistent state fields")
+            for message in actor.findall("queue/message"):
+                if message.attrib["arrival"] != "0" or message.attrib["deadline"] != "infinity":
+                    raise ValueError("Expected an untimed frame")
+                name, arguments = message.text.split("(", 1)
+                clocks = 0, 2147483647
+                data = [byte for word in re.findall(r"-?\d+", arguments)
+                        for byte in int(word).to_bytes(4, "little", signed=True)]
+                queue.append((owner, tags[owner, name], names[message.attrib["sender"]], *clocks, data))
+        return queue
+
+    def identify(states):
+        identifiers = {}
+        for state in states:
+            if state.attrib["id"] == "assertion failed":
+                continue
+            emitted = signature(state)
+            matches = [ident for ident, frames in ready.items()
+                       if [frame[1:] for frame in frames] == emitted]
+            if len(matches) != 1:
+                raise ValueError(("Online state has no unique audited queue match", state.attrib, matches))
+            identifiers[state.attrib["id"]] = matches[0]
+        return identifiers
+
+    online_ids = identify(xml.findall("state"))
+    counterexample_ids = identify(report.findall("./counter-example-trace/state"))
+    online = []
+    transitions = ([(edge, online_ids) for edge in xml.findall("transition")] +
+                   [(edge, counterexample_ids)
+                    for edge in report.findall("./counter-example-trace/transition")])
+    for transition, identifiers in transitions:
+        event = transition.find("messageserver")
+        actor = names[event.attrib["owner"]]
+        tag = tags[actor, event.attrib["title"].lower()]
+        state = identifiers[transition.attrib["source"]]
+        dest = transition.attrib["destination"]
+        target = "assertion" if dest == "assertion failed" else identifiers[dest]
+        candidates = [label(*frame[1:]) for frame in ready[state]
+                      if frame[1:3] == (actor, tag) and (state, label(*frame[1:]), target) in edges]
+        if len(candidates) != 1:
+            raise ValueError(("Online edge has no unique audited label", state, target, candidates))
+        edge = state, candidates[0], target
+        if edge not in online:
+            online.append(edge)
+    if len(online) != result["transitions"]:
+        raise ValueError(("Incomplete online graph", result, online))
+    diagnostics = (directory / "errors.log").read_text().splitlines()
+    commit, = [line.split() for line in diagnostics if line.startswith("POR_COMMIT ")]
+    _, native_source, actor_name, slots, *targets = commit
+    source_id = online_ids[native_source]
+    actor = names[actor_name]
+    chosen_slots = [int(slot) for slot in slots.split(",") if slot]
+    choices = [label(*frame[1:]) for frame in ready[source_id]
+               if frame[1] == actor and frame[0] in chosen_slots]
+    seen = sorted(online_ids.values())
+    expanded = {state for state, _, _ in online}
+    # Search stops at the first assertion. States discovered but never expanded
+    # are kept separate from the native transcript and completed in Lean.
+    frontier = [state for state in seen if state not in expanded]
+    if not frontier:
+        raise ValueError("Expected an unexpanded first-error frontier")
+    return online, (source_id, choices, [online_ids[target] for target in targets]), seen, frontier
+
+
+def multi_actor_case(jar, output):
+    source = ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca"
+    rows, frames = audit(jar, source, output / "multi-actor-audit")
+    ids = breadth_first_ids(rows)
+    ready = ready_rows(ids, frames)
+    labels = {}
+    edges = []
+    for state, source_id in ids.items():
+        for actor, slot, kind, value in rows[state]:
+            action = 0
+            if actor != -1:
+                raw_frame = frames[state, actor, slot]
+                action = labels.setdefault(raw_frame, len(labels) + 1)
+            edges.append((source_id, action, ids[value] if kind == "advance" else value))
+    busy = next((state for state, entries in ready.items()
+                 if [actor for _, actor, *_ in entries] == [0, 0, 1]), None)
+    if busy is None:
+        raise ValueError("Expected a state with both Collector slots and the Source slot")
+    if not any(target == "assertion" for _, _, target in edges):
+        raise ValueError("Expected the second array argument to expose the assertion")
+    def label(actor, msg, sender, clock, deadline, data):
+        raw = bytes(data).hex() if data else "-"
+        return labels[actor, str(msg), str(sender), str(clock), str(deadline), raw]
+    online, commit, seen, frontier = multi_online(jar, source, output, ready, edges, label)
+    return list(ids.values()), edges, lean_ready_rows(ready, label), busy, online, commit, seen, frontier
 
 
 def array_case(jar, output):
@@ -398,6 +520,8 @@ def export_scalar_batch(jar, output):
     export(output / "IndependentFault.rebeca", "journal-handler-ast.json", "--scalar-batch")
     export(output / "IndependentFault.rebeca", "journal-dispatch-ast.json", "--journal-syntax")
     export(output / "ArraySend.rebeca", "journal-array-ast.json", "--journal-syntax")
+    export(ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca",
+           "journal-multiactor-ast.json", "--journal-syntax")
     export(ROOT / "tests/fixtures/JournalCountedAssertion.rebeca",
            "journal-loop-ast.json", "--journal-syntax")
 
@@ -639,6 +763,7 @@ def main():
         constructor = pool.submit(constructor_case, args.rmc_jar.resolve(), output)
         rollback = pool.submit(rollback_case, args.rmc_jar.resolve(), output)
         counted = pool.submit(counted_loop_case, args.rmc_jar.resolve(), output)
+        multi = pool.submit(multi_actor_case, args.rmc_jar.resolve(), output)
         disjoint_data = disjoint.result()
         full, reduced, (source, action, targets), cover = disjoint_data
         array_states, array_edges, payload, array_frames = array.result()
@@ -646,6 +771,7 @@ def main():
         rollback_data = rollback.result()
         dynamic.result()
         counted_edges, counted_frames = counted.result()
+        multi_states, multi_edges, multi_ready, multi_busy, multi_online_edges, multi_commit, multi_seen, multi_frontier = multi.result()
         rollback_states, rollback_edges, faulted, attempt_cases = rollback_data
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
@@ -654,8 +780,10 @@ def main():
     rendered_targets = ", ".join(f"live {target}" for target in targets)
     commit = f"⟨live {source}, [{action}], [{rendered_targets}]⟩"
     rendered_cover = ", ".join(f"live {vertex}" for vertex in cover)
-    counted_ready = lean_ready_rows(counted_frames, lambda _msg: 1)
-    array_ready = lean_ready_rows(array_frames, lambda msg: msg)
+    counted_ready = lean_ready_rows(counted_frames, lambda *_frame: 1)
+    array_ready = lean_ready_rows(array_frames, lambda _actor, msg, *_frame: msg)
+    multi_source, multi_choices, multi_targets = multi_commit
+    multi_commit_targets = ", ".join(f"live {state}" for state in multi_targets)
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
 import JournalFaultRollback
@@ -832,6 +960,50 @@ example : checkArrayExport arrayExport arrayReady emittedArray
 example : AriaJournalJavaArraySend.checkOnline arrayExport 2 emittedArrayStates arrayReady
     emittedArray emittedArray observe ([0, 1, 2].map live ++ [fault .deadlock]) [] =
     false := by native_decide
+
+def multiArrayExport := include_str "journal-multiactor-ast.json"
+def multiStates : List Nat := {multi_states}
+def multiEdges : List Edge := {lean_edges(multi_edges)}
+def multiReady : Nat → List AriaJournalReadyFrames.Frame
+{multi_ready}
+  | _ => []
+
+def checkMulti (frames : Nat → List AriaJournalReadyFrames.Frame)
+    (edges : List Edge) (commits : List Row := []) :=
+  AriaJournalJavaArraySend.checkOnline multiArrayExport 32 multiStates frames multiEdges edges
+    observe (multiStates.map live ++ [fault .deadlock, fault .assertion]) commits
+
+theorem nativeMultiArraySend : checkMulti multiReady multiEdges = true := by native_decide
+
+def multiArrayFaultsAndDecisions :=
+  AriaJournalJavaArraySend.checked_array_send_faults nativeMultiArraySend
+
+def multiOnlineEdges : List Edge := {lean_edges(multi_online_edges)}
+def multiOnlineCommit : Row := ⟨live {multi_source}, {multi_choices}, [{multi_commit_targets}]⟩
+
+def checkMultiReduced (edges : List Edge) :=
+  AriaJournalJavaArraySend.checkOnline multiArrayExport 32 multiStates multiReady multiEdges
+    edges observe ({multi_seen}.map live ++ [fault .assertion]) [multiOnlineCommit]
+
+example : checkMultiReduced multiOnlineEdges = false := by native_decide
+
+def multiCompletedEdges := multiOnlineEdges ++
+  multiEdges.filter (fun edge => edge.1 ∈ ({multi_frontier} : List Nat).map live)
+
+theorem nativeMultiReduced : checkMultiReduced multiCompletedEdges = true := by native_decide
+
+def multiOnlineFaultsAndDecisions :=
+  AriaJournalJavaArraySend.checked_array_send_faults nativeMultiReduced
+
+example : checkMulti (fun state => if state = {multi_busy} then (multiReady state).dropLast
+    else multiReady state) multiEdges = false := by native_decide
+
+example : checkMulti (fun state => if state = {multi_busy} then (multiReady state).drop 1
+    else multiReady state) multiEdges = false := by native_decide
+
+example : checkMulti multiReady multiEdges.tail = false := by native_decide
+
+example : checkMulti multiReady multiEdges [⟨live 0, [2], [live 0]⟩] = false := by native_decide
 
 open AriaJournalOrderedEvaluation
 
