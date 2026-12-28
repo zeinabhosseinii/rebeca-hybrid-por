@@ -1176,6 +1176,19 @@ example : AriaJournalJavaArraySend.checkActorBindings
     (include_str "journal-priority-constructor-ast.json") priorityNativeBindings = true :=
   by native_decide
 
+-- This model passes real Java admission and native execution above. Its
+-- typed bindings are auditable, but the execution interpreter is nullary.
+theorem constructorArgsExecutionUnsupported :
+    AriaJournalJavaArraySend.executionSupported
+      (include_str "journal-priority-constructor-ast.json") = false := by native_decide
+
+example (fuel states emitted full online observe seen rows) :
+    AriaJournalJavaArraySend.checkNativeRun
+      (include_str "journal-priority-constructor-ast.json") priorityNativeBindings
+      fuel states emitted full online observe seen rows = false :=
+  AriaJournalJavaArraySend.unsupported_execution_rejects_native_run
+    constructorArgsExecutionUnsupported
+
 def checkPriorityRun (bindings : List (List Nat)) (edges : List Edge) :=
   AriaJournalJavaArraySend.checkNativeRun priorityArrayExport bindings 32 priorityStates
     priorityReady priorityEdges edges observe (priorityStates.map live ++ [fault .assertion]) []

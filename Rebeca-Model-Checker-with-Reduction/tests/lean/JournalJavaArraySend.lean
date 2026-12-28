@@ -1119,6 +1119,18 @@ def checkNativeRun (exported : String) (bindings : List (List Nat)) (fuel : Nat)
   checkActorBindings exported bindings &&
     checkOnline exported fuel states emitted full online observe seen rows
 
+/-- The execution interpreter must be able to construct an initial world
+    before any native transcript for this export can be certified. -/
+def executionSupported (exported : String) : Bool :=
+  (program exported).isSome
+
+theorem unsupported_execution_rejects_native_run
+    (unsupported : executionSupported exported = false) :
+    checkNativeRun exported bindings fuel states emitted full online observe seen rows = false := by
+  cases parsed : program exported with
+  | none => simp [checkNativeRun, checkOnline, model, parsed]
+  | some _ => simp [executionSupported, parsed] at unsupported
+
 theorem checked_native_run_preserves_faults
     (accepted : checkNativeRun exported bindings fuel states emitted
       full online observe seen rows = true) :
