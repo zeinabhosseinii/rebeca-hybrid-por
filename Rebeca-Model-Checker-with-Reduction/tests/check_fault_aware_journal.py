@@ -529,7 +529,9 @@ def export_scalar_batch(jar, output):
     prioritized = output / "PriorityArraySend.rebeca"
     prioritized.write_text(original.read_text().replace(
         "    msgsrv tick()", "    @globalPriority(1)\n    msgsrv tick()").replace(
-        "assertion(!(sample[0] == 9));", "if (sample[0] == 9) { assertion(false); }"))
+        "assertion(!(sample[0] == 9));",
+        "if (sample[0] == 9) { assertion(false); } else { "
+        "int index = sample[0]; assertion(sample[0] == 7 || sample[index] == 0); }"))
     priority_rows, priority_frames = audit(jar, prioritized, output / "priority-array-audit")
     first = [frame[1] for (state, _, _), frame in priority_frames.items() if state == "1_0"]
     if first != ["2"] or not any(kind == "fault" and target == "assertion"

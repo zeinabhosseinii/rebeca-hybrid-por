@@ -143,18 +143,37 @@ private def variableRef (node : Json) : Option (Variable × List Json) := do
       items suffix != some [.str "absent"] then none
   else return (⟨scope, name⟩, ← items indexes)
 
+private def equalValue (left right : Value) : Eval Bool :=
+  match left, right with
+  | .word a, .word b => .ok (a == b)
+  | .flag a, .flag b => .ok (a == b)
+  | _, _ => .error none
+
+private def numericBinary (op : String) (l r : Int32) : Eval Value :=
+  match op with
+  | "+" => (arithmetic .add l r).map .word
+  | "-" => (arithmetic .subtract l r).map .word
+  | "*" => (arithmetic .multiply l r).map .word
+  | "/" => (arithmetic .divide l r).map .word
+  | "%" => (arithmetic .remainder l r).map .word
+  | "<" => .ok (.flag (decide (l < r)))
+  | "<=" => .ok (.flag (decide (l ≤ r)))
+  | ">" => .ok (.flag (decide (r < l)))
+  | ">=" => .ok (.flag (decide (r ≤ l)))
+  | _ => .error none
+
 private def calcBinary (op : String) (left right : Expr) : Expr := fun vars => do
   let a ← left vars
   if op == "&&" then
     if ← flag a then return .flag (← right vars >>= flag) else return .flag false
+  else if op == "||" then
+    if ← flag a then return .flag true else return .flag (← right vars >>= flag)
   else
-    let l ← word a
-    let r ← right vars >>= word
-    match op with
-    | "==" => return .flag (l == r)
-    | "+" => return .word (← arithmetic .add l r)
-    | "-" => return .word (← arithmetic .subtract l r)
-    | _ => .error none
+    let b ← right vars
+    if op == "==" || op == "!=" then
+      let same ← equalValue a b
+      return .flag (if op == "==" then same else !same)
+    else numericBinary op (← word a) (← word b)
 
 private def expr : Nat → Json → Option Expr
   | 0, _ => none
@@ -164,7 +183,7 @@ private def expr : Nat → Json → Option Expr
       let v ← literal typeNode text
       return fun _ => .ok v
     | [.str "binary", .str op, left, right] =>
-      if ["&&", "==", "+", "-"].contains op then
+      if ["&&", "||", "==", "!=", "+", "-", "*", "/", "%", "<", "<=", ">", ">="].contains op then
         return calcBinary op (← expr fuel left) (← expr fuel right)
       else none
     | [.str "unary", .str op, value] =>
@@ -172,6 +191,7 @@ private def expr : Nat → Json → Option Expr
       if op == "!" then return fun vars => (child vars >>= flag).map (fun b => .flag (!b))
       else if op == "-" then
         return fun vars => (child vars >>= word >>= arithmetic .subtract 0).map .word
+      else if op == "+" then return fun vars => (child vars >>= word).map .word
       else none
     | _ =>
       let (key, indexes) ← variableRef node

@@ -2002,3 +2002,9 @@ updates to existing storage and queues. The native unequal-priority
 array fixture uses a conditional to reach the assertion for one payload
 and complete normally for the other. Boundaries of the executable
 interpreter, including unsupported syntax, still apply.
+
+The array-handler reference evaluates logical conjunction and disjunction
+with short-circuit semantics and models checked integer arithmetic and
+scalar comparisons. The unequal-priority fixture now places an invalid
+array index on the right of a true disjunction. The audited normal edge
+for payload 7 verifies it is skipped; payload 9 still reaches assertion.
