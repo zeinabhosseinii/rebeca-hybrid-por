@@ -466,9 +466,8 @@ private structure Context where
 
 private def packedArgs : List Value → Option (List Int)
   | [] => some []
-  | [.word value] => some [value.toInt]
   | [.array values] => values.mapM fun v => (word v.value).toOption.map Int32.toInt
-  | _ => none
+  | values => values.mapM fun v => (word v).toOption.map Int32.toInt
 
 private def payload (width : Nat) (args : List Value) : Option (List Nat) :=
   (packedArgs args).map (fun words => AriaScalarSnapshot.wordBytes (AriaScalarSnapshot.payload width words))
@@ -643,7 +642,9 @@ private def handlerParameters (node : Json) : Option (List Parameter) := do
   match ← items (← field node "parameters") with
   | [] => some []
   | [arg] => (handlerParameter arg).map (fun parameter => [parameter])
-  | _ => none
+  | args => args.mapM fun arg => do
+    let (name, .scalar .word) ← handlerParameter arg | none
+    return (name, .scalar .word)
 
 private def priority (node : Json) (globalAllowed : Bool) : Option (Int × Bool) := do
   match ← items (← field node "priorities") with
@@ -669,9 +670,8 @@ private def handlerRow (fuel : Nat) (node : Json) : Option HandlerRow := do
 
 private def width (row : HandlerRow) : Nat :=
   match row.target.2.2 with
-  | [(_, .scalar .word)] => 4
   | [(_, .array .word count)] => 4 * count
-  | _ => 0
+  | params => 4 * params.length
 
 private def constructorBody (fuel : Nat) (cls : Json) : Option (List Parameter × Command) := do
   let [row] ← items (← field cls "constructors") | none

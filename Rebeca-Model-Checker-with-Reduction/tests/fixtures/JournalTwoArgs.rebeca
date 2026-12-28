@@ -1,0 +1,7 @@
+reactiveclass Probe(2) {
+  Probe() { self.run(7, 9); }
+  msgsrv run(int a, int b) {
+    assertion(a == 7 && (b == 9 || a == b));
+  }
+}
+main { Probe probe():(); }

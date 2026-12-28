@@ -599,6 +599,15 @@ def export_scalar_batch(jar, output):
     if first != ["2"] or not any(kind == "fault" and target == "assertion"
                                  for row in priority_rows.values() for _, _, kind, target in row):
         raise ValueError("Expected priority-selected tick followed by a reachable assertion")
+    two_args = ROOT / "tests/fixtures/JournalTwoArgs.rebeca"
+    two_output = output / "two-args-audit"
+    two_rows, two_frames = audit(jar, two_args, two_output, actor_bindings=True)
+    if read_actor_bindings(two_output) != [[0]] or two_rows != {
+            "1_0": [(0, 0, "advance", "2_0")], "2_0": [(-1, -1, "fault", "deadlock")]}:
+        raise ValueError("Unexpected two-argument execution")
+    if two_frames != {("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "0700000009000000")}:
+        raise ValueError("Unexpected two-argument payload")
+    export(two_args, "JournalTwoArgs.json", "--journal-syntax")
     export(prioritized, "journal-priority-array-ast.json", "--journal-syntax")
     with_args = output / "PriorityArrayConstructorArgs.rebeca"
     with_args.write_text(prioritized.read_text().replace("Source() {", "Source(boolean init) { assertion(init);")
@@ -1198,6 +1207,18 @@ def checkPriorityRun (bindings : List (List Nat)) (edges : List Edge) :=
 
 theorem nativePriorityRun : checkPriorityRun priorityNativeBindings priorityEdges = true :=
   by native_decide
+
+def twoArgEdges : List Edge := [(live 0, 1, live 1), (live 1, 0, fault .deadlock)]
+def twoArgReady : Nat → List AriaJournalReadyFrames.Frame
+  | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, [7, 0, 0, 0, 9, 0, 0, 0]⟩]
+  | _ => []
+
+theorem twoArgRun :
+    AriaJournalJavaArraySend.checkNativeRun (include_str "JournalTwoArgs.json") [[0]]
+      4 [0, 1] twoArgReady twoArgEdges twoArgEdges observe
+      [live 0, live 1, fault .deadlock] [] = true := by native_decide
+
+def twoArgFaults := AriaJournalJavaArraySend.checked_native_run_preserves_faults twoArgRun
 
 def nativeTickCpp := include_str "PrioritySourceActor.cpp"
 
