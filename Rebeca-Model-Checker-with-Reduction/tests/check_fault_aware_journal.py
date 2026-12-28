@@ -554,9 +554,20 @@ def export_scalar_batch(jar, output):
                       analyzer.index(f"referenceToRebecs->push_back(_ref_{name});")))
     if order != sorted(order):
         raise ValueError("Expected actors to be allocated and appended in ID order")
-    for slot, name in enumerate(("collector", "collector", "other"), start=1):
-        if f"_ref_source->known[{slot}] = _ref_{name}->myID;" not in analyzer:
-            raise ValueError(f"Incorrect reference binding in generated Source slot {slot}")
+    actor_ids = {name: index for index, (_, name) in enumerate(actors)}
+    slots = {name: {} for name in actor_ids}
+    for owner, slot, target in re.findall(
+            r"_ref_(\w+)->known\[(\d+)\] = _ref_(\w+)->myID;", analyzer):
+        index = int(slot)
+        if index in slots[owner]:
+            raise ValueError(f"Duplicate assignment to {owner}.known[{index}]")
+        slots[owner][index] = actor_ids[target]
+    native_bindings = []
+    for name in actor_ids:
+        row = slots[name]
+        if not row or sorted(row) != list(range(len(row))):
+            raise ValueError(f"Missing generated reference slots for {name}")
+        native_bindings.append([row[index] for index in range(len(row))])
     first = [frame[1] for (state, _, _), frame in priority_frames.items() if state == "1_0"]
     if first != ["2"] or not any(kind == "fault" and target == "assertion"
                                  for row in priority_rows.values() for _, _, kind, target in row):
@@ -583,7 +594,7 @@ def export_scalar_batch(jar, output):
         "    Source source", "    @priority(1)\n    Source source"))
     local_rows, local_frames = audit(jar, local, output / "local-priority-array-audit")
     export(local, "journal-local-priority-array-ast.json", "--journal-syntax")
-    return (priority_trace(priority_rows, priority_frames), priority_trace(local_rows, local_frames))
+    return priority_trace(priority_rows, priority_frames), priority_trace(local_rows, local_frames), native_bindings
 
 
 def priority_trace(priority_rows, priority_frames):
@@ -916,7 +927,7 @@ def main():
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
         emit_dispatch_proof(output)
-    priority_data, local_priority_data = export_scalar_batch(args.rmc_jar.resolve(), output)
+    priority_data, local_priority_data, priority_bindings = export_scalar_batch(args.rmc_jar.resolve(), output)
     priority_states, priority_edges, priority_ready = priority_data
     local_states, local_edges, local_ready = local_priority_data
     rendered_targets = ", ".join(f"live {target}" for target in targets)
@@ -1117,8 +1128,18 @@ def checkPriorityTrace (exported : String) (frames : Nat → List AriaJournalRea
 theorem nativePriorityArraySend :
     checkPriorityTrace priorityArrayExport priorityReady priorityEdges = true := by native_decide
 
+def priorityNativeBindings : List (List Nat) := {priority_bindings}
+
+theorem nativePriorityBindings :
+    AriaJournalJavaArraySend.checkActorBindings priorityArrayExport priorityNativeBindings = true :=
+  by native_decide
+
+example : AriaJournalJavaArraySend.checkActorBindings priorityArrayExport
+    (priorityNativeBindings.set 2 [2, 0, 1, 0]) = false := by native_decide
+
 def priorityFaultsAndDecisions :=
-  AriaJournalJavaArraySend.checked_array_send_faults nativePriorityArraySend
+  And.intro (AriaJournalJavaArraySend.checked_actor_bindings nativePriorityBindings)
+    (AriaJournalJavaArraySend.checked_array_send_faults nativePriorityArraySend)
 
 example : checkPriorityTrace priorityArrayExport
     (fun s => if s = 0 then [] else priorityReady s) priorityEdges = false := by native_decide

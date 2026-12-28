@@ -784,6 +784,24 @@ private def program (text : String) : Option Program := do
     let actors ← rows.mapM (instantiate classes rows.zipIdx)
     return ⟨actors, ← initializeWorld actors, classes.any (fun cls => cls.handlers.any HandlerRow.globalPriority)⟩
 
+/-- Each row contains the self slot followed by the known-rebec slots
+    in declaration order. The integers denote positions in the actor vector. -/
+def checkActorBindings (exported : String) (nativeRows : List (List Nat)) : Bool :=
+  match program exported with
+  | none => false
+  | some p =>
+    nativeRows == p.actors.zipIdx.map (fun (actor, id) => id :: actor.known.map Prod.snd)
+
+theorem checked_actor_bindings {exported : String} {nativeRows : List (List Nat)}
+    (accepted : checkActorBindings exported nativeRows = true) :
+    ∃ p, program exported = some p ∧
+      nativeRows = p.actors.zipIdx.map (fun (actor, id) => id :: actor.known.map Prod.snd) := by
+  unfold checkActorBindings at accepted
+  split at accepted
+  · contradiction
+  · rename_i p run
+    exact ⟨p, run, beq_iff_eq.mp accepted⟩
+
 private structure AuditRow where
   frames : List Frame
   outcomes : List (Nat × Outcome Nat)
