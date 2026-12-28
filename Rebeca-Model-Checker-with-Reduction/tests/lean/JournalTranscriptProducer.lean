@@ -96,6 +96,33 @@ def completeFrontier (full recordedEdges : List Edge) (rows : List Row)
     some (recordedEdges ++ full.filter (fun edge => decide (edge.1 ∈ frontier)))
   else none
 
+/-- The append cannot change any outgoing row carrying a recorded decision. -/
+theorem completed_frontier_keeps_commit_edges
+    (completed : completeFrontier full recordedEdges rows frontier = some online)
+    (member : row ∈ rows) :
+    online.filter (fun edge => edge.1 == row.source) =
+      recordedEdges.filter (fun edge => edge.1 == row.source) := by
+  unfold completeFrontier at completed
+  split at completed
+  · rename_i eligible
+    cases completed
+    have outside : row.source ∉ frontier := by
+      intro inside
+      have rule := List.all_eq_true.mp eligible row.source inside
+      have existsRow : rows.any (fun item => item.source == row.source) = true :=
+        List.any_eq_true.mpr ⟨row, member, by simp⟩
+      simp [existsRow] at rule
+    rw [List.filter_append]
+    have empty : (full.filter (fun edge => decide (edge.1 ∈ frontier))).filter
+        (fun edge => edge.1 == row.source) = [] := by
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      intro edge added
+      have inner := List.mem_filter.mp (List.mem_filter.mp added).1
+      have source := beq_iff_eq.mp (List.mem_filter.mp added).2
+      exact outside (source ▸ of_decide_eq_true inner.2)
+    simp [empty]
+  · contradiction
+
 theorem completed_frontier_preserves_recordedEdges_and_faults
     (completed : completeFrontier full recordedEdges rows frontier = some online)
     (checked : checkOnline initial states reference full online observe seen rows = true) :
@@ -104,8 +131,12 @@ theorem completed_frontier_preserves_recordedEdges_and_faults
       AriaCond.Path (AriaPorSafety.Erase (graph reference)) (.live initial) (.observed reason) ↔
       AriaCond.Path (AriaPorSafety.Erase (step online)) (live initial) (fault reason)) ∧
     (∀ row ∈ rows,
+      online.filter (fun edge => edge.1 == row.source) =
+        recordedEdges.filter (fun edge => edge.1 == row.source) ∧
       CommitValid full online observe (proposal states full online seen rows).rank row) := by
-  refine ⟨?_, checked_online_faults_and_commits checked⟩
+  have audit := checked_online_faults_and_commits checked
+  refine ⟨?_, audit.1, fun row member =>
+    ⟨completed_frontier_keeps_commit_edges completed member, audit.2 row member⟩⟩
   unfold completeFrontier at completed
   split at completed
   · cases completed

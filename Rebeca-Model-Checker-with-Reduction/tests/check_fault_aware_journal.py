@@ -1001,6 +1001,11 @@ theorem multiCompleted : completeMulti multiFrontier = some multiCompletedEdges 
 example : completeMulti (live {multi_source} :: multiFrontier) = none := by native_decide
 example : completeMulti (live 0 :: multiFrontier) = none := by native_decide
 
+example :
+    multiCompletedEdges.filter (fun edge => edge.1 == multiOnlineCommit.source) =
+      multiOnlineEdges.filter (fun edge => edge.1 == multiOnlineCommit.source) :=
+  AriaJournalTranscriptProducer.completed_frontier_keeps_commit_edges multiCompleted (by simp)
+
 theorem nativeMultiReduced : checkMultiReduced multiCompletedEdges = true := by native_decide
 
 def multiOnlineFaultsAndDecisions :=
