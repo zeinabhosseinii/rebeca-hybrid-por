@@ -564,6 +564,7 @@ def export_scalar_batch(jar, output):
     export(output / "IndependentFault.rebeca", "journal-handler-ast.json", "--scalar-batch")
     export(output / "IndependentFault.rebeca", "journal-dispatch-ast.json", "--journal-syntax")
     export(output / "ArraySend.rebeca", "journal-array-ast.json", "--journal-syntax")
+    export(output / "ConstructorOverflow.rebeca", "journal-constructor-fault-ast.json", "--journal-syntax")
     export(ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca",
            "journal-multiactor-ast.json", "--journal-syntax")
     export(output / "PriorityArrayReduction.rebeca",
@@ -1234,6 +1235,15 @@ open AriaJournalOrderedEvaluation
 
 def emittedInitial : List Edge := {lean_edges(initial_edges)}
 def emittedInitialStates : List Nat := {initial_states}
+theorem initialNativeRun :
+    AriaJournalJavaArraySend.checkNativeRun
+      (include_str "journal-constructor-fault-ast.json") [[0]]
+      0 emittedInitialStates (fun _ => []) emittedInitial emittedInitial observe
+      [live 0, fault .numericOverflow] [] = true := by native_decide
+
+def initialNativeFaults :=
+  AriaJournalJavaArraySend.checked_native_run_preserves_faults initialNativeRun
+
 def constructorArgs : List (Eval (Sum Int32 Bool)) :=
   [((AriaJournalScalarGuards.native.binary .add 2147483647 1).map Sum.inl),
     .ok (.inr (decide (5 > 1)))]

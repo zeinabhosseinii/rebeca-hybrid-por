@@ -628,7 +628,7 @@ private structure InstanceProgram where
 
 private structure Program where
   actors : List InstanceProgram
-  initial : List ActorState
+  initial : Eval (List ActorState)
   globalPriority : Bool
 
 private def handlerParameter (arg : Json) : Option Parameter := do
@@ -893,10 +893,10 @@ private def initializeActor (fuel : Nat) (layouts : List MailboxLayout) (world :
   let initial ← actor.actorClass.construct c { prepared with vars := parameters ++ prepared.vars }
   saveActorFields id initial
 
-private def initializeWorld (fuel : Nat) (actors : List InstanceProgram) : Option (List ActorState) := do
+private def initializeWorld (fuel : Nat) (actors : List InstanceProgram) : Eval (List ActorState) := do
   let empty : List ActorState := actors.map (fun _ => ⟨[], []⟩)
   let layouts := layoutFor actors
-  (actors.zipIdx.foldlM (fun world (actor, id) => initializeActor fuel layouts world actor id) empty).toOption
+  actors.zipIdx.foldlM (fun world (actor, id) => initializeActor fuel layouts world actor id) empty
 
 /-- The interpreter schedules untimed messages and rejects worklist exhaustion. -/
 private def program (text : String) : Option Program := do
@@ -906,7 +906,7 @@ private def program (text : String) : Option Program := do
   if rows.isEmpty || !distinctNames (rows.map InstanceRow.name) ||
       !distinctNames (classes.map ClassProgram.name) then none else
     let actors ← rows.mapM (instantiate classes rows.zipIdx)
-    return ⟨actors, ← initializeWorld text.length actors, classes.any (fun cls => cls.handlers.any HandlerRow.globalPriority)⟩
+    return ⟨actors, initializeWorld text.length actors, classes.any (fun cls => cls.handlers.any HandlerRow.globalPriority)⟩
 
 /-- Execute the template's name-based binding loop on serialized main instances. -/
 def generatedActorBindings (exported : String) : Option (List (List Nat)) := do
@@ -1073,10 +1073,15 @@ private theorem exploration_rows_cover_worlds (fuel : Nat)
 def model (exported : String) (fuel : Nat) :
     Option (List Nat × (Nat → List Frame) × Expansion Nat) := do
   let p ← program exported
-  let result ← explore p fuel ⟨[p.initial], [], []⟩
-  return (List.range result.rows.length,
-    fun s => (result.rows[s]?.map AuditRow.frames).getD [],
-    fun s => (result.rows[s]?.map AuditRow.outcomes).getD [])
+  match p.initial with
+  | .error none => none
+  | .error (some reason) =>
+    return ([0], fun _ => [], fun s => if s == 0 then [(0, .fault reason)] else [])
+  | .ok initial =>
+    let result ← explore p fuel ⟨[initial], [], []⟩
+    return (List.range result.rows.length,
+      fun s => (result.rows[s]?.map AuditRow.frames).getD [],
+      fun s => (result.rows[s]?.map AuditRow.outcomes).getD [])
 
 def checkOnline (exported : String) (fuel : Nat) (states : List Nat)
     (emitted : Nat → List Frame) (full online : List Edge) (observe : Nat → Nat)
