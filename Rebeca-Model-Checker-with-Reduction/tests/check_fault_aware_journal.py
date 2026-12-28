@@ -546,6 +546,17 @@ def export_scalar_batch(jar, output):
     cpp = (output / "priority-array-audit" / "CollectorActor.cpp").read_text()
     if any(token not in cpp for token in ("||(", "==0)&&(", "(263)", "(65543)", "ariaJournalNarrow<")):
         raise ValueError("Expected short-circuit operators and integral casts in generated Collector C++")
+    analyzer = (output / "priority-array-audit" / "AbstractTimedRebecaAnalyzer.cpp").read_text()
+    actors = (("Collector", "collector"), ("Collector", "other"), ("Source", "source"))
+    order = []
+    for actor_type, name in actors:
+        order.extend((analyzer.index(f"_ref_{name} = new {actor_type}Actor(maxRebecID++"),
+                      analyzer.index(f"referenceToRebecs->push_back(_ref_{name});")))
+    if order != sorted(order):
+        raise ValueError("Expected actors to be allocated and appended in ID order")
+    for slot, name in enumerate(("collector", "collector", "other"), start=1):
+        if f"_ref_source->known[{slot}] = _ref_{name}->myID;" not in analyzer:
+            raise ValueError(f"Incorrect reference binding in generated Source slot {slot}")
     first = [frame[1] for (state, _, _), frame in priority_frames.items() if state == "1_0"]
     if first != ["2"] or not any(kind == "fault" and target == "assertion"
                                  for row in priority_rows.values() for _, _, kind, target in row):

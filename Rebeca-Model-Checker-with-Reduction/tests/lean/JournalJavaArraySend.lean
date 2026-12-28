@@ -158,6 +158,55 @@ theorem actor_comparisons_exact (address : Nat → Nat)
     exact ⟨distinct, congrArg address⟩
   exact ⟨same, congrArg Bool.not same⟩
 
+/-- The allocated objects in vector order. Each allocation adds an address
+    disjoint from the other live objects. -/
+inductive FreshActorTable : List Nat → Prop where
+  | empty : FreshActorTable []
+  | cons {address tail} :
+      address ∉ tail → FreshActorTable tail → FreshActorTable (address :: tail)
+
+theorem FreshActorTable.lookup_injective {table : List Nat} (fresh : FreshActorTable table)
+    {a b address : Nat} (left : table[a]? = some address) (right : table[b]? = some address) :
+    a = b := by
+  induction fresh generalizing a b with
+  | empty => simp at left
+  | @cons head tail absent _ ih =>
+    cases a <;> cases b
+    · rfl
+    · simp at left right
+      subst address
+      exact False.elim (absent (List.mem_of_getElem? right))
+    · simp at left right
+      subst address
+      exact False.elim (absent (List.mem_of_getElem? left))
+    · exact congrArg Nat.succ (ih (by simpa using left) (by simpa using right))
+
+/-- The uint32_t counter selects the original vector slot for every index
+    representable by the size of the Java main-instance list. -/
+theorem actor_id_slot (count id : Nat) (javaBound : count ≤ 2147483647)
+    (inRange : id < count) : (UInt32.ofNat id).toNat = id := by
+  apply UInt32.toNat_ofNat_of_lt'
+  change id < 4294967296
+  omega
+
+theorem allocated_actor_comparisons {table : List Nat} (fresh : FreshActorTable table)
+    (javaBound : table.length ≤ 2147483647) {a b left right : Nat}
+    (aIn : a < table.length) (bIn : b < table.length)
+    (aLookup : table[(UInt32.ofNat a).toNat]? = some left)
+    (bLookup : table[(UInt32.ofNat b).toNat]? = some right) :
+    (left == right) = (a == b) ∧ Bool.not (left == right) = Bool.not (a == b) := by
+  rw [actor_id_slot _ _ javaBound aIn] at aLookup
+  rw [actor_id_slot _ _ javaBound bIn] at bLookup
+  have same : (left == right) = (a == b) := by
+    apply Bool.eq_iff_iff.mpr
+    simp only [beq_iff_eq]
+    constructor
+    · rintro rfl
+      exact fresh.lookup_injective aLookup bLookup
+    · rintro rfl
+      exact Option.some.inj (aLookup.symm.trans bLookup)
+  exact ⟨same, congrArg Bool.not same⟩
+
 private def equalValue (left right : Value) : Eval Bool :=
   match left, right with
   | .actor a, .actor b => .ok (a == b)
@@ -281,6 +330,23 @@ theorem LogicalTree.cpp_exact (tree : LogicalTree Operand)
     · intro same
       exact .node isAnd left right _ _ out ((leftIH _).mpr rfl) ((rightIH _).mpr rfl)
         ((cpp_logical_exact _ _ _ _).mpr same)
+
+/-- Close the operand-refinement premise for arbitrary trees of actor
+    equality or inequality, using the checked representation of each slot. -/
+theorem actor_table_logical_exact {table : List Nat} (fresh : FreshActorTable table)
+    (javaBound : table.length ≤ 2147483647)
+    (address : Fin table.length → Nat)
+    (lookup : ∀ id, table[(UInt32.ofNat id.val).toNat]? = some (address id))
+    (tree : LogicalTree (Bool × Fin table.length × Fin table.length))
+    (out : Except Failure Bool) :
+    tree.CppEval (fun (negate, a, b) =>
+      .ok (if negate then Bool.not (address a == address b) else address a == address b)) out ↔
+    tree.eval (fun (negate, a, b) =>
+      .ok (if negate then Bool.not (a.val == b.val) else a.val == b.val)) = out := by
+  apply LogicalTree.cpp_exact
+  rintro ⟨negate, a, b⟩
+  have cmp := allocated_actor_comparisons fresh javaBound a.isLt b.isLt (lookup a) (lookup b)
+  simp only [cmp.1]
 
 theorem cpp_logical_handler_result (isAnd : Bool) (left right : Expr) (vars : Store)
     (lhs : Except Failure Bool) (rhs : Unit → Except Failure Bool) (out : Except Failure Bool)
