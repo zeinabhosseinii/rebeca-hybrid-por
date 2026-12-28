@@ -593,6 +593,7 @@ def export_scalar_batch(jar, output):
     cpp = (output / "priority-array-audit" / "CollectorActor.cpp").read_text()
     if any(token not in cpp for token in ("||(", "==0)&&(", "(263)", "(65543)", "ariaJournalNarrow<")):
         raise ValueError("Expected short-circuit operators and integral casts in generated Collector C++")
+    (output / "PrioritySourceActor.cpp").write_text((priority_output / "SourceActor.cpp").read_text())
     native_bindings = read_actor_bindings(priority_output)
     first = [frame[1] for (state, _, _), frame in priority_frames.items() if state == "1_0"]
     if first != ["2"] or not any(kind == "fault" and target == "assertion"
@@ -978,6 +979,7 @@ import JournalAttemptRows
 import JournalBatchAudit
 import JournalJavaCountedBody
 import JournalJavaArraySend
+import JournalNativeGuardText
 
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -1197,8 +1199,26 @@ def checkPriorityRun (bindings : List (List Nat)) (edges : List Edge) :=
 theorem nativePriorityRun : checkPriorityRun priorityNativeBindings priorityEdges = true :=
   by native_decide
 
+def nativeTickCpp := include_str "PrioritySourceActor.cpp"
+
+def tickGuard : AriaJournalJavaArraySend.LogicalTree Nat :=
+  .node true (.leaf 7) (.node false (.leaf 7) (.leaf 9))
+
+theorem exportedTickGuard :
+    AriaJournalNativeGuardText.checkExportedGuard priorityArrayExport "Source" "tick" "n" tickGuard =
+      true := by native_decide
+
+theorem nativeTickGuardChecked :
+    AriaJournalNativeGuardText.checkNativeGuard nativeTickCpp "Source" "tick" "n" tickGuard = true :=
+  by native_decide
+
+example : AriaJournalNativeGuardText.checkNativeGuard nativeTickCpp "Source" "tick" "n"
+    (.node false (.leaf 7) (.node false (.leaf 7) (.leaf 9))) = false := by native_decide
+
 def priorityFaultsAndDecisions :=
-  AriaJournalJavaArraySend.checked_native_run_preserves_faults nativePriorityRun
+  And.intro exportedTickGuard
+    (And.intro (AriaJournalNativeGuardText.checked_native_guard nativeTickGuardChecked)
+      (AriaJournalJavaArraySend.checked_native_run_preserves_faults nativePriorityRun))
 
 example : checkPriorityRun (priorityNativeBindings.set 2 [2, 0, 1, 0]) priorityEdges = false :=
   by native_decide
