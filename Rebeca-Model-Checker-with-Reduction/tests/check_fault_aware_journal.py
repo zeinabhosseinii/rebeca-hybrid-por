@@ -1176,10 +1176,21 @@ example : AriaJournalJavaArraySend.checkActorBindings
     (include_str "journal-priority-constructor-ast.json") priorityNativeBindings = true :=
   by native_decide
 
+def checkPriorityRun (bindings : List (List Nat)) (edges : List Edge) :=
+  AriaJournalJavaArraySend.checkNativeRun priorityArrayExport bindings 32 priorityStates
+    priorityReady priorityEdges edges observe (priorityStates.map live ++ [fault .assertion]) []
+
+theorem nativePriorityRun : checkPriorityRun priorityNativeBindings priorityEdges = true :=
+  by native_decide
+
 def priorityFaultsAndDecisions :=
-  And.intro nativePriorityGeneratedBindings
-    (And.intro (AriaJournalJavaArraySend.checked_actor_bindings nativePriorityBindings)
-      (AriaJournalJavaArraySend.checked_array_send_faults nativePriorityArraySend))
+  AriaJournalJavaArraySend.checked_native_run_preserves_faults nativePriorityRun
+
+example : checkPriorityRun (priorityNativeBindings.set 2 [2, 0, 1, 0]) priorityEdges = false :=
+  by native_decide
+
+example : checkPriorityRun priorityNativeBindings priorityEdges.dropLast = false :=
+  by native_decide
 
 example : checkPriorityTrace priorityArrayExport
     (fun s => if s = 0 then [] else priorityReady s) priorityEdges = false := by native_decide

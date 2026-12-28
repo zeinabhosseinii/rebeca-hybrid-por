@@ -1111,6 +1111,30 @@ theorem checked_array_send_faults
       fun _ member i => checked_occurrence_exact accepted.1.2 member i,
       AriaJournalTranscriptProducer.checked_online_faults_and_commits accepted.2⟩
 
+/-- The runtime binding table and transition trace must both agree with
+    the same exported program to certify its fault observations. -/
+def checkNativeRun (exported : String) (bindings : List (List Nat)) (fuel : Nat)
+    (states : List Nat) (emitted : Nat → List Frame) (full online : List Edge)
+    (observe : Nat → Nat) (seen : List Nat) (rows : List Row) : Bool :=
+  checkActorBindings exported bindings &&
+    checkOnline exported fuel states emitted full online observe seen rows
+
+theorem checked_native_run_preserves_faults
+    (accepted : checkNativeRun exported bindings fuel states emitted
+      full online observe seen rows = true) :
+    expectedActorBindings exported = some bindings ∧
+    ∃ expected reference, model exported fuel = some (states, expected, reference) ∧
+      full = edgesOf states reference ∧
+      (∀ s ∈ states, ∀ i : Nat, (emitted s)[i]? = (expected s)[i]?) ∧
+      (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph reference))
+        (.live 0) (.observed reason) ↔
+        AriaCond.Path (AriaPorSafety.Erase (step online)) (live 0) (fault reason)) ∧
+      (∀ row ∈ rows,
+        AriaJournalFaultAwareAudit.CommitValid full online observe
+          (AriaJournalTranscriptProducer.proposal states full online seen rows).rank row) := by
+  simp only [checkNativeRun, Bool.and_eq_true] at accepted
+  exact ⟨checked_actor_bindings accepted.1, checked_array_send_faults accepted.2⟩
+
 #print axioms checked_array_send_faults
 
 end AriaJournalJavaArraySend
