@@ -597,10 +597,12 @@ def export_scalar_batch(jar, output):
         raise ValueError("Expected priority-selected tick followed by a reachable assertion")
     export(prioritized, "journal-priority-array-ast.json", "--journal-syntax")
     with_args = output / "PriorityArrayConstructorArgs.rebeca"
-    with_args.write_text(prioritized.read_text().replace("Source() {", "Source(boolean init) {")
+    with_args.write_text(prioritized.read_text().replace("Source() {", "Source(boolean init) { assertion(init);")
                          .replace("other):();", "other):(true || false);"))
     with_args_output = output / "priority-array-constructor-audit"
-    audit(jar, with_args, with_args_output, actor_bindings=True)
+    arg_rows, arg_frames = audit(jar, with_args, with_args_output, actor_bindings=True)
+    if priority_trace(arg_rows, arg_frames) != priority_trace(priority_rows, priority_frames):
+        raise ValueError("Constructor argument did not preserve the expected native trace")
     if read_actor_bindings(with_args_output) != native_bindings:
         raise ValueError("Constructor arguments changed the reference bindings")
     export(with_args, "journal-priority-constructor-ast.json", "--journal-syntax")
@@ -1176,18 +1178,14 @@ example : AriaJournalJavaArraySend.checkActorBindings
     (include_str "journal-priority-constructor-ast.json") priorityNativeBindings = true :=
   by native_decide
 
--- This model passes real Java admission and native execution above. Its
--- typed bindings are auditable, but the execution interpreter is nullary.
-theorem constructorArgsExecutionUnsupported :
-    AriaJournalJavaArraySend.executionSupported
-      (include_str "journal-priority-constructor-ast.json") = false := by native_decide
-
-example (fuel states emitted full online observe seen rows) :
+theorem constructorArgsNativeRun :
     AriaJournalJavaArraySend.checkNativeRun
       (include_str "journal-priority-constructor-ast.json") priorityNativeBindings
-      fuel states emitted full online observe seen rows = false :=
-  AriaJournalJavaArraySend.unsupported_execution_rejects_native_run
-    constructorArgsExecutionUnsupported
+      32 priorityStates priorityReady priorityEdges priorityEdges observe
+      (priorityStates.map live ++ [fault .assertion]) [] = true := by native_decide
+
+def constructorArgsFaults :=
+  AriaJournalJavaArraySend.checked_native_run_preserves_faults constructorArgsNativeRun
 
 def checkPriorityRun (bindings : List (List Nat)) (edges : List Edge) :=
   AriaJournalJavaArraySend.checkNativeRun priorityArrayExport bindings 32 priorityStates

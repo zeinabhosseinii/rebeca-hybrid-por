@@ -408,6 +408,11 @@ public final class HandlerAstAudit {
             for (var constructor : actor.getConstructors()) {
                 var entry = new JsonObject();
                 entry.addProperty("arity", constructor.getFormalParameters().size());
+                var parameters = new JsonArray();
+                for (var parameter : constructor.getFormalParameters())
+                    parameters.add(node("parameter", new JsonPrimitive(parameter.getName()),
+                        projectType(parameter.getType())));
+                entry.add("parameters", parameters);
                 entry.add("body", projectSyntax(constructor.getBlock()));
                 constructors.add(entry);
             }
@@ -439,6 +444,7 @@ public final class HandlerAstAudit {
             row.add("bindingTerms", syntaxList(instance.getBindings()));
             row.addProperty("bindings", instance.getBindings().size());
             row.addProperty("arguments", instance.getArguments().size());
+            row.add("argumentTerms", syntaxList(instance.getArguments()));
             instances.add(row);
         }
         var result = new JsonObject();

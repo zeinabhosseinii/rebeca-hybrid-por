@@ -616,6 +616,7 @@ private structure ClassProgram where
   layout : MailboxLayout
   references : List (String × String)
   setup : List Command
+  constructorParams : List Parameter
   construct : Command
   handlers : List HandlerRow
 
@@ -623,6 +624,7 @@ private structure InstanceProgram where
   actorClass : ClassProgram
   known : List (String × Nat)
   priority : Int
+  arguments : List Json
 
 private structure Program where
   actors : List InstanceProgram
@@ -667,10 +669,16 @@ private def width (row : HandlerRow) : Nat :=
   | [(_, .array .word count)] => 4 * count
   | _ => 0
 
-private def nullaryConstructor (fuel : Nat) (cls : Json) : Option Command := do
+private def constructorBody (fuel : Nat) (cls : Json) : Option (List Parameter × Command) := do
   let [row] ← items (← field cls "constructors") | none
   let arity : Nat ← attr row "arity"
-  if arity == 0 then stmt "local-variable" fuel (← field row "body") else none
+  let parameters ← if arity == 0 then some [] else do
+    (← items (← field row "parameters")).mapM fun parameter => do
+      let [.str "parameter", .str name, typeNode] ← items parameter | none
+      let .scalar ty ← shape typeNode | none
+      return (name, .scalar ty)
+  if parameters.length != arity then none else
+    return (parameters, ← stmt "local-variable" fuel (← field row "body"))
 
 private def referenceDeclaration (row : Json) : Option (String × String) := do
   let [.str "reference", .str member, .str clsName] ← items row | none
@@ -696,15 +704,15 @@ private def classHeader (cls : Json) : Option (String × Nat) := do
   if annotations == 0 then return (← attr cls "actor", ← attr cls "capacity") else none
 
 private def classProgram (fuel : Nat) (cls : Json) : Option ClassProgram :=
-  match classHeader cls, nullaryConstructor fuel cls, collectState fuel cls,
+  match classHeader cls, constructorBody fuel cls, collectState fuel cls,
       collectHandlers fuel cls, collectReferences cls with
-  | some (name, capacity), some ctor, some setup, some handlers, some references =>
+  | some (name, capacity), some (params, ctor), some setup, some handlers, some references =>
     let targets := handlers.map HandlerRow.target
     if targets.map (fun entry => entry.2.1) != List.range' 1 targets.length ||
         !distinctNames (targets.map Prod.fst) then none else
       some ⟨name, ⟨capacity, targets, handlers.foldl (fun n row => max n (width row)) 0,
         handlers.map (fun row => (row.target.2.1, row.priority))⟩,
-        references, setup, ctor, handlers⟩
+        references, setup, params, ctor, handlers⟩
   | _, _, _, _, _ => none
 
 private structure InstanceRow where
@@ -712,20 +720,23 @@ private structure InstanceRow where
   className : String
   bindings : List String
   priority : Int
+  arguments : List Json
 
 private def bindingTerm (node : Json) : Option String := do
   let [.str "term", .str target, _, _, indices, suffix] ← items node | none
   if items indices == some [] && items suffix == some [.str "absent"] then some target else none
 
-private def instanceRow (row : Json) (requireNullary : Bool := true) : Option InstanceRow := do
+private def instanceRow (row : Json) (readArguments : Bool := true) : Option InstanceRow := do
   let name : String ← attr row "name"
   let className : String ← attr row "actor"
   let arguments : Nat ← attr row "arguments"
   let (rank, _) ← priority row false
-  if requireNullary && arguments != 0 then none else
-    let terms ← items (← field row "bindingTerms")
-    let refs ← terms.mapM bindingTerm
-    return ⟨name, className, refs, rank⟩
+  let terms ← items (← field row "bindingTerms")
+  let refs ← terms.mapM bindingTerm
+  let args ← if !readArguments || arguments == 0 then some [] else
+    field row "argumentTerms" >>= items
+  if readArguments && args.length != arguments then none else
+    return ⟨name, className, refs, rank, args⟩
 
 private def bindKnown (rows : List (InstanceRow × Nat)) :
     List (String × String) → List String → Option (List (String × Nat))
@@ -798,7 +809,7 @@ private def instantiate (classes : List ClassProgram) (rows : List (InstanceRow 
     (row : InstanceRow) : Option InstanceProgram :=
   match classes.find? (fun entry => entry.name == row.className) with
   | none => none
-  | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known, row.priority⟩)
+  | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known, row.priority, row.arguments⟩)
 
 private def nativeBindingTable (directory : List (InstanceRow × Nat))
     (rows : List InstanceRow) (start : Nat := 0) : Option (List (List Nat)) :=
@@ -872,20 +883,20 @@ private def runSetup (context : Context) : List Command → Machine → Eval Mac
     | .error reason => .error reason
     | .ok next => runSetup context rest next
 
-private def initializeActor (layouts : List MailboxLayout) (world : List ActorState)
-    (actor : InstanceProgram) (id : Nat) : Eval (List ActorState) :=
+private def initializeActor (fuel : Nat) (layouts : List MailboxLayout) (world : List ActorState)
+    (actor : InstanceProgram) (id : Nat) : Eval (List ActorState) := do
   let c : Context := ⟨id, actor.known, layouts, false⟩
-  match runSetup c actor.actorClass.setup ⟨actorReferences c, world⟩ with
-  | .error reason => .error reason
-  | .ok prepared =>
-    match actor.actorClass.construct c prepared with
-    | .error reason => .error reason
-    | .ok initial => saveActorFields id initial
+  let prepared ← runSetup c actor.actorClass.setup ⟨actorReferences c, world⟩
+  let arguments ← requireValue (actor.arguments.mapM (expr fuel))
+  let values ← arguments.mapM (fun arg => arg [])
+  let parameters ← requireValue (bind actor.actorClass.constructorParams values)
+  let initial ← actor.actorClass.construct c { prepared with vars := parameters ++ prepared.vars }
+  saveActorFields id initial
 
-private def initializeWorld (actors : List InstanceProgram) : Option (List ActorState) := do
+private def initializeWorld (fuel : Nat) (actors : List InstanceProgram) : Option (List ActorState) := do
   let empty : List ActorState := actors.map (fun _ => ⟨[], []⟩)
   let layouts := layoutFor actors
-  (actors.zipIdx.foldlM (fun world (actor, id) => initializeActor layouts world actor id) empty).toOption
+  (actors.zipIdx.foldlM (fun world (actor, id) => initializeActor fuel layouts world actor id) empty).toOption
 
 /-- The interpreter schedules untimed messages and rejects worklist exhaustion. -/
 private def program (text : String) : Option Program := do
@@ -895,7 +906,7 @@ private def program (text : String) : Option Program := do
   if rows.isEmpty || !distinctNames (rows.map InstanceRow.name) ||
       !distinctNames (classes.map ClassProgram.name) then none else
     let actors ← rows.mapM (instantiate classes rows.zipIdx)
-    return ⟨actors, ← initializeWorld actors, classes.any (fun cls => cls.handlers.any HandlerRow.globalPriority)⟩
+    return ⟨actors, ← initializeWorld text.length actors, classes.any (fun cls => cls.handlers.any HandlerRow.globalPriority)⟩
 
 /-- Execute the template's name-based binding loop on serialized main instances. -/
 def generatedActorBindings (exported : String) : Option (List (List Nat)) := do
