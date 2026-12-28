@@ -531,8 +531,11 @@ def export_scalar_batch(jar, output):
         "    msgsrv tick()", "    @globalPriority(1)\n    msgsrv tick()").replace(
         "assertion(!(sample[0] == 9));",
         "if (sample[0] == 9) { assertion(false); } else { "
-        "int index = sample[0]; assertion(sample[0] == 7 || sample[index] == 0); }"))
+        "int index = sample[0]; assertion(sample[0] == 7 || (sample[index] == 0 && sample[0] == 8)); }"))
     priority_rows, priority_frames = audit(jar, prioritized, output / "priority-array-audit")
+    cpp = (output / "priority-array-audit" / "CollectorActor.cpp").read_text()
+    if "==7)||(" not in cpp or "==0)&&(" not in cpp:
+        raise ValueError("Expected built-in logical operators in generated Collector C++")
     first = [frame[1] for (state, _, _), frame in priority_frames.items() if state == "1_0"]
     if first != ["2"] or not any(kind == "fault" and target == "assertion"
                                  for row in priority_rows.values() for _, _, kind, target in row):

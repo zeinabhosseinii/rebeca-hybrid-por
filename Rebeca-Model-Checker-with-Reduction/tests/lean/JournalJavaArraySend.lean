@@ -217,6 +217,55 @@ theorem cpp_logical_exact (isAnd : Bool) (lhs : Except Failure Bool)
       · exact .stop
       · exact .proceed
 
+/-- The Boolean connective tree shared by source and generated expressions.
+    Leaves represent the operand expressions that need their own refinement. -/
+inductive LogicalTree (Operand : Type) where
+  | leaf (operand : Operand)
+  | node (isAnd : Bool) (left right : LogicalTree Operand)
+
+def LogicalTree.eval (operand : Operand → Except Failure Bool) :
+    LogicalTree Operand → Except Failure Bool
+  | .leaf value => operand value
+  | .node isAnd left right =>
+    referenceLogical isAnd (left.eval operand) (fun _ => right.eval operand)
+
+inductive LogicalTree.CppEval (operand : Operand → Except Failure Bool) :
+    LogicalTree Operand → Except Failure Bool → Prop where
+  | leaf (value : Operand) : CppEval operand (.leaf value) (operand value)
+  | node (isAnd : Bool) (left right : LogicalTree Operand) (l r result : Except Failure Bool) :
+    CppEval operand left l → CppEval operand right r →
+    CppLogical isAnd (fun _ => r) l result →
+    CppEval operand (.node isAnd left right) result
+
+/-- Compositional refinement for any connective tree with refined leaves.
+    The right derivation describes the operand's result if evaluated. Only
+    the logical operator rule can propagate it to the result of the node. -/
+theorem LogicalTree.cpp_exact (tree : LogicalTree Operand)
+    (native reference : Operand → Except Failure Bool)
+    (leaves : ∀ atom, native atom = reference atom) (out : Except Failure Bool) :
+    tree.CppEval native out ↔ tree.eval reference = out := by
+  induction tree generalizing out with
+  | leaf value =>
+    constructor
+    · intro run
+      cases run
+      exact (leaves value).symm
+    · intro same
+      change reference value = out at same
+      rw [← same, ← leaves value]
+      exact .leaf value
+  | node isAnd left right leftIH rightIH =>
+    constructor
+    · intro run
+      cases run with
+      | node _ _ _ l r _ leftRun rightRun operator =>
+        change referenceLogical isAnd (left.eval reference) (fun _ => right.eval reference) = out
+        rw [(leftIH l).mp leftRun, (rightIH r).mp rightRun]
+        exact (cpp_logical_exact _ _ _ _).mp operator
+    · intro same
+      exact .node isAnd left right _ _ out ((leftIH _).mpr rfl) ((rightIH _).mpr rfl)
+        ((cpp_logical_exact _ _ _ _).mpr same)
+
 theorem cpp_logical_handler_result (isAnd : Bool) (left right : Expr) (vars : Store)
     (lhs : Except Failure Bool) (rhs : Unit → Except Failure Bool) (out : Except Failure Bool)
     (leftExact : (left vars >>= flag) = lhs.mapError some)
