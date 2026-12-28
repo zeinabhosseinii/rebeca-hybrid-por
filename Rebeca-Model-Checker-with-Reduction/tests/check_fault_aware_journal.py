@@ -603,12 +603,20 @@ def export_scalar_batch(jar, output):
     if first != ["2"] or not any(kind == "fault" and target == "assertion"
                                  for row in priority_rows.values() for _, _, kind, target in row):
         raise ValueError("Expected priority-selected tick followed by a reachable assertion")
+    boolean = ROOT / "tests/fixtures/BooleanGuard.rebeca"
+    boolean_output = output / "boolean-audit"
+    bool_rows, bool_frames = audit(jar, boolean, boolean_output, actor_bindings=True)
+    export(boolean, "BooleanGuard.json", "--journal-syntax")
+    (output / "BooleanGuard.cpp").write_text((boolean_output / "ProbeActor.cpp").read_text())
     two_args = ROOT / "tests/fixtures/JournalTwoArgs.rebeca"
     two_output = output / "two-args-audit"
     two_rows, two_frames = audit(jar, two_args, two_output, actor_bindings=True)
     if read_actor_bindings(two_output) != [[0]] or two_rows != {
             "1_0": [(0, 0, "advance", "2_0")], "2_0": [(-1, -1, "fault", "deadlock")]}:
         raise ValueError("Unexpected two-argument execution")
+    if (bool_rows != two_rows or read_actor_bindings(boolean_output) != [[0]] or
+            bool_frames != {("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "01")}):
+        raise ValueError("Unexpected boolean guard trace or payload")
     if two_frames != {("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "0700000009000000")}:
         raise ValueError("Unexpected two-argument payload")
     (output / "TwoArgsActor.cpp").write_text((two_output / "ProbeActor.cpp").read_text())
@@ -1222,6 +1230,39 @@ theorem twoArgRun :
     AriaJournalJavaArraySend.checkNativeRun (include_str "JournalTwoArgs.json") [[0]]
       4 [0, 1] twoArgReady twoArgEdges twoArgEdges observe
       [live 0, live 1, fault .deadlock] [] = true := by native_decide
+
+def booleanExport := include_str "BooleanGuard.json"
+def booleanCpp := include_str "BooleanGuard.cpp"
+def booleanReady : Nat → List AriaJournalReadyFrames.Frame
+  | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, [1]⟩]
+  | _ => []
+
+theorem booleanRun :
+    AriaJournalJavaArraySend.checkNativeRun booleanExport [[0]]
+      4 [0, 1] booleanReady twoArgEdges twoArgEdges observe
+      [live 0, live 1, fault .deadlock] [] = true := by native_decide
+
+theorem booleanText :
+    AriaJournalNativeGuardText.checkAssertionText booleanExport booleanCpp "Probe" "run" = true :=
+  by native_decide
+
+example : AriaJournalNativeGuardText.checkAssertionText booleanExport
+    (booleanCpp.replace "(!_ref_active)" "(_ref_active)") "Probe" "run" = false := by native_decide
+
+def booleanFaults :=
+  And.intro (AriaJournalNativeGuardText.checked_assertion_text booleanText)
+    (AriaJournalJavaArraySend.checked_native_run_preserves_faults booleanRun)
+
+-- The counted loop has a separate audit. The unified checker cannot cover
+-- every admitted export until its interpreter also supports that syntax.
+theorem countedOutsideUnified :
+    AriaJournalJavaArraySend.executionSupported (include_str "journal-loop-ast.json") = false :=
+  by native_decide
+
+theorem countedRejectsEveryTranscript (bindings fuel states emitted full online observe seen rows) :
+    AriaJournalJavaArraySend.checkNativeRun (include_str "journal-loop-ast.json")
+      bindings fuel states emitted full online observe seen rows = false :=
+  AriaJournalJavaArraySend.unsupported_execution_rejects_native_run countedOutsideUnified
 
 def twoArgCpp := include_str "TwoArgsActor.cpp"
 def twoArgText := AriaJournalNativeGuardText.checkAssertionText

@@ -89,19 +89,21 @@ def checkExportedGuard (exported actor handler param : String) (guard : LogicalT
   (exportedAssertionGuard exported actor handler param).map (guardTokens param) ==
     some (guardTokens param guard)
 
-private def intParam (node : Json) : Option String := do
+private def scalarParam (node : Json) : Option (String × String) := do
   let [.str "parameter", .str name, ty] ← items node | none
-  if items ty == some [.str "type", .str "int"] then some name else none
+  let [.str "type", .str kind] ← items ty | none
+  if ["int", "boolean"].contains kind then some (name, kind) else none
 
 private def indexTokens (bound line : Nat) : Option (List String) :=
   AriaScalarCppText.lex ("([&](long checkedIndex) { assertion(checkedIndex >= 0 && checkedIndex <" ++ toString bound ++ ", string(\"Array index out of bound: \") + to_string(checkedIndex) + \", method \\\"\" + reactiveClassName + \".\" + methodName + \"\\\" line " ++ toString line ++ "\"); return checkedIndex; })")
 
-private def operandTokens (line : Nat) (params : List String) : Nat → Json → Option (List String)
+private def operandTokens (line : Nat) (params : List (String × String)) : Nat → Json → Option (List String)
   | 0, _ => none
   | fuel + 1, node => do
     match ← items node with
     | [.str "term", .str name, .str "method-param-variable", ty, indices, suffix] =>
-      if params.contains name && items ty == some [.str "type", .str "int"] &&
+      let [.str "type", .str kind] ← items ty | none
+      if params.contains (name, kind) &&
           items indices == some [] && items suffix == some [.str "absent"] then
         some ["_ref_" ++ name]
       else none
@@ -154,9 +156,9 @@ def assertionTokens (line : Nat) (exported actor handler : String) : Option (Lis
   let ast ← (Json.parse exported).toOption
   let cls ← (← items (← field ast "classes")).find? (fun row => nameField row "actor" == some actor)
   let msg ← (← items (← field cls "handlers")).find? (fun row => nameField row "name" == some handler)
-  let params ← (← items (← field msg "parameters")).mapM intParam
+  let params ← (← items (← field msg "parameters")).mapM scalarParam
   let operand ← field msg "body" >>= assertionOperand
-  let signature := List.intercalate [","] (params.map fun name => ["int", "_ref_" ++ name])
+  let signature := List.intercalate [","] (params.map fun (name, kind) => [kind, "_ref_" ++ name])
   return definitionTokens actor handler signature (← operandTokens line params exported.length operand)
 
 def checkAssertionText (exported cpp actor handler : String) (line : Nat := 0) : Bool :=

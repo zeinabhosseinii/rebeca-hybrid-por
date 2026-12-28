@@ -470,7 +470,10 @@ private def packedArgs : List Value → Option (List Int)
   | values => values.mapM fun v => (word v).toOption.map Int32.toInt
 
 private def payload (width : Nat) (args : List Value) : Option (List Nat) :=
-  (packedArgs args).map (fun words => AriaScalarSnapshot.wordBytes (AriaScalarSnapshot.payload width words))
+  match args with
+  | [.flag b] => if width == 0 then none else
+      some ((if b then 1 else 0) :: List.replicate (width - 1) 0)
+  | _ => (packedArgs args).map (fun words => AriaScalarSnapshot.wordBytes (AriaScalarSnapshot.payload width words))
 
 /-- For untimed messages the FTTS queue orders by priority, tag, sender
     and unsigned payload bytes. -/
@@ -634,6 +637,7 @@ private structure Program where
 private def handlerParameter (arg : Json) : Option Parameter := do
   let [.str "parameter", .str parameter, typeNode] ← items arg | none
   match ← shape typeNode with
+  | .scalar .flag => some (parameter, .scalar .flag)
   | .scalar .word => some (parameter, .scalar .word)
   | .array .word size => some (parameter, .array .word size)
   | _ => none
@@ -670,6 +674,7 @@ private def handlerRow (fuel : Nat) (node : Json) : Option HandlerRow := do
 
 private def width (row : HandlerRow) : Nat :=
   match row.target.2.2 with
+  | [(_, .scalar .flag)] => 1
   | [(_, .array .word count)] => 4 * count
   | params => 4 * params.length
 

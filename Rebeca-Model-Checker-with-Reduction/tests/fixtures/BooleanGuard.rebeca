@@ -1,0 +1,7 @@
+reactiveclass Probe(2) {
+    Probe() { self.run(true); }
+    msgsrv run(boolean active) {
+        assertion(active && (active || !active));
+    }
+}
+main { Probe probe():(); }
