@@ -47,10 +47,53 @@ main { Probe probe():(); }
 """
 
 
-def audit(jar, source, output):
+def instrument_actor_bindings(output):
+    """Read the actual actor vector and known slots after native initialization."""
+    path = output / "AbstractTimedRebecaAnalyzer.cpp"
+    source = path.read_text()
+    start = source.index("void AbstractTimedRebecaAnalyzer::instantiationPart()")
+    end = source.index("numberOfStates = 0;", start)
+    body = source[start:end]
+    actors = re.findall(r"referenceToRebecs->push_back\(_ref_(\w+)\);", body)
+    if not actors or len(set(actors)) != len(actors):
+        raise ValueError("Missing or repeated actor allocation in generated C++")
+    slots = {name: [] for name in actors}
+    for owner, slot in re.findall(r"_ref_(\w+)->known\[(\d+)\] =", body):
+        slots[owner].append(int(slot))
+    probe = []
+    for actor_id, name in enumerate(actors):
+        indices = sorted(slots[name])
+        if not indices or indices != list(range(len(indices))):
+            raise ValueError(f"Missing or repeated known slots for {name}")
+        probe.append(
+            f'if (rebecs.at({actor_id}) != _ref_{name} || '
+            f'referenceToRebecs->at({actor_id}) != _ref_{name} || '
+            f'_ref_{name}->myID != {actor_id}) '
+            'throw std::logic_error("actor table does not match allocation order");')
+        values = ''.join(f' << " " << _ref_{name}->known[{slot}]' for slot in indices)
+        probe.append(f'cerr << "FTTS_ACTOR_BINDINGS {actor_id}"{values} << endl;')
+    path.write_text(source[:end] + "\n    ".join(probe) + "\n    " + source[end:])
+
+
+def read_actor_bindings(output):
+    rows = []
+    for line in (output / "errors.log").read_text().splitlines():
+        if line.startswith("FTTS_ACTOR_BINDINGS "):
+            actor, *bindings = map(int, line.split()[1:])
+            if actor != len(rows) or not bindings:
+                raise ValueError(f"Invalid native actor-binding row: {line}")
+            rows.append(bindings)
+    if not rows:
+        raise ValueError("Native actor-binding probe produced no rows")
+    return rows
+
+
+def audit(jar, source, output, *, actor_bindings=False):
     result = generate(jar, source, output, "--aria-fault-audit")
     if result.returncode or not (output / "TimedModelChecker.cpp").is_file():
         raise ValueError(result.stdout)
+    if actor_bindings:
+        instrument_actor_bindings(output)
     report = compile_run(output, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
     if report["result"] != "audit completed":
         raise ValueError(report)
@@ -542,32 +585,12 @@ def export_scalar_batch(jar, output):
         "    msgsrv start() {",
         "    msgsrv start() { assertion(collector == alias && collector != other); "
         "assertion(collector == other || collector != other);"))
-    priority_rows, priority_frames = audit(jar, prioritized, output / "priority-array-audit")
+    priority_output = output / "priority-array-audit"
+    priority_rows, priority_frames = audit(jar, prioritized, priority_output, actor_bindings=True)
     cpp = (output / "priority-array-audit" / "CollectorActor.cpp").read_text()
     if any(token not in cpp for token in ("||(", "==0)&&(", "(263)", "(65543)", "ariaJournalNarrow<")):
         raise ValueError("Expected short-circuit operators and integral casts in generated Collector C++")
-    analyzer = (output / "priority-array-audit" / "AbstractTimedRebecaAnalyzer.cpp").read_text()
-    actors = (("Collector", "collector"), ("Collector", "other"), ("Source", "source"))
-    order = []
-    for actor_type, name in actors:
-        order.extend((analyzer.index(f"_ref_{name} = new {actor_type}Actor(maxRebecID++"),
-                      analyzer.index(f"referenceToRebecs->push_back(_ref_{name});")))
-    if order != sorted(order):
-        raise ValueError("Expected actors to be allocated and appended in ID order")
-    actor_ids = {name: index for index, (_, name) in enumerate(actors)}
-    slots = {name: {} for name in actor_ids}
-    for owner, slot, target in re.findall(
-            r"_ref_(\w+)->known\[(\d+)\] = _ref_(\w+)->myID;", analyzer):
-        index = int(slot)
-        if index in slots[owner]:
-            raise ValueError(f"Duplicate assignment to {owner}.known[{index}]")
-        slots[owner][index] = actor_ids[target]
-    native_bindings = []
-    for name in actor_ids:
-        row = slots[name]
-        if not row or sorted(row) != list(range(len(row))):
-            raise ValueError(f"Missing generated reference slots for {name}")
-        native_bindings.append([row[index] for index in range(len(row))])
+    native_bindings = read_actor_bindings(priority_output)
     first = [frame[1] for (state, _, _), frame in priority_frames.items() if state == "1_0"]
     if first != ["2"] or not any(kind == "fault" and target == "assertion"
                                  for row in priority_rows.values() for _, _, kind, target in row):
