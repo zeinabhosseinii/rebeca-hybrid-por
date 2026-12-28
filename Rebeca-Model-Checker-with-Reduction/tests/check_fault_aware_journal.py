@@ -534,6 +534,14 @@ def export_scalar_batch(jar, output):
         "int index = sample[0]; "
         "assertion(sample[0] == (byte)263 || (sample[index] == 0 && sample[0] == 8)); "
         "assertion(sample[0] != (byte)263 || (sample[0] == (short)65543 && sample[0] == 7)); }"))
+    prioritized.write_text(prioritized.read_text().replace(
+        "knownrebecs { Collector collector; }",
+        "knownrebecs { Collector collector; Collector alias; Collector other; }").replace(
+        "Source source(collector):();",
+        "Collector other():(); Source source(collector, collector, other):();").replace(
+        "    msgsrv start() {",
+        "    msgsrv start() { assertion(collector == alias && collector != other); "
+        "assertion(collector == other || collector != other);"))
     priority_rows, priority_frames = audit(jar, prioritized, output / "priority-array-audit")
     cpp = (output / "priority-array-audit" / "CollectorActor.cpp").read_text()
     if any(token not in cpp for token in ("||(", "==0)&&(", "(263)", "(65543)", "ariaJournalNarrow<")):

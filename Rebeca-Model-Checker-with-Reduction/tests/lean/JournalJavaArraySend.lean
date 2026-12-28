@@ -12,6 +12,7 @@ private inductive Atom where
   | flag (b : Bool)
 
 private inductive Value where
+  | actor (id : Nat)
   | word (n : Int32)
   | flag (b : Bool)
   | array (values : List Atom)
@@ -23,7 +24,7 @@ private def Atom.value : Atom → Value
 private def Value.atom : Value → Option Atom
   | .word n => some (.word n)
   | .flag b => some (.flag b)
-  | .array _ => none
+  | .array _ | .actor _ => none
 
 private inductive Kind where
   | word | short | byte | flag
@@ -139,12 +140,27 @@ private def literal (typeNode : Json) (text : String) : Option Value := do
 
 private def variableRef (node : Json) : Option (Variable × List Json) := do
   let [.str "term", .str name, .str scope, _, indexes, suffix] ← items node | none
-  if !["state-variable", "local-variable", "method-param-variable"].contains scope ||
+  let reference := scope == "known-rebec" || (scope == "reserved-word" && name == "self")
+  if !(reference || ["state-variable", "local-variable", "method-param-variable"].contains scope) ||
       items suffix != some [.str "absent"] then none
   else return (⟨scope, name⟩, ← items indexes)
 
+/-- Live actor addresses implement logical identity when the native actor table
+    maps distinct actor IDs to distinct objects. The equivalence also preserves
+    the negated comparison used by inequality. -/
+theorem actor_comparisons_exact (address : Nat → Nat)
+    (distinct : ∀ {a b}, address a = address b → a = b) (a b : Nat) :
+    (address a == address b) = (a == b) ∧
+    Bool.not (address a == address b) = Bool.not (a == b) := by
+  have same : (address a == address b) = (a == b) := by
+    apply Bool.eq_iff_iff.mpr
+    simp only [beq_iff_eq]
+    exact ⟨distinct, congrArg address⟩
+  exact ⟨same, congrArg Bool.not same⟩
+
 private def equalValue (left right : Value) : Eval Bool :=
   match left, right with
+  | .actor a, .actor b => .ok (a == b)
   | .word a, .word b => .ok (a == b)
   | .flag a, .flag b => .ok (a == b)
   | _, _ => .error none
@@ -400,6 +416,13 @@ private def insertMessage (width : Nat) (item : Message) (queue : List Message) 
     (compare (msg.priority, msg.tag, msg.sender, raw) (item.priority, item.tag, item.sender, bytes)) != .gt)
   return before.map Prod.fst ++ item :: (keys.drop before.length).map Prod.fst
 
+-- Reference bindings are read-only and reconstructed for each handler.
+private def actorReferences (c : Context) : Store :=
+  let self : Variable := ⟨"reserved-word", "self"⟩
+  let entry (key : Variable) (id : Nat) : Variable × Shape × Value :=
+    (key, .scalar .word, .actor id)
+  entry self c.actor :: c.known.map (fun (name, id) => entry ⟨"known-rebec", name⟩ id)
+
 private abbrev Command := Context → Machine → Eval Machine
 
 private def write (key : Variable) (value : Value) (machine : Machine) : Machine :=
@@ -408,7 +431,7 @@ private def write (key : Variable) (value : Value) (machine : Machine) : Machine
 
 private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : Option Command := do
   let (key, indices) ← variableRef target
-  if key.scope == "method-param-variable" then none else
+  if !["state-variable", "local-variable"].contains key.scope then none else
     match indices with
     | [] => return fun _ m => do
       let (ty, old) ← read m.vars key
@@ -673,7 +696,7 @@ private def runSetup (context : Context) : List Command → Machine → Eval Mac
 private def initializeActor (layouts : List MailboxLayout) (world : List ActorState)
     (actor : InstanceProgram) (id : Nat) : Eval (List ActorState) :=
   let c : Context := ⟨id, actor.known, layouts, false⟩
-  match runSetup c actor.actorClass.setup ⟨[], world⟩ with
+  match runSetup c actor.actorClass.setup ⟨actorReferences c, world⟩ with
   | .error reason => .error reason
   | .ok prepared =>
     match actor.actorClass.construct c prepared with
@@ -713,7 +736,7 @@ private def dispatch (p : Program) (world : World) (id slot : Nat)
   let params ← requireValue (bind handler.target.2.2 message.args)
   let remaining := world.set id { state with queue := state.queue.eraseIdx slot }
   let context : Context := ⟨id, actor.known, layoutFor p.actors, true⟩
-  let result ← handler.body context ⟨params ++ state.fields, remaining⟩
+  let result ← handler.body context ⟨params ++ state.fields ++ actorReferences context, remaining⟩
   saveActorFields id result
 
 private structure Search where
