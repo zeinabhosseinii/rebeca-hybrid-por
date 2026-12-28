@@ -522,6 +522,16 @@ def export_scalar_batch(jar, output):
     export(output / "ArraySend.rebeca", "journal-array-ast.json", "--journal-syntax")
     export(ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca",
            "journal-multiactor-ast.json", "--journal-syntax")
+    original = ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca"
+    prioritized = output / "PriorityArraySend.rebeca"
+    prioritized.write_text(original.read_text().replace(
+        "    msgsrv tick()", "    @globalPriority(1)\n    msgsrv tick()"))
+    priority_rows, priority_frames = audit(jar, prioritized, output / "priority-array-audit")
+    first = [frame[1] for (state, _, _), frame in priority_frames.items() if state == "1_0"]
+    if first != ["2"] or not any(kind == "fault" and target == "assertion"
+                                 for row in priority_rows.values() for _, _, kind, target in row):
+        raise ValueError("Expected priority-selected tick followed by a reachable assertion")
+    export(prioritized, "journal-priority-array-ast.json", "--journal-syntax")
     export(ROOT / "tests/fixtures/JournalCountedAssertion.rebeca",
            "journal-loop-ast.json", "--journal-syntax")
 
@@ -960,6 +970,22 @@ example : checkArrayExport arrayExport arrayReady emittedArray
 example : AriaJournalJavaArraySend.checkOnline arrayExport 2 emittedArrayStates arrayReady
     emittedArray emittedArray observe ([0, 1, 2].map live ++ [fault .deadlock]) [] =
     false := by native_decide
+
+def priorityArrayExport := include_str "journal-priority-array-ast.json"
+
+theorem priorityArrayOutsideReference :
+    (AriaJournalJavaArraySend.model priorityArrayExport 32).isNone = true := by native_decide
+
+theorem priorityArrayCannotCertify (states : List Nat)
+    (frames : Nat → List AriaJournalReadyFrames.Frame) (full online : List Edge)
+    (observe : Nat → Nat) (seen : List Nat) (rows : List Row) :
+    AriaJournalJavaArraySend.checkOnline priorityArrayExport 32 states frames full online
+      observe seen rows = false := by
+  cases built : AriaJournalJavaArraySend.model priorityArrayExport 32 with
+  | none => simp [AriaJournalJavaArraySend.checkOnline, built]
+  | some _ =>
+    have missing := priorityArrayOutsideReference
+    simp [built] at missing
 
 def multiArrayExport := include_str "journal-multiactor-ast.json"
 def multiStates : List Nat := {multi_states}

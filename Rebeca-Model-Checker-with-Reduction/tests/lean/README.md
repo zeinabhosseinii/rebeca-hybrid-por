@@ -1970,3 +1970,11 @@ Lean proves that the resulting accepted graph preserves every edge of
 the native prefix and exactly preserves reference fault reachability.
 The multi-actor fixture demonstrates rejection of the raw first-error
 prefix and acceptance after guarded frontier completion.
+
+The priority variant of the multi-actor array fixture exercises an
+admission gap. Java accepts a global priority on `tick`, and the native
+fault audit dispatches it first and later reaches the assertion. Lean
+proves that the current executable array model rejects that AST and
+that no supplied frame, edge, or commit lists can certify it through
+that model. This rules out universal certificate acceptance for the
+current interpreter over the wider Java admission domain.
