@@ -588,6 +588,10 @@ def export_scalar_batch(jar, output):
         "assertion(collector == other || collector != other);"))
     prioritized.write_text(prioritized.read_text().replace("self.tick();", "self.tick(7);").replace(
         "msgsrv tick() {}", "msgsrv tick(int n) { assertion(n == 7 && (n == 7 || n == 9)); }"))
+    prioritized.write_text(prioritized.read_text().replace(
+        "Source() {", "statevars { int[2] values; } Source() { values[0] = 7;").replace(
+        "n == 7 && (n == 7 || n == 9)",
+        "collector == alias && (values[0] == n || (byte)263 == 7) && n + 1 == 8"))
     priority_output = output / "priority-array-audit"
     priority_rows, priority_frames = audit(jar, prioritized, priority_output, actor_bindings=True)
     cpp = (output / "priority-array-audit" / "CollectorActor.cpp").read_text()
@@ -1236,24 +1240,21 @@ def twoArgFaults :=
 
 def nativeTickCpp := include_str "PrioritySourceActor.cpp"
 
-def tickGuard : AriaJournalJavaArraySend.LogicalTree Nat :=
-  .node true (.leaf 7) (.node false (.leaf 7) (.leaf 9))
+def checkTickText (source : String) :=
+  AriaJournalNativeGuardText.checkAssertionText priorityArrayExport source "Source" "tick" 26
 
-theorem exportedTickGuard :
-    AriaJournalNativeGuardText.checkExportedGuard priorityArrayExport "Source" "tick" "n" tickGuard =
-      true := by native_decide
+theorem nativeTickGuardChecked : checkTickText nativeTickCpp = true := by native_decide
 
-theorem nativeTickGuardChecked :
-    AriaJournalNativeGuardText.checkNativeGuard nativeTickCpp "Source" "tick" "n" tickGuard = true :=
-  by native_decide
-
-example : AriaJournalNativeGuardText.checkNativeGuard nativeTickCpp "Source" "tick" "n"
-    (.node false (.leaf 7) (.node false (.leaf 7) (.leaf 9))) = false := by native_decide
+example : checkTickText (nativeTickCpp.replace "_ref_collector==_ref_alias" "_ref_other==_ref_alias") = false := by native_decide
+example : checkTickText (nativeTickCpp.replace ")(0)]==_ref_n" ")(1)]==_ref_n") = false := by native_decide
+example : checkTickText (nativeTickCpp.replace "Narrow<byte>" "Narrow<short>") = false := by native_decide
+example : checkTickText (nativeTickCpp.replace "ariaCheckedIntAdd" "ariaCheckedInt") = false := by native_decide
 
 def priorityFaultsAndDecisions :=
-  And.intro exportedTickGuard
-    (And.intro (AriaJournalNativeGuardText.checked_native_guard nativeTickGuardChecked)
-      (AriaJournalJavaArraySend.checked_native_run_preserves_faults nativePriorityRun))
+  And.intro (AriaJournalNativeGuardText.checked_assertion_text
+      (exported := priorityArrayExport) (cpp := nativeTickCpp) (actor := "Source")
+      (handler := "tick") (line := 26) nativeTickGuardChecked)
+    (AriaJournalJavaArraySend.checked_native_run_preserves_faults nativePriorityRun)
 
 example : checkPriorityRun (priorityNativeBindings.set 2 [2, 0, 1, 0]) priorityEdges = false :=
   by native_decide

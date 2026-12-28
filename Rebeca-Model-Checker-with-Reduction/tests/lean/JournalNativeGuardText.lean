@@ -93,7 +93,10 @@ private def intParam (node : Json) : Option String := do
   let [.str "parameter", .str name, ty] ← items node | none
   if items ty == some [.str "type", .str "int"] then some name else none
 
-private def operandTokens (params : List String) : Nat → Json → Option (List String)
+private def indexTokens (bound line : Nat) : Option (List String) :=
+  AriaScalarCppText.lex ("([&](long checkedIndex) { assertion(checkedIndex >= 0 && checkedIndex <" ++ toString bound ++ ", string(\"Array index out of bound: \") + to_string(checkedIndex) + \", method \\\"\" + reactiveClassName + \".\" + methodName + \"\\\" line " ++ toString line ++ "\"); return checkedIndex; })")
+
+private def operandTokens (line : Nat) (params : List String) : Nat → Json → Option (List String)
   | 0, _ => none
   | fuel + 1, node => do
     match ← items node with
@@ -102,6 +105,28 @@ private def operandTokens (params : List String) : Nat → Json → Option (List
           items indices == some [] && items suffix == some [.str "absent"] then
         some ["_ref_" ++ name]
       else none
+    | [.str "term", .str name, .str scope, ty, indices, suffix] =>
+      if items suffix != some [.str "absent"] then none else
+        match ← items indices with
+        | [] =>
+          if scope == "known-rebec" || scope == "state-variable" ||
+              (scope == "reserved-word" && name == "self") then some ["_ref_" ++ name]
+          else none
+        | [index] =>
+          let [.str "array", _, dims] ← items ty | none
+          let [size] ← items dims | none
+          let bound ← size.getNat?.toOption
+          let checker ← indexTokens bound line
+          return ["_ref_" ++ name, "["] ++ checker ++ ["("] ++
+            (← operandTokens line params fuel index) ++ [")", "]"]
+        | _ => none
+    | [.str "cast", ty, operand] =>
+      let [.str "type", .str target] ← items ty | none
+      let arg ← operandTokens line params fuel operand
+      if ["short", "byte"].contains target then
+        return ["ariaJournalNarrow", "<", target, ">", "("] ++ arg ++ [")"]
+      if target == "int" then return ["(", "(", "int", ")"] ++ arg ++ [")"]
+      none
     | [.str "literal", ty, .str value] =>
       let [.str "type", .str kind] ← items ty | none
       if kind == "boolean" && ["true", "false"].contains value then return [value]
@@ -110,33 +135,38 @@ private def operandTokens (params : List String) : Nat → Json → Option (List
         some [value]
       else none
     | [.str "unary", .str "!", child] =>
-      return ["(", "!"] ++ (← operandTokens params fuel child) ++ [")"]
+      return ["(", "!"] ++ (← operandTokens line params fuel child) ++ [")"]
     | [.str "binary", .str op, left, right] =>
-      if !["&&", "||", "==", "!=", "<", ">", "<=", ">="].contains op then none else
-        let lhs ← operandTokens params fuel left
-        let rhs ← operandTokens params fuel right
+      if !["+", "-", "*", "/", "%", "&&", "||", "==", "!=", "<", ">", "<=", ">="].contains op then none else
+        let lhs ← operandTokens line params fuel left
+        let rhs ← operandTokens line params fuel right
+        if op == "+" then return ["ariaCheckedIntAdd", "(", "{"] ++ lhs ++ [","] ++ rhs ++ ["}", ")"]
+        if let some operation := [("-", "subtract"), ("*", "multiply"), ("/", "divide"),
+            ("%", "remainder")].lookup op then
+          return ["ariaCheckedInt", "(", "{"] ++ lhs ++ [","] ++ rhs ++
+            ["}", ",", "AriaIntOp", "::", operation, ")"]
         let operator := if op == "==" then [op] else op.toList.map String.singleton
         return ["("] ++ lhs ++ operator ++ rhs ++ [")"]
     | _ => none
 termination_by structural fuel _ => fuel
 
-def assertionTokens (exported actor handler : String) : Option (List String) := do
+def assertionTokens (line : Nat) (exported actor handler : String) : Option (List String) := do
   let ast ← (Json.parse exported).toOption
   let cls ← (← items (← field ast "classes")).find? (fun row => nameField row "actor" == some actor)
   let msg ← (← items (← field cls "handlers")).find? (fun row => nameField row "name" == some handler)
   let params ← (← items (← field msg "parameters")).mapM intParam
   let operand ← field msg "body" >>= assertionOperand
   let signature := List.intercalate [","] (params.map fun name => ["int", "_ref_" ++ name])
-  return definitionTokens actor handler signature (← operandTokens params exported.length operand)
+  return definitionTokens actor handler signature (← operandTokens line params exported.length operand)
 
-def checkAssertionText (exported cpp actor handler : String) : Bool :=
-  match assertionTokens exported actor handler with
+def checkAssertionText (exported cpp actor handler : String) (line : Nat := 0) : Bool :=
+  match assertionTokens line exported actor handler with
   | none => false
   | some tokens => AriaScalarCppText.matchesTokens cpp (guardSignature actor handler) tokens
 
-theorem checked_assertion_text {exported cpp actor handler}
-    (ok : checkAssertionText exported cpp actor handler = true) :
-    ∃ tokens before after, assertionTokens exported actor handler = some tokens ∧
+theorem checked_assertion_text {exported cpp actor handler} {line : Nat}
+    (ok : checkAssertionText exported cpp actor handler line = true) :
+    ∃ tokens before after, assertionTokens line exported actor handler = some tokens ∧
       AriaScalarCppText.lex cpp = some (before ++ tokens ++ after) := by
   unfold checkAssertionText at ok
   split at ok
