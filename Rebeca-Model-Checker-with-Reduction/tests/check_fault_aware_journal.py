@@ -987,8 +987,19 @@ def checkMultiReduced (edges : List Edge) :=
 
 example : checkMultiReduced multiOnlineEdges = false := by native_decide
 
-def multiCompletedEdges := multiOnlineEdges ++
-  multiEdges.filter (fun edge => edge.1 ∈ ({multi_frontier} : List Nat).map live)
+def multiFrontier := ({multi_frontier} : List Nat).map live
+
+def completeMulti (frontier : List Nat) :=
+  AriaJournalTranscriptProducer.completeFrontier multiEdges multiOnlineEdges [multiOnlineCommit]
+    frontier
+
+def multiCompletedEdges := (completeMulti multiFrontier).getD []
+
+theorem multiCompleted : completeMulti multiFrontier = some multiCompletedEdges :=
+  by native_decide
+
+example : completeMulti (live {multi_source} :: multiFrontier) = none := by native_decide
+example : completeMulti (live 0 :: multiFrontier) = none := by native_decide
 
 theorem nativeMultiReduced : checkMultiReduced multiCompletedEdges = true := by native_decide
 

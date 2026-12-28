@@ -1962,3 +1962,11 @@ untimed sends in finite models with default priorities. This proves
 soundness of accepted traces against the executable reference, while
 universal completeness of Java/C++ extraction and acceptance for all
 `--journal-fragment` models remain separate obligations.
+
+`completeFrontier` rejects any frontier state with a recorded outgoing
+edge or commit. It appends only independently audited full rows, and the
+strict checker still checks the resulting graph and original commits.
+Lean proves that the resulting accepted graph preserves every edge of
+the native prefix and exactly preserves reference fault reachability.
+The multi-actor fixture demonstrates rejection of the raw first-error
+prefix and acceptance after guarded frontier completion.

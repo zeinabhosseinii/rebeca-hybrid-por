@@ -85,4 +85,31 @@ theorem checked_online_faults_and_commits
     simpa only [checkOnline, beq_iff_eq] using accepted
   exact certified_faults_and_commits certified
 
+/-- Complete explicitly identified frontier states from the audited full
+    graph. A frontier state must have no recorded outgoing edge or commit.
+    Exact online checking still validates every retained and added edge. -/
+def completeFrontier (full recordedEdges : List Edge) (rows : List Row)
+    (frontier : List Nat) : Option (List Edge) :=
+  if frontier.all (fun source =>
+      !recordedEdges.any (fun edge => edge.1 == source) &&
+      !rows.any (fun row => row.source == source)) then
+    some (recordedEdges ++ full.filter (fun edge => decide (edge.1 ∈ frontier)))
+  else none
+
+theorem completed_frontier_preserves_recordedEdges_and_faults
+    (completed : completeFrontier full recordedEdges rows frontier = some online)
+    (checked : checkOnline initial states reference full online observe seen rows = true) :
+    (∀ edge ∈ recordedEdges, edge ∈ online) ∧
+    (∀ reason : Failure,
+      AriaCond.Path (AriaPorSafety.Erase (graph reference)) (.live initial) (.observed reason) ↔
+      AriaCond.Path (AriaPorSafety.Erase (step online)) (live initial) (fault reason)) ∧
+    (∀ row ∈ rows,
+      CommitValid full online observe (proposal states full online seen rows).rank row) := by
+  refine ⟨?_, checked_online_faults_and_commits checked⟩
+  unfold completeFrontier at completed
+  split at completed
+  · cases completed
+    exact fun _ member => List.mem_append_left _ member
+  · contradiction
+
 end AriaJournalTranscriptProducer
