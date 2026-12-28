@@ -585,12 +585,41 @@ private def readyQueues (p : Program) (world : World) : List (Nat × Int × List
       let rank := if p.globalPriority then head.priority else actor.priority
       some (id, rank, head :: tail.takeWhile (fun msg => msg.priority == head.priority))
 
+/-- The same selection rule applies to priorities taken from actor
+    instances or from the head message of each nonempty queue. -/
+def strongest (rank : α → Int) (ready : List α) : List α :=
+  let best := AriaSchedulingPriorityGate.bestPriority (ready.map rank)
+  ready.filter (fun entry => rank entry == best)
+
+theorem strongest_exact (rank : α → Int) (ready : List α)
+    (fits : ∀ a ∈ ready, rank a ≤ 2147483647) (entry : α) :
+    entry ∈ strongest rank ready ↔ entry ∈ ready ∧ ∀ other ∈ ready, rank entry ≤ rank other := by
+  simp only [strongest, List.mem_filter, beq_iff_eq]
+  constructor
+  · rintro ⟨listed, atBest⟩
+    exact ⟨listed, fun other competing =>
+      atBest ▸ AriaSchedulingPriorityGate.best_le_member (List.mem_map.mpr ⟨other, competing, rfl⟩)⟩
+  · rintro ⟨listed, least⟩
+    have low (table : List Int) (all : ∀ n ∈ table, rank entry ≤ n) :
+        rank entry ≤ AriaSchedulingPriorityGate.bestPriority table := by
+      induction table with
+      | nil => exact fits entry listed
+      | cons n rest ih =>
+        have head := all n (by simp)
+        have tail := ih (fun q member => all q (by simp [member]))
+        simp only [AriaSchedulingPriorityGate.bestPriority]
+        omega
+    have upper := AriaSchedulingPriorityGate.best_le_member
+      (List.mem_map.mpr ⟨entry, listed, rfl⟩ : rank entry ∈ ready.map rank)
+    exact ⟨listed, Int.le_antisymm (low _ (by
+      intro n member
+      obtain ⟨other, competing, rfl⟩ := List.mem_map.mp member
+      exact least other competing)) upper⟩
+
 private def expandWorld (p : Program) (world : World) (search : Search) : Option Search := do
-  let queues := readyQueues p world
-  let best := queues.foldl (fun rank entry => min rank entry.2.1) (2147483647 : Int)
-  let (next, row) ← queues.foldlM (fun (current, row) (id, rank, mailbox) =>
-    if rank == best then expandActor p world id mailbox current row else some (current, row))
-    (search, ⟨[], []⟩)
+  let queues := strongest (fun (entry : Nat × Int × List Message) => entry.2.1) (readyQueues p world)
+  let (next, row) ← queues.foldlM (fun (current, row) (id, _, mailbox) =>
+    expandActor p world id mailbox current row) (search, ⟨[], []⟩)
   let completed := if row.frames.isEmpty then ⟨[], [(0, .fault .deadlock)]⟩ else row
   return { next with rows := next.rows ++ [completed] }
 

@@ -551,6 +551,15 @@ def export_scalar_batch(jar, output):
         "classes"][0]["handlers"][0]["body"]
     if not any(node[0] == "while" for node in loop_body[1]):
         raise ValueError("Counted loop was lost from the AST projection")
+    local = output / "LocalPriorityArraySend.rebeca"
+    local.write_text(original.read_text().replace(
+        "    Source source", "    @priority(1)\n    Source source"))
+    local_rows, local_frames = audit(jar, local, output / "local-priority-array-audit")
+    export(local, "journal-local-priority-array-ast.json", "--journal-syntax")
+    return (priority_trace(priority_rows, priority_frames), priority_trace(local_rows, local_frames))
+
+
+def priority_trace(priority_rows, priority_frames):
     ids = breadth_first_ids(priority_rows)
     labels = {}
     edges = []
@@ -880,7 +889,9 @@ def main():
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
         emit_dispatch_proof(output)
-    priority_states, priority_edges, priority_ready = export_scalar_batch(args.rmc_jar.resolve(), output)
+    priority_data, local_priority_data = export_scalar_batch(args.rmc_jar.resolve(), output)
+    priority_states, priority_edges, priority_ready = priority_data
+    local_states, local_edges, local_ready = local_priority_data
     rendered_targets = ", ".join(f"live {target}" for target in targets)
     commit = f"⟨live {source}, [{action}], [{rendered_targets}]⟩"
     rendered_cover = ", ".join(f"live {vertex}" for vertex in cover)
@@ -1087,6 +1098,21 @@ example : checkPriorityTrace priorityArrayExport
 
 example : checkPriorityTrace priorityArrayExport priorityReady priorityEdges.dropLast = false :=
   by native_decide
+
+def localPriorityExport := include_str "journal-local-priority-array-ast.json"
+def localPriorityStates : List Nat := {local_states}
+def localPriorityEdges : List Edge := {lean_edges(local_edges)}
+def localPriorityReady : Nat → List AriaJournalReadyFrames.Frame
+{local_ready}
+  | _ => []
+
+theorem nativeLocalPriority :
+    AriaJournalJavaArraySend.checkOnline localPriorityExport 32 localPriorityStates
+      localPriorityReady localPriorityEdges localPriorityEdges observe
+      (localPriorityStates.map live ++ [fault .assertion]) [] = true := by native_decide
+
+def localPriorityFaults :=
+  AriaJournalJavaArraySend.checked_array_send_faults nativeLocalPriority
 
 {multi_actor_proof(multi_data, "journal-multiactor-ast.json")}
 namespace PrioritizedReduction

@@ -1986,3 +1986,11 @@ exercise global scheduling with a tied ready set. The test requires an
 actual `POR_COMMIT` from the generated C++, checks it against the audited
 full graph and AST-derived reference, and proves fault preservation for
 the strictly checked graph after guarded first-error frontier completion.
+
+The executable scheduler uses `strongest` for both priority modes.
+`strongest_exact` proves that every candidate with a minimum admissible
+priority is retained, including all ties, and every retained candidate
+has minimum priority. `LocalPriorityArraySend` audits native local
+instance priorities, alongside the global unequal-priority and
+tied-priority cases. The native commit and fault-preservation tests run
+against the same scheduler.
