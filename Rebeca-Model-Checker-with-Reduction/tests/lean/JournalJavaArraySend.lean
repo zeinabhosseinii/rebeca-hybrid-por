@@ -162,13 +162,18 @@ private def numericBinary (op : String) (l r : Int32) : Eval Value :=
   | ">=" => .ok (.flag (decide (r ≤ l)))
   | _ => .error none
 
-private def calcBinary (op : String) (left right : Expr) : Expr := fun vars => do
-  let a ← left vars
-  if op == "&&" then
-    if ← flag a then return .flag (← right vars >>= flag) else return .flag false
-  else if op == "||" then
-    if ← flag a then return .flag true else return .flag (← right vars >>= flag)
-  else
+def referenceLogical (isAnd : Bool) (lhs : Except ε Bool)
+    (rhs : Unit → Except ε Bool) : Except ε Bool :=
+  match lhs with
+  | .error reason => .error reason
+  | .ok left => if left == isAnd then rhs () else .ok left
+
+private def calcBinary (op : String) (left right : Expr) : Expr := fun vars =>
+  if op == "&&" || op == "||" then
+    (referenceLogical (op == "&&") (left vars >>= flag)
+      (fun _ => right vars >>= flag)).map Value.flag
+  else do
+    let a ← left vars
     let b ← right vars
     if op == "==" || op == "!=" then
       let same ← equalValue a b
@@ -186,6 +191,60 @@ theorem short_circuit_preserves_left_fault (reason : Failure) (right : Expr) (va
     calcBinary "&&" (fun _ => .error (some reason)) right vars = .error (some reason) ∧
     calcBinary "||" (fun _ => .error (some reason)) right vars = .error (some reason) := by
   constructor <;> rfl
+
+/-- Evaluation rules for the built-in C++ logical operators on Boolean
+    operands. The second operand is invoked only by the continue rule. -/
+inductive CppLogical (isAnd : Bool) (rhs : Unit → Except Failure Bool) :
+    Except Failure Bool → Except Failure Bool → Prop where
+  | leftFault (reason : Failure) : CppLogical isAnd rhs (.error reason) (.error reason)
+  | stop : CppLogical isAnd rhs (.ok (!isAnd)) (.ok (!isAnd))
+  | proceed : CppLogical isAnd rhs (.ok isAnd) (rhs ())
+
+theorem cpp_logical_exact (isAnd : Bool) (lhs : Except Failure Bool)
+    (rhs : Unit → Except Failure Bool) (out : Except Failure Bool) :
+    CppLogical isAnd rhs lhs out ↔ referenceLogical isAnd lhs rhs = out := by
+  constructor
+  · intro step
+    cases step <;> cases isAnd <;> rfl
+  · intro same
+    subst out
+    cases lhs with
+    | error reason => exact .leftFault reason
+    | ok left =>
+      cases isAnd <;> cases left
+      · exact .proceed
+      · exact .stop
+      · exact .stop
+      · exact .proceed
+
+theorem cpp_logical_handler_result (isAnd : Bool) (left right : Expr) (vars : Store)
+    (lhs : Except Failure Bool) (rhs : Unit → Except Failure Bool) (out : Except Failure Bool)
+    (leftExact : (left vars >>= flag) = lhs.mapError some)
+    (rightExact : (right vars >>= flag) = (rhs ()).mapError some)
+    (evaluated : CppLogical isAnd rhs lhs out) :
+    calcBinary (if isAnd then "&&" else "||") left right vars =
+      (out.map Value.flag).mapError some := by
+  have same := (cpp_logical_exact isAnd lhs rhs out).mp evaluated
+  subst out
+  have lifted (mode : Bool) :
+      (referenceLogical mode (lhs.mapError some)
+        (fun _ => (rhs ()).mapError some)).map Value.flag =
+      ((referenceLogical mode lhs rhs).map Value.flag).mapError some := by
+    cases lhs with
+    | error _ => rfl
+    | ok b =>
+      cases mode <;> cases b <;> simp [referenceLogical, Except.mapError, Except.map] <;>
+        cases rhs () <;> rfl
+  cases isAnd
+  · change (referenceLogical false (left vars >>= flag)
+        (fun _ => right vars >>= flag)).map Value.flag = _
+    rw [leftExact, rightExact]
+    exact lifted false
+  · change (referenceLogical true (left vars >>= flag)
+        (fun _ => right vars >>= flag)).map Value.flag = _
+    rw [leftExact, rightExact]
+    exact lifted true
+
 
 private def expr : Nat → Json → Option Expr
   | 0, _ => none
