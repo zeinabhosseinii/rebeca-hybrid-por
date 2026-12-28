@@ -717,12 +717,12 @@ private def bindingTerm (node : Json) : Option String := do
   let [.str "term", .str target, _, _, indices, suffix] ← items node | none
   if items indices == some [] && items suffix == some [.str "absent"] then some target else none
 
-private def instanceRow (row : Json) : Option InstanceRow := do
+private def instanceRow (row : Json) (requireNullary : Bool := true) : Option InstanceRow := do
   let name : String ← attr row "name"
   let className : String ← attr row "actor"
   let arguments : Nat ← attr row "arguments"
   let (rank, _) ← priority row false
-  if arguments != 0 then none else
+  if requireNullary && arguments != 0 then none else
     let terms ← items (← field row "bindingTerms")
     let refs ← terms.mapM bindingTerm
     return ⟨name, className, refs, rank⟩
@@ -891,7 +891,7 @@ private def initializeWorld (actors : List InstanceProgram) : Option (List Actor
 private def program (text : String) : Option Program := do
   let ast ← (Json.parse text).toOption
   let classes ← (← items (← field ast "classes")).mapM (classProgram text.length)
-  let rows ← (← items (← field ast "instances")).mapM instanceRow
+  let rows ← (← items (← field ast "instances")).mapM (fun row => instanceRow row)
   if rows.isEmpty || !distinctNames (rows.map InstanceRow.name) ||
       !distinctNames (classes.map ClassProgram.name) then none else
     let actors ← rows.mapM (instantiate classes rows.zipIdx)
@@ -900,26 +900,32 @@ private def program (text : String) : Option Program := do
 /-- Execute the template's name-based binding loop on serialized main instances. -/
 def generatedActorBindings (exported : String) : Option (List (List Nat)) := do
   let ast ← (Json.parse exported).toOption
-  let rows ← (← items (← field ast "instances")).mapM instanceRow
+  let rows ← (← items (← field ast "instances")).mapM (fun row => instanceRow row false)
   nativeBindingTable rows.zipIdx rows
 
-/-- Each row contains the self slot followed by the known-rebec slots
-    in declaration order. The integers denote positions in the actor vector. -/
+/-- Resolve references before executing constructors or handlers. -/
+def expectedActorBindings (exported : String) : Option (List (List Nat)) := do
+  let ast ← (Json.parse exported).toOption
+  let classes ← (← items (← field ast "classes")).mapM fun cls => do
+    let name : String ← attr cls "actor"
+    return (name, ← collectReferences cls)
+  let rows ← (← items (← field ast "instances")).mapM (fun row => instanceRow row false)
+  if !distinctNames (rows.map InstanceRow.name) || !distinctNames (classes.map Prod.fst) then
+    none
+  else
+    let indexed := rows.zipIdx
+    indexed.mapM fun (row, id) => do
+      let (_, declarations) ← classes.find? (fun cls => cls.1 == row.className)
+      let known ← bindKnown indexed declarations row.bindings
+      return id :: known.map Prod.snd
+
 def checkActorBindings (exported : String) (nativeRows : List (List Nat)) : Bool :=
-  match program exported with
-  | none => false
-  | some p =>
-    nativeRows == referenceBindingTable p.actors
+  expectedActorBindings exported == some nativeRows
 
 theorem checked_actor_bindings {exported : String} {nativeRows : List (List Nat)}
     (accepted : checkActorBindings exported nativeRows = true) :
-    ∃ p, program exported = some p ∧
-      nativeRows = referenceBindingTable p.actors := by
-  unfold checkActorBindings at accepted
-  split at accepted
-  · contradiction
-  · rename_i p run
-    exact ⟨p, run, beq_iff_eq.mp accepted⟩
+    expectedActorBindings exported = some nativeRows :=
+  beq_iff_eq.mp accepted
 
 private structure AuditRow where
   frames : List Frame

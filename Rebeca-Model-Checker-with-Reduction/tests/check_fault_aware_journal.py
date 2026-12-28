@@ -596,6 +596,14 @@ def export_scalar_batch(jar, output):
                                  for row in priority_rows.values() for _, _, kind, target in row):
         raise ValueError("Expected priority-selected tick followed by a reachable assertion")
     export(prioritized, "journal-priority-array-ast.json", "--journal-syntax")
+    with_args = output / "PriorityArrayConstructorArgs.rebeca"
+    with_args.write_text(prioritized.read_text().replace("Source() {", "Source(boolean init) {")
+                         .replace("other):();", "other):(true || false);"))
+    with_args_output = output / "priority-array-constructor-audit"
+    audit(jar, with_args, with_args_output, actor_bindings=True)
+    if read_actor_bindings(with_args_output) != native_bindings:
+        raise ValueError("Constructor arguments changed the reference bindings")
+    export(with_args, "journal-priority-constructor-ast.json", "--journal-syntax")
     export(ROOT / "tests/fixtures/JournalCountedAssertion.rebeca",
            "journal-loop-ast.json", "--journal-syntax")
 
@@ -1163,6 +1171,10 @@ theorem nativePriorityBindings :
 
 example : AriaJournalJavaArraySend.checkActorBindings priorityArrayExport
     (priorityNativeBindings.set 2 [2, 0, 1, 0]) = false := by native_decide
+
+example : AriaJournalJavaArraySend.checkActorBindings
+    (include_str "journal-priority-constructor-ast.json") priorityNativeBindings = true :=
+  by native_decide
 
 def priorityFaultsAndDecisions :=
   And.intro nativePriorityGeneratedBindings
