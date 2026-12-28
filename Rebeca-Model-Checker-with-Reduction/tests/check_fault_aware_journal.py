@@ -586,6 +586,8 @@ def export_scalar_batch(jar, output):
         "    msgsrv start() {",
         "    msgsrv start() { assertion(collector == alias && collector != other); "
         "assertion(collector == other || collector != other);"))
+    prioritized.write_text(prioritized.read_text().replace("self.tick();", "self.tick(7);").replace(
+        "msgsrv tick() {}", "msgsrv tick(int n) { assertion(n == 7 && (n == 7 || n == 9)); }"))
     priority_output = output / "priority-array-audit"
     priority_rows, priority_frames = audit(jar, prioritized, priority_output, actor_bindings=True)
     cpp = (output / "priority-array-audit" / "CollectorActor.cpp").read_text()

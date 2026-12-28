@@ -466,6 +466,7 @@ private structure Context where
 
 private def packedArgs : List Value → Option (List Int)
   | [] => some []
+  | [.word value] => some [value.toInt]
   | [.array values] => values.mapM fun v => (word v.value).toOption.map Int32.toInt
   | _ => none
 
@@ -633,8 +634,10 @@ private structure Program where
 
 private def handlerParameter (arg : Json) : Option Parameter := do
   let [.str "parameter", .str parameter, typeNode] ← items arg | none
-  let .array .word size ← shape typeNode | none
-  return (parameter, .array .word size)
+  match ← shape typeNode with
+  | .scalar .word => some (parameter, .scalar .word)
+  | .array .word size => some (parameter, .array .word size)
+  | _ => none
 
 private def handlerParameters (node : Json) : Option (List Parameter) := do
   match ← items (← field node "parameters") with
@@ -666,6 +669,7 @@ private def handlerRow (fuel : Nat) (node : Json) : Option HandlerRow := do
 
 private def width (row : HandlerRow) : Nat :=
   match row.target.2.2 with
+  | [(_, .scalar .word)] => 4
   | [(_, .array .word count)] => 4 * count
   | _ => 0
 
