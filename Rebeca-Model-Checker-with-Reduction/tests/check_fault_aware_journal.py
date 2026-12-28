@@ -607,6 +607,7 @@ def export_scalar_batch(jar, output):
         raise ValueError("Unexpected two-argument execution")
     if two_frames != {("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "0700000009000000")}:
         raise ValueError("Unexpected two-argument payload")
+    (output / "TwoArgsActor.cpp").write_text((two_output / "ProbeActor.cpp").read_text())
     export(two_args, "JournalTwoArgs.json", "--journal-syntax")
     export(prioritized, "journal-priority-array-ast.json", "--journal-syntax")
     with_args = output / "PriorityArrayConstructorArgs.rebeca"
@@ -1218,7 +1219,20 @@ theorem twoArgRun :
       4 [0, 1] twoArgReady twoArgEdges twoArgEdges observe
       [live 0, live 1, fault .deadlock] [] = true := by native_decide
 
-def twoArgFaults := AriaJournalJavaArraySend.checked_native_run_preserves_faults twoArgRun
+def twoArgCpp := include_str "TwoArgsActor.cpp"
+def twoArgText := AriaJournalNativeGuardText.checkAssertionText
+  (include_str "JournalTwoArgs.json") twoArgCpp "Probe" "run"
+
+theorem twoArgTextAccepted : twoArgText = true := by native_decide
+
+example : AriaJournalNativeGuardText.checkAssertionText (include_str "JournalTwoArgs.json")
+    (twoArgCpp.replace "_ref_a==_ref_b" "_ref_a==_ref_a") "Probe" "run" = false := by native_decide
+
+def twoArgFaults :=
+  And.intro (AriaJournalNativeGuardText.checked_assertion_text
+      (exported := include_str "JournalTwoArgs.json") (cpp := twoArgCpp)
+      (actor := "Probe") (handler := "run") twoArgTextAccepted)
+    (AriaJournalJavaArraySend.checked_native_run_preserves_faults twoArgRun)
 
 def nativeTickCpp := include_str "PrioritySourceActor.cpp"
 
