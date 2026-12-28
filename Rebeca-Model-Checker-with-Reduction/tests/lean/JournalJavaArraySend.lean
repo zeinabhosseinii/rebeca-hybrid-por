@@ -175,6 +175,18 @@ private def calcBinary (op : String) (left right : Expr) : Expr := fun vars => d
       return .flag (if op == "==" then same else !same)
     else numericBinary op (← word a) (← word b)
 
+/-- The selected left operand determines the result independently of
+    the right operand, including a right-hand array or arithmetic fault. -/
+theorem short_circuit_skips_right (right : Expr) (vars : Store) :
+    calcBinary "&&" (fun _ => .ok (.flag false)) right vars = .ok (.flag false) ∧
+    calcBinary "||" (fun _ => .ok (.flag true)) right vars = .ok (.flag true) := by
+  constructor <;> rfl
+
+theorem short_circuit_preserves_left_fault (reason : Failure) (right : Expr) (vars : Store) :
+    calcBinary "&&" (fun _ => .error (some reason)) right vars = .error (some reason) ∧
+    calcBinary "||" (fun _ => .error (some reason)) right vars = .error (some reason) := by
+  constructor <;> rfl
+
 private def expr : Nat → Json → Option Expr
   | 0, _ => none
   | fuel + 1, node => do
