@@ -800,6 +800,61 @@ private def instantiate (classes : List ClassProgram) (rows : List (InstanceRow 
   | none => none
   | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known, row.priority⟩)
 
+private def nativeBindingTable (directory : List (InstanceRow × Nat))
+    (rows : List InstanceRow) (start : Nat := 0) : Option (List (List Nat)) :=
+  (rows.zipIdx start).mapM fun (row, id) =>
+    (nativeKnownIds directory row.bindings).map (id :: ·)
+
+private def referenceBindingTable (actors : List InstanceProgram) (start : Nat := 0) :
+    List (List Nat) :=
+  (actors.zipIdx start).map fun (actor, id) => id :: actor.known.map Prod.snd
+
+private theorem native_instance_ids_exact
+    {classes : List ClassProgram} {directory : List (InstanceRow × Nat)}
+    (unique : ∀ a ∈ directory, ∀ b ∈ directory, a.1.name = b.1.name → a = b)
+    {row : InstanceRow} {actor : InstanceProgram}
+    (built : instantiate classes directory row = some actor) :
+    nativeKnownIds directory row.bindings = some (actor.known.map Prod.snd) := by
+  unfold instantiate at built
+  split at built
+  · contradiction
+  · rename_i cls resolved
+    cases checked : bindKnown directory cls.references row.bindings with
+    | none => simp [checked] at built
+    | some known =>
+      simp [checked] at built
+      subst actor
+      exact native_known_ids_exact directory unique checked
+
+/-- All rows emitted by the binding loop agree with the reference when typed
+    instantiation succeeds and names in its instance directory are unique. -/
+private theorem native_binding_table_exact
+    {classes : List ClassProgram} {directory : List (InstanceRow × Nat)}
+    (unique : ∀ a ∈ directory, ∀ b ∈ directory, a.1.name = b.1.name → a = b)
+    (rows : List InstanceRow) (start : Nat) {actors : List InstanceProgram}
+    (built : rows.mapM (instantiate classes directory) = some actors) :
+    nativeBindingTable directory rows start = some (referenceBindingTable actors start) := by
+  induction rows generalizing start actors with
+  | nil =>
+    simp at built
+    subst actors
+    rfl
+  | cons row rest ih =>
+    cases head : instantiate classes directory row with
+    | none => simp [List.mapM_cons, head] at built
+    | some actor =>
+      cases tail : rest.mapM (instantiate classes directory) with
+      | none => simp [List.mapM_cons, head, tail] at built
+      | some others =>
+        simp [List.mapM_cons, head, tail] at built
+        subst actors
+        have first := native_instance_ids_exact unique head
+        have remaining := ih (start + 1) tail
+        simp [nativeBindingTable, referenceBindingTable, List.zipIdx_cons, List.mapM_cons,
+          first] at remaining ⊢
+        rw [remaining]
+        rfl
+
 private def layoutFor (actors : List InstanceProgram) : List MailboxLayout :=
   actors.map (fun a => a.actorClass.layout)
 
@@ -846,8 +901,7 @@ private def program (text : String) : Option Program := do
 def generatedActorBindings (exported : String) : Option (List (List Nat)) := do
   let ast ← (Json.parse exported).toOption
   let rows ← (← items (← field ast "instances")).mapM instanceRow
-  let indexed := rows.zipIdx
-  indexed.mapM fun (row, id) => (nativeKnownIds indexed row.bindings).map (id :: ·)
+  nativeBindingTable rows.zipIdx rows
 
 /-- Each row contains the self slot followed by the known-rebec slots
     in declaration order. The integers denote positions in the actor vector. -/
@@ -855,12 +909,12 @@ def checkActorBindings (exported : String) (nativeRows : List (List Nat)) : Bool
   match program exported with
   | none => false
   | some p =>
-    nativeRows == p.actors.zipIdx.map (fun (actor, id) => id :: actor.known.map Prod.snd)
+    nativeRows == referenceBindingTable p.actors
 
 theorem checked_actor_bindings {exported : String} {nativeRows : List (List Nat)}
     (accepted : checkActorBindings exported nativeRows = true) :
     ∃ p, program exported = some p ∧
-      nativeRows = p.actors.zipIdx.map (fun (actor, id) => id :: actor.known.map Prod.snd) := by
+      nativeRows = referenceBindingTable p.actors := by
   unfold checkActorBindings at accepted
   split at accepted
   · contradiction
