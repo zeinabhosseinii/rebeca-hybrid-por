@@ -1130,6 +1130,10 @@ theorem nativePriorityArraySend :
 
 def priorityNativeBindings : List (List Nat) := {priority_bindings}
 
+theorem nativePriorityGeneratedBindings :
+    AriaJournalJavaArraySend.generatedActorBindings priorityArrayExport =
+      some priorityNativeBindings := by native_decide
+
 theorem nativePriorityBindings :
     AriaJournalJavaArraySend.checkActorBindings priorityArrayExport priorityNativeBindings = true :=
   by native_decide
@@ -1138,8 +1142,9 @@ example : AriaJournalJavaArraySend.checkActorBindings priorityArrayExport
     (priorityNativeBindings.set 2 [2, 0, 1, 0]) = false := by native_decide
 
 def priorityFaultsAndDecisions :=
-  And.intro (AriaJournalJavaArraySend.checked_actor_bindings nativePriorityBindings)
-    (AriaJournalJavaArraySend.checked_array_send_faults nativePriorityArraySend)
+  And.intro nativePriorityGeneratedBindings
+    (And.intro (AriaJournalJavaArraySend.checked_actor_bindings nativePriorityBindings)
+      (AriaJournalJavaArraySend.checked_array_send_faults nativePriorityArraySend))
 
 example : checkPriorityTrace priorityArrayExport
     (fun s => if s = 0 then [] else priorityReady s) priorityEdges = false := by native_decide

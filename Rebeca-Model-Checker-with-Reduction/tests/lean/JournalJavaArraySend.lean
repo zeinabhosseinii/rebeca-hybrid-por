@@ -736,6 +736,64 @@ private def bindKnown (rows : List (InstanceRow × Nat)) :
     | some (_, index) => (bindKnown rows rest bindings).map (fun known => (member, index) :: known)
   | _, _ => none
 
+-- The template assigns known slots by instance name, in binding order.
+private def nativeKnownIds (rows : List (InstanceRow × Nat)) (bindings : List String) :
+    Option (List Nat) :=
+  bindings.mapM fun target => (rows.find? (fun row => row.1.name == target)).map Prod.snd
+
+private theorem native_find_of_typed {rows : List (InstanceRow × Nat)}
+    {target expected : String} {entry : InstanceRow × Nat}
+    (unique : ∀ a ∈ rows, ∀ b ∈ rows, a.1.name = b.1.name → a = b)
+    (typed : rows.find? (fun row => row.1.name == target && row.1.className == expected) =
+      some entry) :
+    rows.find? (fun row => row.1.name == target) = some entry := by
+  have test := List.find?_some typed
+  simp only [Bool.and_eq_true, beq_iff_eq] at test
+  have named : entry.1.name = target := test.1
+  have member := List.mem_of_find?_eq_some typed
+  have found : ∃ hit, rows.find? (fun row => row.1.name == target) = some hit := by
+    cases run : rows.find? (fun row => row.1.name == target) with
+    | some hit => exact ⟨hit, rfl⟩
+    | none =>
+      have absent := List.find?_eq_none.mp run entry member
+      simp [named] at absent
+  obtain ⟨hit, hitRun⟩ := found
+  have hitTest : (hit.1.name == target) = true := List.find?_some (p := fun row : InstanceRow × Nat => row.1.name == target) (a := hit) hitRun
+  have hitName : hit.1.name = target := beq_iff_eq.mp hitTest
+  rw [unique hit (List.mem_of_find?_eq_some hitRun) entry member (hitName.trans named.symm)] at hitRun
+  exact hitRun
+
+/-- Name-only lookup in generated slots agrees with typed AST resolution whenever
+    the latter succeeds and instance names identify unique rows. -/
+private theorem native_known_ids_exact (rows : List (InstanceRow × Nat))
+    (unique : ∀ a ∈ rows, ∀ b ∈ rows, a.1.name = b.1.name → a = b)
+    {decls : List (String × String)} {bindings : List String} {known : List (String × Nat)}
+    (typed : bindKnown rows decls bindings = some known) :
+    nativeKnownIds rows bindings = some (known.map Prod.snd) := by
+  induction decls generalizing bindings known with
+  | nil =>
+    cases bindings <;> simp [bindKnown] at typed
+    subst known
+    rfl
+  | cons decl rest ih =>
+    obtain ⟨member, expected⟩ := decl
+    cases bindings with
+    | nil => simp [bindKnown] at typed
+    | cons target targets =>
+      cases resolved : rows.find? (fun row => row.1.name == target && row.1.className == expected) with
+      | none => simp [bindKnown, resolved] at typed
+      | some entry =>
+        obtain ⟨row, id⟩ := entry
+        cases tail : bindKnown rows rest targets with
+        | none => simp [bindKnown, resolved, tail] at typed
+        | some values =>
+          simp [bindKnown, resolved, tail] at typed
+          subst known
+          have head := native_find_of_typed unique resolved
+          have suffix := ih tail
+          unfold nativeKnownIds at suffix ⊢
+          simp [List.mapM_cons, head, suffix]
+
 private def instantiate (classes : List ClassProgram) (rows : List (InstanceRow × Nat))
     (row : InstanceRow) : Option InstanceProgram :=
   match classes.find? (fun entry => entry.name == row.className) with
@@ -783,6 +841,13 @@ private def program (text : String) : Option Program := do
       !distinctNames (classes.map ClassProgram.name) then none else
     let actors ← rows.mapM (instantiate classes rows.zipIdx)
     return ⟨actors, ← initializeWorld actors, classes.any (fun cls => cls.handlers.any HandlerRow.globalPriority)⟩
+
+/-- Execute the template's name-based binding loop on serialized main instances. -/
+def generatedActorBindings (exported : String) : Option (List (List Nat)) := do
+  let ast ← (Json.parse exported).toOption
+  let rows ← (← items (← field ast "instances")).mapM instanceRow
+  let indexed := rows.zipIdx
+  indexed.mapM fun (row, id) => (nativeKnownIds indexed row.bindings).map (id :: ·)
 
 /-- Each row contains the self slot followed by the known-rebec slots
     in declaration order. The integers denote positions in the actor vector. -/
