@@ -1994,3 +1994,11 @@ has minimum priority. `LocalPriorityArraySend` audits native local
 instance priorities, alongside the global unequal-priority and
 tied-priority cases. The native commit and fault-preservation tests run
 against the same scheduler.
+
+The array/send interpreter also lowers explicit conditional statements.
+The condition is evaluated first and only the selected branch executes.
+Block exit discards locals declared inside that block and preserves
+updates to existing storage and queues. The native unequal-priority
+array fixture uses a conditional to reach the assertion for one payload
+and complete normally for the other. Boundaries of the executable
+interpreter, including unsupported syntax, still apply.

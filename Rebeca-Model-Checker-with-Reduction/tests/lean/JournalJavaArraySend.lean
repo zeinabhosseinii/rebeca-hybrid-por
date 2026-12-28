@@ -319,13 +319,25 @@ private def call (fuel : Nat) (receiver : String) (node : Json) : Option Command
       if ← guardValue m.vars >>= flag then return m else .error (some .assertion)
   else none
 
+private def withBlockScope (command : Command) : Command := fun c before => do
+  let after ← command c before
+  return { after with vars := after.vars.filter (fun row =>
+    row.1.scope != "local-variable" || before.vars.any (fun old => old.1 == row.1)) }
+
+private def chooseBranch (condition : Expr) (yes no : Command) : Command := fun c machine => do
+  let taken ← condition machine.vars >>= flag
+  if taken then withBlockScope yes c machine else withBlockScope no c machine
+
 private def stmt (scope : String) : Nat → Json → Option Command
   | 0, _ => none
   | fuel + 1, node => do
     match ← items node with
     | [.str "block", .arr body] =>
       let code ← body.toList.mapM (stmt scope fuel)
-      return fun c m => code.foldlM (fun state cmd => cmd c state) m
+      return withBlockScope (fun c m => code.foldlM (fun state cmd => cmd c state) m)
+    | [.str "absent"] => return fun _ machine => .ok machine
+    | [.str "if", condition, yes, no] =>
+      return chooseBranch (← expr fuel condition) (← stmt scope fuel yes) (← stmt scope fuel no)
     | [.str "declare", typeNode, .arr rows] =>
       let entries ← declarations fuel scope (← shape typeNode) rows.toList
       return fun _ m => addDeclarations entries m
