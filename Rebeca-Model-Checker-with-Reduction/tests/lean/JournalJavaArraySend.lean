@@ -295,6 +295,17 @@ theorem cpp_logical_handler_result (isAnd : Bool) (left right : Expr) (vars : St
     exact lifted true
 
 
+private def integralCast (ops : AriaJournalScalarGuards.Arithmetic) :
+    Kind → Int32 → Int32
+  | .byte => ops.toByte
+  | .short => ops.toShort
+  | _ => id
+
+private theorem integral_cast_exact (target : Kind) (operand : Eval Int32) :
+    operand.map (integralCast AriaJournalScalarGuards.native target) =
+    operand.map (integralCast AriaJournalScalarGuards.reference target) := by
+  rw [AriaJournalScalarGuards.arithmetic_exact]
+
 private def expr : Nat → Json → Option Expr
   | 0, _ => none
   | fuel + 1, node => do
@@ -306,6 +317,14 @@ private def expr : Nat → Json → Option Expr
       if ["&&", "||", "==", "!=", "+", "-", "*", "/", "%", "<", "<=", ">", ">="].contains op then
         return calcBinary op (← expr fuel left) (← expr fuel right)
       else none
+    | [.str "cast", typeNode, operand] =>
+      let .scalar target ← shape typeNode | none
+      let child ← expr fuel operand
+      match target with
+      | .flag => none
+      | .word | .short | .byte =>
+        return fun vars => ((child vars >>= word).map
+          (integralCast AriaJournalScalarGuards.reference target)).map Value.word
     | [.str "unary", .str op, value] =>
       let child ← expr fuel value
       if op == "!" then return fun vars => (child vars >>= flag).map (fun b => .flag (!b))
