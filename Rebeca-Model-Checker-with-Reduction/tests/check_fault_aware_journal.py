@@ -233,8 +233,9 @@ def multi_online(jar, source, output, ready, edges, label):
     return online, (source_id, choices, [online_ids[target] for target in targets]), seen, frontier
 
 
-def multi_actor_case(jar, output):
-    source = ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca"
+def multi_actor_case(jar, output, source=None):
+    if source is None:
+        source = ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca"
     rows, frames = audit(jar, source, output / "multi-actor-audit")
     ids = breadth_first_ids(rows)
     ready = ready_rows(ids, frames)
@@ -522,6 +523,8 @@ def export_scalar_batch(jar, output):
     export(output / "ArraySend.rebeca", "journal-array-ast.json", "--journal-syntax")
     export(ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca",
            "journal-multiactor-ast.json", "--journal-syntax")
+    export(output / "PriorityArrayReduction.rebeca",
+           "journal-prioritized-reduction-ast.json", "--journal-syntax")
     original = ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca"
     prioritized = output / "PriorityArraySend.rebeca"
     prioritized.write_text(original.read_text().replace(
@@ -773,6 +776,73 @@ end NativeStrictDispatch
 """)
 
 
+def multi_actor_proof(data, ast_file):
+    multi_states, multi_edges, multi_ready, multi_busy, multi_online_edges, multi_commit, multi_seen, multi_frontier = data
+    multi_source, multi_choices, multi_targets = multi_commit
+    multi_commit_targets = ", ".join(f"live {state}" for state in multi_targets)
+    return f"""def multiArrayExport := include_str "{ast_file}"
+def multiStates : List Nat := {multi_states}
+def multiEdges : List Edge := {lean_edges(multi_edges)}
+def multiReady : Nat → List AriaJournalReadyFrames.Frame
+{multi_ready}
+  | _ => []
+
+def checkMulti (frames : Nat → List AriaJournalReadyFrames.Frame)
+    (edges : List Edge) (commits : List Row := []) :=
+  AriaJournalJavaArraySend.checkOnline multiArrayExport 32 multiStates frames multiEdges edges
+    observe (multiStates.map live ++ [fault .deadlock, fault .assertion]) commits
+
+theorem nativeMultiArraySend : checkMulti multiReady multiEdges = true := by native_decide
+
+def multiArrayFaultsAndDecisions :=
+  AriaJournalJavaArraySend.checked_array_send_faults nativeMultiArraySend
+
+def multiOnlineEdges : List Edge := {lean_edges(multi_online_edges)}
+def multiOnlineCommit : Row := ⟨live {multi_source}, {multi_choices}, [{multi_commit_targets}]⟩
+
+def checkMultiReduced (edges : List Edge) :=
+  AriaJournalJavaArraySend.checkOnline multiArrayExport 32 multiStates multiReady multiEdges
+    edges observe ({multi_seen}.map live ++ [fault .assertion]) [multiOnlineCommit]
+
+example : checkMultiReduced multiOnlineEdges = false := by native_decide
+
+def multiFrontier := ({multi_frontier} : List Nat).map live
+
+def completeMulti (frontier : List Nat) :=
+  AriaJournalTranscriptProducer.completeFrontier multiEdges multiOnlineEdges [multiOnlineCommit]
+    frontier
+
+def multiCompletedEdges := (completeMulti multiFrontier).getD []
+
+theorem multiCompleted : completeMulti multiFrontier = some multiCompletedEdges :=
+  by native_decide
+
+example : completeMulti (live {multi_source} :: multiFrontier) = none := by native_decide
+example : completeMulti (live 0 :: multiFrontier) = none := by native_decide
+
+example :
+    multiCompletedEdges.filter (fun edge => edge.1 == multiOnlineCommit.source) =
+      multiOnlineEdges.filter (fun edge => edge.1 == multiOnlineCommit.source) :=
+  AriaJournalTranscriptProducer.completed_frontier_keeps_commit_edges multiCompleted (by simp)
+
+theorem nativeMultiReduced : checkMultiReduced multiCompletedEdges = true := by native_decide
+
+def multiOnlineFaultsAndDecisions :=
+  AriaJournalJavaArraySend.checked_array_send_faults nativeMultiReduced
+
+example : checkMulti (fun state => if state = {multi_busy} then (multiReady state).dropLast
+    else multiReady state) multiEdges = false := by native_decide
+
+example : checkMulti (fun state => if state = {multi_busy} then (multiReady state).drop 1
+    else multiReady state) multiEdges = false := by native_decide
+
+example : checkMulti multiReady multiEdges.tail = false := by native_decide
+
+example : checkMulti multiReady multiEdges [⟨live 0, [2], [live 0]⟩] = false := by native_decide
+
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
@@ -781,6 +851,12 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir()
+    prioritized_dir = output / "prioritized-reduction"
+    prioritized_dir.mkdir()
+    original = ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca"
+    prioritized_source = output / "PriorityArrayReduction.rebeca"
+    prioritized_source.write_text(original.read_text().replace(
+        "    msgsrv ", "    @globalPriority(1)\n    msgsrv "))
     with ThreadPoolExecutor(max_workers=5) as pool:
         dynamic = pool.submit(dynamic_text_case, args.rmc_jar.resolve(), output)
         disjoint = pool.submit(disjoint_case, args.rmc_jar.resolve(), output)
@@ -789,6 +865,8 @@ def main():
         rollback = pool.submit(rollback_case, args.rmc_jar.resolve(), output)
         counted = pool.submit(counted_loop_case, args.rmc_jar.resolve(), output)
         multi = pool.submit(multi_actor_case, args.rmc_jar.resolve(), output)
+        prioritized = pool.submit(multi_actor_case, args.rmc_jar.resolve(),
+                                  prioritized_dir, prioritized_source)
         disjoint_data = disjoint.result()
         full, reduced, (source, action, targets), cover = disjoint_data
         array_states, array_edges, payload, array_frames = array.result()
@@ -796,7 +874,8 @@ def main():
         rollback_data = rollback.result()
         dynamic.result()
         counted_edges, counted_frames = counted.result()
-        multi_states, multi_edges, multi_ready, multi_busy, multi_online_edges, multi_commit, multi_seen, multi_frontier = multi.result()
+        multi_data = multi.result()
+        prioritized_data = prioritized.result()
         rollback_states, rollback_edges, faulted, attempt_cases = rollback_data
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
@@ -807,8 +886,6 @@ def main():
     rendered_cover = ", ".join(f"live {vertex}" for vertex in cover)
     counted_ready = lean_ready_rows(counted_frames, lambda *_frame: 1)
     array_ready = lean_ready_rows(array_frames, lambda _actor, msg, *_frame: msg)
-    multi_source, multi_choices, multi_targets = multi_commit
-    multi_commit_targets = ", ".join(f"live {state}" for state in multi_targets)
     proof = output / "NativeFaultAwareJournal.lean"
     proof.write_text(f"""import JournalFaultAwareAuditFixture
 import JournalFaultRollback
@@ -1011,65 +1088,11 @@ example : checkPriorityTrace priorityArrayExport
 example : checkPriorityTrace priorityArrayExport priorityReady priorityEdges.dropLast = false :=
   by native_decide
 
-def multiArrayExport := include_str "journal-multiactor-ast.json"
-def multiStates : List Nat := {multi_states}
-def multiEdges : List Edge := {lean_edges(multi_edges)}
-def multiReady : Nat → List AriaJournalReadyFrames.Frame
-{multi_ready}
-  | _ => []
+{multi_actor_proof(multi_data, "journal-multiactor-ast.json")}
+namespace PrioritizedReduction
 
-def checkMulti (frames : Nat → List AriaJournalReadyFrames.Frame)
-    (edges : List Edge) (commits : List Row := []) :=
-  AriaJournalJavaArraySend.checkOnline multiArrayExport 32 multiStates frames multiEdges edges
-    observe (multiStates.map live ++ [fault .deadlock, fault .assertion]) commits
-
-theorem nativeMultiArraySend : checkMulti multiReady multiEdges = true := by native_decide
-
-def multiArrayFaultsAndDecisions :=
-  AriaJournalJavaArraySend.checked_array_send_faults nativeMultiArraySend
-
-def multiOnlineEdges : List Edge := {lean_edges(multi_online_edges)}
-def multiOnlineCommit : Row := ⟨live {multi_source}, {multi_choices}, [{multi_commit_targets}]⟩
-
-def checkMultiReduced (edges : List Edge) :=
-  AriaJournalJavaArraySend.checkOnline multiArrayExport 32 multiStates multiReady multiEdges
-    edges observe ({multi_seen}.map live ++ [fault .assertion]) [multiOnlineCommit]
-
-example : checkMultiReduced multiOnlineEdges = false := by native_decide
-
-def multiFrontier := ({multi_frontier} : List Nat).map live
-
-def completeMulti (frontier : List Nat) :=
-  AriaJournalTranscriptProducer.completeFrontier multiEdges multiOnlineEdges [multiOnlineCommit]
-    frontier
-
-def multiCompletedEdges := (completeMulti multiFrontier).getD []
-
-theorem multiCompleted : completeMulti multiFrontier = some multiCompletedEdges :=
-  by native_decide
-
-example : completeMulti (live {multi_source} :: multiFrontier) = none := by native_decide
-example : completeMulti (live 0 :: multiFrontier) = none := by native_decide
-
-example :
-    multiCompletedEdges.filter (fun edge => edge.1 == multiOnlineCommit.source) =
-      multiOnlineEdges.filter (fun edge => edge.1 == multiOnlineCommit.source) :=
-  AriaJournalTranscriptProducer.completed_frontier_keeps_commit_edges multiCompleted (by simp)
-
-theorem nativeMultiReduced : checkMultiReduced multiCompletedEdges = true := by native_decide
-
-def multiOnlineFaultsAndDecisions :=
-  AriaJournalJavaArraySend.checked_array_send_faults nativeMultiReduced
-
-example : checkMulti (fun state => if state = {multi_busy} then (multiReady state).dropLast
-    else multiReady state) multiEdges = false := by native_decide
-
-example : checkMulti (fun state => if state = {multi_busy} then (multiReady state).drop 1
-    else multiReady state) multiEdges = false := by native_decide
-
-example : checkMulti multiReady multiEdges.tail = false := by native_decide
-
-example : checkMulti multiReady multiEdges [⟨live 0, [2], [live 0]⟩] = false := by native_decide
+{multi_actor_proof(prioritized_data, "journal-prioritized-reduction-ast.json")}
+end PrioritizedReduction
 
 open AriaJournalOrderedEvaluation
 

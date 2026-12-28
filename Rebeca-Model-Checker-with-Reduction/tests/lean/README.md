@@ -1979,3 +1979,10 @@ across actors; in local mode it selects by instance priority. The native
 and the subsequent graph including the assertion. This test exercises the
 full graph certificate with no reduction commits. The default-priority
 multi-actor test still checks a native reduction commit.
+
+The multi-actor regression also generates `PriorityArrayReduction` with
+explicit `@globalPriority(1)` on all three handlers. These equal priorities
+exercise global scheduling with a tied ready set. The test requires an
+actual `POR_COMMIT` from the generated C++, checks it against the audited
+full graph and AST-derived reference, and proves fault preservation for
+the strictly checked graph after guarded first-error frontier completion.
