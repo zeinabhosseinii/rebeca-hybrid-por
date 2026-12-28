@@ -548,6 +548,21 @@ def export_scalar_batch(jar, output):
         "classes"][0]["handlers"][0]["body"]
     if not any(node[0] == "while" for node in loop_body[1]):
         raise ValueError("Counted loop was lost from the AST projection")
+    ids = breadth_first_ids(priority_rows)
+    labels = {}
+    edges = []
+    for state, source_id in ids.items():
+        for actor, slot, kind, value in priority_rows[state]:
+            action = 0 if actor == -1 else labels.setdefault(
+                priority_frames[state, actor, slot], len(labels) + 1)
+            edges.append((source_id, action, ids[value] if kind == "advance" else value))
+
+    def label(actor, msg, sender, clock, deadline, data):
+        raw = bytes(data).hex() if data else "-"
+        return labels[actor, str(msg), str(sender), str(clock), str(deadline), raw]
+
+    return list(ids.values()), edges, lean_ready_rows(ready_rows(ids, priority_frames), label)
+
 
 
 def emit_dispatch_proof(output):
@@ -786,7 +801,7 @@ def main():
     if args.checker:
         check_cli(args.checker.resolve(), output, disjoint_data, rollback_data)
         emit_dispatch_proof(output)
-    export_scalar_batch(args.rmc_jar.resolve(), output)
+    priority_states, priority_edges, priority_ready = export_scalar_batch(args.rmc_jar.resolve(), output)
     rendered_targets = ", ".join(f"live {target}" for target in targets)
     commit = f"⟨live {source}, [{action}], [{rendered_targets}]⟩"
     rendered_cover = ", ".join(f"live {vertex}" for vertex in cover)
@@ -973,19 +988,28 @@ example : AriaJournalJavaArraySend.checkOnline arrayExport 2 emittedArrayStates 
 
 def priorityArrayExport := include_str "journal-priority-array-ast.json"
 
-theorem priorityArrayOutsideReference :
-    (AriaJournalJavaArraySend.model priorityArrayExport 32).isNone = true := by native_decide
+def priorityStates : List Nat := {priority_states}
+def priorityEdges : List Edge := {lean_edges(priority_edges)}
+def priorityReady : Nat → List AriaJournalReadyFrames.Frame
+{priority_ready}
+  | _ => []
 
-theorem priorityArrayCannotCertify (states : List Nat)
-    (frames : Nat → List AriaJournalReadyFrames.Frame) (full online : List Edge)
-    (observe : Nat → Nat) (seen : List Nat) (rows : List Row) :
-    AriaJournalJavaArraySend.checkOnline priorityArrayExport 32 states frames full online
-      observe seen rows = false := by
-  cases built : AriaJournalJavaArraySend.model priorityArrayExport 32 with
-  | none => simp [AriaJournalJavaArraySend.checkOnline, built]
-  | some _ =>
-    have missing := priorityArrayOutsideReference
-    simp [built] at missing
+def checkPriorityTrace (exported : String) (frames : Nat → List AriaJournalReadyFrames.Frame)
+    (edges : List Edge) :=
+  AriaJournalJavaArraySend.checkOnline exported 32 priorityStates frames priorityEdges edges observe
+    (priorityStates.map live ++ [fault .assertion]) []
+
+theorem nativePriorityArraySend :
+    checkPriorityTrace priorityArrayExport priorityReady priorityEdges = true := by native_decide
+
+def priorityFaultsAndDecisions :=
+  AriaJournalJavaArraySend.checked_array_send_faults nativePriorityArraySend
+
+example : checkPriorityTrace priorityArrayExport
+    (fun s => if s = 0 then [] else priorityReady s) priorityEdges = false := by native_decide
+
+example : checkPriorityTrace priorityArrayExport priorityReady priorityEdges.dropLast = false :=
+  by native_decide
 
 def multiArrayExport := include_str "journal-multiactor-ast.json"
 def multiStates : List Nat := {multi_states}

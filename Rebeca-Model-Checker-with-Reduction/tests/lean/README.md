@@ -1958,7 +1958,7 @@ an alternative, actor or transition, or give a commit an invalid target,
 are rejected.
 
 The interpreter handles the supported scalar and array syntax and
-untimed sends in finite models with default priorities. This proves
+untimed sends in finite models with local or global priorities. This proves
 soundness of accepted traces against the executable reference, while
 universal completeness of Java/C++ extraction and acceptance for all
 `--journal-fragment` models remain separate obligations.
@@ -1971,10 +1971,11 @@ the native prefix and exactly preserves reference fault reachability.
 The multi-actor fixture demonstrates rejection of the raw first-error
 prefix and acceptance after guarded frontier completion.
 
-The priority variant of the multi-actor array fixture exercises an
-admission gap. Java accepts a global priority on `tick`, and the native
-fault audit dispatches it first and later reaches the assertion. Lean
-proves that the current executable array model rejects that AST and
-that no supplied frame, edge, or commit lists can certify it through
-that model. This rules out universal certificate acceptance for the
-current interpreter over the wider Java admission domain.
+The typed AST projection exports literal priority annotations. The executable
+reference orders mailboxes by message priority and enumerates the contiguous
+equal-priority prefix. In global mode it selects the best head priority
+across actors; in local mode it selects by instance priority. The native
+`PriorityArraySend` audit and Lean agree on the initial `tick` dispatch
+and the subsequent graph including the assertion. This test exercises the
+full graph certificate with no reduction commits. The default-priority
+multi-actor test still checks a native reduction commit.

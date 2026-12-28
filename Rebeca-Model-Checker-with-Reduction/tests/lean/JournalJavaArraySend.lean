@@ -190,6 +190,7 @@ private def expr : Nat → Json → Option Expr
 private abbrev Parameter := String × Shape
 private structure Message where
   tag : Nat
+  priority : Int
   sender : Nat
   args : List Value
 
@@ -214,6 +215,7 @@ private structure MailboxLayout where
   capacity : Nat
   targets : List Target
   payloadWidth : Nat
+  priorities : List (Nat × Int)
 
 private structure Context where
   actor : Nat
@@ -229,14 +231,14 @@ private def packedArgs : List Value → Option (List Int)
 private def payload (width : Nat) (args : List Value) : Option (List Nat) :=
   (packedArgs args).map (fun words => AriaScalarSnapshot.wordBytes (AriaScalarSnapshot.payload width words))
 
-/-- For untimed messages with equal declared priorities, the generated
-    FTTS queue orders by tag, sender and then unsigned payload bytes. -/
+/-- For untimed messages the FTTS queue orders by priority, tag, sender
+    and unsigned payload bytes. -/
 private def insertMessage (width : Nat) (item : Message) (queue : List Message) :
     Option (List Message) := do
   let bytes ← payload width item.args
   let keys ← queue.mapM (fun msg => do return (msg, ← payload width msg.args))
   let before := keys.takeWhile (fun (msg, raw) =>
-    (compare (msg.tag, msg.sender, raw) (item.tag, item.sender, bytes)) != .gt)
+    (compare (msg.priority, msg.tag, msg.sender, raw) (item.priority, item.tag, item.sender, bytes)) != .gt)
   return before.map Prod.fst ++ item :: (keys.drop before.length).map Prod.fst
 
 private abbrev Command := Context → Machine → Eval Machine
@@ -299,7 +301,8 @@ private def enqueue (receiver name : String) (arguments : List Expr) : Command :
   let bound ← requireValue (bind params values)
   let occupied := actor.queue.length + (if destination == c.actor && c.executing then 1 else 0)
   if occupied < layout.capacity then
-    let entry : Message := ⟨tag, c.actor, bound.map (fun field => field.2.2)⟩
+    let priority := ((layout.priorities.find? (fun row => row.1 == tag)).map Prod.snd).getD 2147483647
+    let entry : Message := ⟨tag, priority, c.actor, bound.map (fun field => field.2.2)⟩
     let queue ← requireValue (insertMessage layout.payloadWidth entry actor.queue)
     return { m with world := m.world.set destination { actor with queue := queue } }
   else .error (some .queueOverflow)
@@ -344,6 +347,8 @@ termination_by structural fuel _ => fuel
 
 private structure HandlerRow where
   target : Target
+  priority : Int
+  globalPriority : Bool
   body : Command
 
 private structure ClassProgram where
@@ -357,10 +362,12 @@ private structure ClassProgram where
 private structure InstanceProgram where
   actorClass : ClassProgram
   known : List (String × Nat)
+  priority : Int
 
 private structure Program where
   actors : List InstanceProgram
   initial : List ActorState
+  globalPriority : Bool
 
 private def handlerParameter (arg : Json) : Option Parameter := do
   let [.str "parameter", .str parameter, typeNode] ← items arg | none
@@ -373,17 +380,27 @@ private def handlerParameters (node : Json) : Option (List Parameter) := do
   | [arg] => (handlerParameter arg).map (fun parameter => [parameter])
   | _ => none
 
+private def priority (node : Json) (globalAllowed : Bool) : Option (Int × Bool) := do
+  match ← items (← field node "priorities") with
+  | [] => some (2147483647, false)
+  | [.arr annotation] =>
+    let [.str name, value] := annotation.toList | none
+    if name == "priority" || (globalAllowed && name == "globalPriority") then
+      return (← (fromJson? value : Except String Int).toOption, name == "globalPriority")
+    else none
+  | _ => none
+
 private def handlerTarget (node : Json) : Option Target := do
   let name : String ← attr node "name"
   let tag : Nat ← attr node "id"
-  let annotations : Nat ← attr node "annotations"
-  if annotations == 0 then return (name, tag, ← handlerParameters node) else none
+  return (name, tag, ← handlerParameters node)
 
 private def handlerRow (fuel : Nat) (node : Json) : Option HandlerRow := do
   let target ← handlerTarget node
   let bodyNode ← field node "body"
   let command ← stmt "local-variable" fuel bodyNode
-  return ⟨target, command⟩
+  let (rank, global) ← priority node true
+  return ⟨target, rank, global, command⟩
 
 private def width (row : HandlerRow) : Nat :=
   match row.target.2.2 with
@@ -425,7 +442,8 @@ private def classProgram (fuel : Nat) (cls : Json) : Option ClassProgram :=
     let targets := handlers.map HandlerRow.target
     if targets.map (fun entry => entry.2.1) != List.range' 1 targets.length ||
         !distinctNames (targets.map Prod.fst) then none else
-      some ⟨name, ⟨capacity, targets, handlers.foldl (fun n row => max n (width row)) 0⟩,
+      some ⟨name, ⟨capacity, targets, handlers.foldl (fun n row => max n (width row)) 0,
+        handlers.map (fun row => (row.target.2.1, row.priority))⟩,
         references, setup, ctor, handlers⟩
   | _, _, _, _, _ => none
 
@@ -433,6 +451,7 @@ private structure InstanceRow where
   name : String
   className : String
   bindings : List String
+  priority : Int
 
 private def bindingTerm (node : Json) : Option String := do
   let [.str "term", .str target, _, _, indices, suffix] ← items node | none
@@ -442,11 +461,11 @@ private def instanceRow (row : Json) : Option InstanceRow := do
   let name : String ← attr row "name"
   let className : String ← attr row "actor"
   let arguments : Nat ← attr row "arguments"
-  let annotations : Nat ← attr row "annotations"
-  if arguments != 0 || annotations != 0 then none else
+  let (rank, _) ← priority row false
+  if arguments != 0 then none else
     let terms ← items (← field row "bindingTerms")
     let refs ← terms.mapM bindingTerm
-    return ⟨name, className, refs⟩
+    return ⟨name, className, refs, rank⟩
 
 private def bindKnown (rows : List (InstanceRow × Nat)) :
     List (String × String) → List String → Option (List (String × Nat))
@@ -461,7 +480,7 @@ private def instantiate (classes : List ClassProgram) (rows : List (InstanceRow 
     (row : InstanceRow) : Option InstanceProgram :=
   match classes.find? (fun entry => entry.name == row.className) with
   | none => none
-  | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known⟩)
+  | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known, row.priority⟩)
 
 private def layoutFor (actors : List InstanceProgram) : List MailboxLayout :=
   actors.map (fun a => a.actorClass.layout)
@@ -495,8 +514,7 @@ private def initializeWorld (actors : List InstanceProgram) : Option (List Actor
   let layouts := layoutFor actors
   (actors.zipIdx.foldlM (fun world (actor, id) => initializeActor layouts world actor id) empty).toOption
 
-/-- Only equally prioritized untimed actors and messages are admitted by
-    this interpreter. Its finite worklist rejects exhaustion. -/
+/-- The interpreter schedules untimed messages and rejects worklist exhaustion. -/
 private def program (text : String) : Option Program := do
   let ast ← (Json.parse text).toOption
   let classes ← (← items (← field ast "classes")).mapM (classProgram text.length)
@@ -504,7 +522,7 @@ private def program (text : String) : Option Program := do
   if rows.isEmpty || !distinctNames (rows.map InstanceRow.name) ||
       !distinctNames (classes.map ClassProgram.name) then none else
     let actors ← rows.mapM (instantiate classes rows.zipIdx)
-    return ⟨actors, ← initializeWorld actors⟩
+    return ⟨actors, ← initializeWorld actors, classes.any (fun cls => cls.handlers.any HandlerRow.globalPriority)⟩
 
 private structure AuditRow where
   frames : List Frame
@@ -559,9 +577,20 @@ private def expandActor (p : Program) (world : World) (id : Nat) (mailbox : List
       ⟨row.frames ++ [item], row.outcomes ++ [(label, outcome)]⟩))
     (search, row)
 
+private def readyQueues (p : Program) (world : World) : List (Nat × Int × List Message) :=
+  (world.zip p.actors).zipIdx.filterMap fun ((state, actor), id) =>
+    match state.queue with
+    | [] => none
+    | head :: tail =>
+      let rank := if p.globalPriority then head.priority else actor.priority
+      some (id, rank, head :: tail.takeWhile (fun msg => msg.priority == head.priority))
+
 private def expandWorld (p : Program) (world : World) (search : Search) : Option Search := do
-  let (next, row) ← world.zipIdx.foldlM (fun (current, row) (actor, id) =>
-    expandActor p world id actor.queue current row) (search, ⟨[], []⟩)
+  let queues := readyQueues p world
+  let best := queues.foldl (fun rank entry => min rank entry.2.1) (2147483647 : Int)
+  let (next, row) ← queues.foldlM (fun (current, row) (id, rank, mailbox) =>
+    if rank == best then expandActor p world id mailbox current row else some (current, row))
+    (search, ⟨[], []⟩)
   let completed := if row.frames.isEmpty then ⟨[], [(0, .fault .deadlock)]⟩ else row
   return { next with rows := next.rows ++ [completed] }
 

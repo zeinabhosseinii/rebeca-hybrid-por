@@ -378,6 +378,15 @@ public final class HandlerAstAudit {
         return node("type", new JsonPrimitive(type.getTypeName()));
     }
 
+    private static JsonArray priorities(List<Annotation> annotations) {
+        var rows = new JsonArray();
+        for (var annotation : annotations) {
+            require(annotation.getValue() instanceof Literal, "expected literal priority");
+            rows.add(node(annotation.getIdentifier(), new JsonPrimitive(literalValue(annotation.getValue()))));
+        }
+        return rows;
+    }
+
     private static JsonObject exportJournalSyntax(RebecaModel model) {
         var classes = new JsonArray();
         for (var actor : model.getRebecaCode().getReactiveClassDeclaration()) {
@@ -408,7 +417,7 @@ public final class HandlerAstAudit {
             for (var handler : actor.getMsgsrvs()) {
                 var entry = new JsonObject();
                 entry.addProperty("name", handler.getName());
-                entry.addProperty("annotations", handler.getAnnotations().size());
+                entry.add("priorities", priorities(handler.getAnnotations()));
                 entry.addProperty("id", id++);
                 var parameters = new JsonArray();
                 for (var parameter : handler.getFormalParameters())
@@ -426,7 +435,7 @@ public final class HandlerAstAudit {
             var row = new JsonObject();
             row.addProperty("name", instance.getName());
             row.addProperty("actor", instance.getType().getTypeName());
-            row.addProperty("annotations", instance.getAnnotations().size());
+            row.add("priorities", priorities(instance.getAnnotations()));
             row.add("bindingTerms", syntaxList(instance.getBindings()));
             row.addProperty("bindings", instance.getBindings().size());
             row.addProperty("arguments", instance.getArguments().size());
