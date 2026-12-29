@@ -1581,4 +1581,267 @@ theorem publication_sound
 #print axioms selected_branches_preserved
 #print axioms checked_array_send_faults
 
+
+private def bounded (n : Nat) (r : AuditRow) :=
+  ∀ a t, (a, Outcome.advance t) ∈ r.outcomes → t < n
+
+section Bounds
+variable {lower : Nat}
+private def safe (lower : Nat) (s : Search) :=
+  lower ≤ s.worlds.length ∧ ∀ r ∈ s.rows, bounded s.worlds.length r
+
+private def pendingSafe (lower : Nat) (pair : Search × AuditRow) :=
+  safe lower pair.1 ∧ bounded pair.1.worlds.length pair.2
+
+private theorem fold_safe {A B : Type} (inv : A → Prop) {f : A → B → Option A}
+    {xs : List B} {x y : A} (h : xs.foldlM f x = some y) (hx : inv x)
+    (stepOK : ∀ a b z, inv a → f a b = some z → inv z) : inv y := by
+  induction xs generalizing x with
+  | nil => simp at h; exact h ▸ hx
+  | cons b bs ih =>
+    cases e : f x b with
+    | none => simp [List.foldlM_cons, e] at h
+    | some z => exact ih (by simpa [List.foldlM_cons, e] using h) (stepOK x b z hx e)
+
+private theorem reg_bounds (ws : List World) (w : World) :
+    ws.length ≤ (register ws w).1.length ∧ (register ws w).2 < (register ws w).1.length := by
+  unfold register
+  split
+  · rename_i h
+    exact ⟨(Nat.le_refl _), (List.findIdx?_eq_some_iff_findIdx_eq.mp h).1⟩
+  · simp
+
+private theorem add_safe {s : Search} {r : AuditRow} (h : pendingSafe lower (s,r))
+    (label : Nat) (ws : List World) (o : Outcome Nat)
+    (grow : s.worlds.length ≤ ws.length)
+    (fits : ∀ n, o = .advance n → n < ws.length) :
+    pendingSafe lower ({s with worlds := ws}, {r with outcomes := r.outcomes ++ [(label,o)]}) := by
+  refine ⟨⟨Nat.le_trans h.1.1 grow, fun row hr a t ht =>
+    Nat.lt_of_lt_of_le (h.1.2 row hr a t ht) grow⟩, ?_⟩
+  intro a t ht
+  change (a, Outcome.advance t) ∈ r.outcomes ++ [(label,o)] at ht
+  rcases List.mem_append.mp ht with old | new
+  · exact Nat.lt_of_lt_of_le (h.2 a t old) grow
+  · exact fits t (congrArg Prod.snd (List.mem_singleton.mp new)).symm
+
+private theorem actor_safe {id : Nat} (h : expandActor p w id mailbox s r = some out)
+    (hs : pendingSafe lower (s,r)) : pendingSafe lower out := by
+  unfold expandActor at h
+  cases ha : p.actors[id]? with
+  | none => simp [ha] at h
+  | some actor =>
+    simp only [ha, Option.bind_some] at h
+    apply fold_safe (pendingSafe lower) h hs
+    rintro ⟨acc,row⟩ ⟨msg,slot⟩ z ok step
+    cases hf : frame id actor.actorClass.layout.payloadWidth msg with
+    | none => simp [hf] at step
+    | some raw =>
+      cases hd : dispatch p w id slot msg with
+      | error => simp [hf, hd] at step
+      | ok results =>
+        simp only [hf, hd, Option.bind_some] at step
+        split at step
+        · contradiction
+        apply fold_safe (pendingSafe lower) step ok
+        rintro ⟨cur,audit⟩ branch dest valid done
+        cases branch with
+        | error reason =>
+          cases reason with
+          | none => simp at done
+          | some e =>
+            simp at done
+            subst dest
+            exact add_safe valid _ _ (.fault e) (Nat.le_refl _) (by simp)
+        | ok successor =>
+          simp at done
+          subst dest
+          obtain ⟨grow, fits⟩ := reg_bounds cur.worlds successor
+          exact add_safe valid _ _ (.advance _) grow (by simpa using fits)
+
+private theorem world_safe (h : expandWorld p w s = some out) (hs : safe lower s) : safe lower out := by
+  unfold expandWorld at h
+  dsimp only at h
+  generalize he : (strongest (fun (entry : Nat × Int × List Message) => entry.2.1) (readyQueues p w)).foldlM (fun (cur, row) (i, _, mail) =>
+    expandActor p w i mail cur row) (s, (⟨[], []⟩ : AuditRow)) = option at h
+  cases option with
+  | none => contradiction
+  | some pair =>
+    obtain ⟨next,row⟩ := pair
+    have ok : pendingSafe lower (next,row) := by
+      apply fold_safe (pendingSafe lower) he
+      · exact ⟨hs, by simp [bounded]⟩
+      · rintro ⟨cur,r⟩ ⟨i,_,mail⟩ z inv step
+        exact actor_safe step inv
+    cases h
+    refine ⟨ok.1.1, ?_⟩
+    intro r hr
+    rcases List.mem_append.mp hr with old | new
+    · exact ok.1.2 r old
+    · rw [List.mem_singleton.mp new]
+      split
+      · simp [bounded]
+      · exact ok.2
+
+private theorem exploration_safe (fuel : Nat)
+    (done : explore p fuel s = some result) (hs : safe lower s) : safe lower result := by
+  have finish : ∀ x, finishSearch x = some result → safe lower x → safe lower result := by
+    intro x h hx
+    unfold finishSearch at h
+    split at h
+    · cases h; exact hx
+    · contradiction
+  induction fuel generalizing s with
+  | zero => exact finish s done hs
+  | succ n ih =>
+    cases found : s.worlds[s.rows.length]? with
+    | none => exact finish s (by simpa only [explore, found] using done) hs
+    | some world =>
+      cases expanded : expandWorld p world s with
+      | none => simp [explore, found, expanded] at done
+      | some next =>
+        exact ih (by simpa only [explore, found, expanded, Option.bind_some] using done)
+          (world_safe expanded hs)
+
+end Bounds
+
+private theorem fault_listed (states : List Nat) (e : Failure) :
+    fault e ∈ auditVertices states := by
+  apply List.mem_append_right
+  exact List.mem_map.mpr ⟨faultOffset e, List.mem_range.mpr (by cases e <;> decide), rfl⟩
+
+private theorem listed_edges {states : List Nat} {ref : Expansion Nat}
+    (targets : ∀ s ∈ states, ∀ a t, (a, Outcome.advance t) ∈ ref s → t ∈ states) :
+    ∀ e ∈ edgesOf states ref, e.2.2 ∈ auditVertices states := by
+  intro e he
+  obtain ⟨s, hs, h⟩ := List.mem_flatMap.mp he
+  obtain ⟨⟨a, result⟩, hr, rfl⟩ := List.mem_map.mp h
+  cases result with
+  | fault reason => exact fault_listed states reason
+  | advance t => exact List.mem_append_left _ (List.mem_map_of_mem (targets s hs a t hr))
+
+private theorem single_closed (done : explore p fuel ⟨[initial], [], []⟩ = some result) :
+    0 ∈ List.range result.rows.length ∧
+    ∀ e ∈ edgesOf (List.range result.rows.length)
+      (fun s => (result.rows[s]?.map AuditRow.outcomes).getD []),
+      e.2.2 ∈ auditVertices (List.range result.rows.length) := by
+  have valid := exploration_safe (lower := 1) fuel done ⟨by simp, by simp⟩
+  have eq := exploration_rows_cover_worlds fuel done
+  refine ⟨List.mem_range.mpr (eq.symm ▸ valid.1), listed_edges ?_⟩
+  intro s hs a t ht
+  cases found : result.rows[s]? with
+  | none => simp [found] at ht
+  | some row =>
+    apply List.mem_range.mpr
+    rw [eq]
+    exact valid.2 row (List.mem_of_getElem? found) a t (by simpa [found] using ht)
+
+private theorem seed_bounds (bs : List (Eval World)) (ws : List World)
+    (h : seedWorlds bs ws = some (final, edges)) :
+    ws.length ≤ final.length ∧ ∀ a t, (a, Outcome.advance t) ∈ edges → t ≤ final.length := by
+  induction bs generalizing ws edges with
+  | nil => simp [seedWorlds] at h; obtain ⟨rfl,rfl⟩ := h; simp
+  | cons x rest ih =>
+    cases x with
+    | error err =>
+      cases err with
+      | none => simp [seedWorlds] at h
+      | some e =>
+        cases he : seedWorlds rest ws with
+        | none => simp [seedWorlds, he] at h
+        | some pair =>
+          obtain ⟨v,es⟩ := pair
+          simp [seedWorlds, he] at h
+          obtain ⟨rfl,rfl⟩ := h
+          simpa using ih ws he
+    | ok w =>
+      cases he : seedWorlds rest (register ws w).1 with
+      | none => simp [seedWorlds, he] at h
+      | some pair =>
+        obtain ⟨v,es⟩ := pair
+        simp [seedWorlds, he] at h
+        obtain ⟨rfl,rfl⟩ := h
+        obtain ⟨grow, fits⟩ := reg_bounds ws w
+        obtain ⟨more, old⟩ := ih _ he
+        refine ⟨Nat.le_trans grow more, ?_⟩
+        intro a t entry
+        rcases List.mem_cons.mp entry with first | tail
+        · cases first; exact Nat.le_trans fits more
+        · exact old a t tail
+
+theorem model_closed
+    (built : model exported fuel = some (states, frames, reference)) :
+    0 ∈ states ∧ ∀ e ∈ edgesOf states reference, e.2.2 ∈ auditVertices states := by
+  unfold model at built
+  cases parsed : program exported with
+  | none => simp [parsed] at built
+  | some p =>
+    simp only [parsed, Bind.bind, Option.bind] at built
+    split at built
+    · contradiction
+    · contradiction
+    · cases built
+      refine ⟨by simp, listed_edges ?_⟩
+      simp
+    · rename_i initial _
+      cases done : explore p fuel ⟨[initial], [], []⟩ with
+      | none => simp [done] at built
+      | some result =>
+        simp only [done, Option.bind_some] at built
+        cases built
+        exact single_closed done
+    · cases seeded : seedWorlds p.initial [] with
+      | none => simp [seeded] at built
+      | some pair =>
+        obtain ⟨seeds, edges⟩ := pair
+        cases done : explore p fuel ⟨seeds, [], []⟩ with
+        | none => simp [seeded, done] at built
+        | some result =>
+          simp only [seeded, done, Option.bind_some] at built
+          cases built
+          have valid := exploration_safe (lower := seeds.length) fuel done ⟨by simp, by simp⟩
+          have eq := exploration_rows_cover_worlds fuel done
+          refine ⟨by simp, listed_edges ?_⟩
+          intro s hs a t ht
+          simp only [List.mem_range, List.length_cons, List.length_map, eq]
+          cases s with
+          | zero =>
+            exact Nat.lt_succ_of_le (Nat.le_trans ((seed_bounds _ _ seeded).2 a t ht) valid.1)
+          | succ n =>
+            cases found : result.rows[n]? with
+            | none => simp [found] at ht
+            | some row =>
+              simp [found] at ht
+              obtain ⟨label, o, mem, same⟩ := ht
+              cases o with
+              | fault => simp [shiftInitial] at same
+              | advance dest =>
+                simp [shiftInitial] at same
+                have lt := valid.2 row (List.mem_of_getElem? found) label dest mem
+                omega
+
+/-- Successful exploration alone suffices: no initial-membership, closure or
+    certificate-acceptance hypothesis is needed for the reference graph. -/
+theorem explored_publication
+    (built : model exported fuel = some (states, frames, reference))
+    (raw : List Edge) (observe : Nat → Nat) (seen : List Nat) (rows : List Row)
+    (frontier : List Nat) :
+    ∃ edges commits, publishRun exported fuel states frames (edgesOf states reference)
+      raw observe seen rows frontier = some (edges, commits) ∧
+      (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph reference))
+        (.live 0) (.observed reason) ↔
+        AriaCond.Path (AriaPorSafety.Erase (step edges)) (live 0) (fault reason)) ∧
+      (∀ row ∈ commits,
+        edges.filter (fun e => e.1 == row.source) = raw.filter (fun e => e.1 == row.source) ∧
+        AriaJournalFaultAwareAudit.CommitValid (edgesOf states reference) edges observe
+          (AriaJournalTranscriptProducer.proposal states (edgesOf states reference) edges seen commits).rank row) := by
+  obtain ⟨start, closed⟩ := model_closed built
+  obtain ⟨⟨edges, commits⟩, pub⟩ := publication_total built start closed raw observe seen rows frontier
+  obtain ⟨expected, ref, same, _, _, _, _, faults, valid⟩ := publication_sound pub
+  rw [built] at same
+  cases same
+  exact ⟨edges, commits, pub, faults, valid⟩
+
+#print axioms model_closed
+#print axioms explored_publication
+
 end AriaJournalJavaArraySend
