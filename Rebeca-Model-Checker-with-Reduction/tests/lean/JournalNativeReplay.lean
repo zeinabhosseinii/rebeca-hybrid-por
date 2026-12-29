@@ -26,11 +26,19 @@ def failure : String → Option Nat
   | "arrayBounds" => some (fault .arrayBounds)
   | _ => none
 
+def Trace.ordinal (t : Trace) (s a k : String) (act : Nat) :=
+  let prior := t.slots.reverse.takeWhile fun entry => entry.1 != (s,a,k)
+  (prior.filter fun entry => entry.1.1 == s && entry.2 == act).length
+
 def Trace.names (t : Trace) : Names where
   state := fun s => (t.ids.lookup s).map live
   action := fun s a k => t.slots.lookup (s,a,k)
   actor := fun a => t.actors.lookup a
   failure := failure
+  width := fun s a k => do
+    let id ← t.ids.lookup s
+    let act ← t.slots.lookup (s,a,k)
+    (t.widths id act)[t.ordinal s a k act]?
 
 def bindId (t : Trace) (key : String) (id : Nat) : Option Trace := do
   match t.ids.lookup key with
@@ -112,8 +120,7 @@ def advance (ready : Nat → List Frame) (full : List Edge) (t : Trace) (s a k :
   let outcomes := full.filter fun e => e.1 == src && e.2.1 == act
   let id ← t.ids.lookup s
   let count := ((ready id).filter fun f => f.slot.label == act).length
-  let prior := t.slots.reverse.takeWhile fun entry => entry.1 != (s,a,k)
-  let ordinal := (prior.filter fun entry => entry.1.1 == s && entry.2 == act).length
+  let ordinal := t.ordinal s a k act
   let sizes := t.widths id act
   guard (sizes.length == count && sizes.sum == outcomes.length)
   let idx ← branchIndex sizes ordinal i more
@@ -132,18 +139,16 @@ def recordCommit (ready : Nat → List Frame) (full : List Edge) (t : Trace) (s 
   let src ← t.names.state s
   guard (!t.rows.any (fun r => r.source == src))
   let owner ← t.actors.lookup name
-  let pairs ← commitPairs ks targets
+  let groups ← commitGroups t.names s owner ks targets
   let mut next := t
   let mut chosen := []
   let mut destinations := []
-  for (k,d) in pairs do
+  for (k,ds) in groups do
     let act ← t.names.action s owner k
-    let id ← t.ids.lookup s
-    guard ((full.filter fun e => e.1 == src && e.2.1 == act).length ==
-      ((ready id).filter fun f => f.slot.label == act).length)
-    next ← advance ready full next s owner k 0 false "advance" d
     chosen := act :: chosen
-    destinations := (← next.names.state d) :: destinations
+    for (d,i) in ds.zipIdx do
+      next ← advance ready full next s owner k i (i + 1 < ds.length) "advance" d
+      destinations := (← next.names.state d) :: destinations
   return {next with rows := t.rows ++ [⟨src,chosen.reverse,destinations.reverse⟩]}
 
 def scan (online : Bool) (ready : Nat → List Frame) (full : List Edge)

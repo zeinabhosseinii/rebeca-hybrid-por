@@ -50,7 +50,7 @@ Build JournalNativeReplay with its imports and use fresh output directories:
 
 ```sh
 out=$(mktemp -d)
-for model in EqualQueues SenderChoice MultiActorArraySend Many Pair LongChain RepeatedChoice; do
+for model in EqualQueues SenderChoice MultiActorArraySend Many Pair LongChain RepeatedChoice ChoiceCommit; do
   python3 tests/check_native_replay.py tests/fixtures/Journal$model.rebeca "$out/$model"
   lean "$out/$model/Replay.lean"
 done
@@ -69,7 +69,7 @@ EqualQueues checks this with two identical queues and different field values.
 
 This checks consistency of observable transitions, not native memory equality.
 The format assumes a single initial root, zero time bundle, reference order
-within each actor, adjacent ready slot/frame records, and commits with one target per slot.
+within each actor, adjacent ready slot/frame records, and ordered commit targets.
 It does not prove that the compiler emits these records for every input.
 The full log must contain instrumented actor bindings. The exhaustive run is
 separate evidence, never a repair of missing online transitions.
@@ -77,7 +77,7 @@ separate evidence, never a repair of missing online transitions.
 Many selects two distinct handlers in one native decision. Pair selects
 two parameter values of one handler. The checker preserves slot order and
 target multiplicity, refusing duplicate slot numbers and unmatched counts.
-It does not infer a partition if a selected slot has multiple outcomes.
+It derives the partition for a committed slot from the reference dispatch.
 LongChain requires 257 state expansions. The full log supplies a budget,
 not a completeness assumption: the reference must still close and all
 logged edges must match it. These tests use no online frontier repair.
@@ -112,5 +112,20 @@ to one slot is rejected even when the edge multiset is unchanged.
 branchIndex_complete and branchIndex_lookup cover arbitrary finite lists
 of branch lists. They do not prove that native dispatch generates those
 lists. The full and online FTTS_AUDIT ATTEMPT paths support repeated
-nondeterministic frames. POR_COMMIT still requires one target per slot.
+nondeterministic frames.
 Computing the branch counts currently repeats the reference exploration.
+
+## Multiple successful branches in a partial commit
+
+ChoiceCommit has two identical ready slots with two successful outcomes
+each. The producer emits the two slot numbers once and four target IDs.
+The replay checker groups the IDs using the independently evaluated branch
+counts, preserving order and duplicates. The standalone Names decoder
+defaults to one outcome for older callers without reference widths.
+
+publish_roundtrip and unpack_exact prove the two directions of the list
+encoding. commitGroups_complete lifts this result to parsed slot names
+given valid distinct numeric slots, nonempty groups, and agreement between
+the number of successful trials and reference widths. This last condition
+is checked on the replayed executions. A proof that every native execution
+meets it still requires a semantic link from the emitted handler to dispatch.

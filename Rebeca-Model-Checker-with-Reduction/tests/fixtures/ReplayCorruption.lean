@@ -29,4 +29,10 @@ def repeated := (include_str "RepeatedChoice/Model.json", include_str "RepeatedC
 -- Same multiset of edges, but all four branches falsely attributed to slot zero.
 example : run repeated "ATTEMPT 2_0 1 1 " "ATTEMPT 2_0 1 0 " = true := by native_decide
 example : run repeated "ATTEMPT 2_0 1 1 0 1" "ATTEMPT 2_0 1 1 0 0" = true := by native_decide
+def choices := (include_str "ChoiceCommit/Model.json", include_str "ChoiceCommit/full.trace",
+  include_str "ChoiceCommit/online.trace")
+
+example : run choices "0,1, 4_0 4_0 4_0 4_0" "0,1, 4_0 4_0 4_0" = true := by native_decide
+example : run choices "0,1, 4_0 4_0 4_0 4_0" "0,1, 4_0 4_0 4_0 4_0 4_0" = true := by native_decide
+example : run choices "0,1, 4_0 4_0 4_0 4_0" "0,1, 4_0 4_0 1_0 4_0" = true := by native_decide
 end Corruption
