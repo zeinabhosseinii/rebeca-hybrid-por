@@ -277,6 +277,31 @@ def multi_online(jar, source, output, ready, edges, label):
     return online, (source_id, choices, [online_ids[target] for target in targets]), seen, frontier
 
 
+def single_ready_case(jar, output):
+    source = ROOT / "tests/fixtures/JournalSingleReady.rebeca"
+    full, online = output / "pulse-full", output / "pulse-online"
+    rows, frames = audit(jar, source, full, actor_bindings=True)
+    if (rows != {"1_0": [(0, 0, "advance", "1_0")]} or read_actor_bindings(full) != [[0]]
+            or frames != {("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "-")}):
+        raise ValueError("Unexpected single-ready reference")
+    generated = generate(jar, source, online, "--aria")
+    if generated.returncode or not (online / "TimedModelChecker.cpp").is_file():
+        raise ValueError(generated.stdout)
+    result = compile_run(online, ["-DPOR_DIAGNOSTICS", "-DEXPORT_STATE_SPACE"])
+    graph = ET.parse(online / "statespace.xml").getroot()
+    diagnostics = (online / "errors.log").read_text().splitlines()
+    # Read actual edges. The report's store counter also counts the initial node.
+    transitions = [(t.attrib["source"], t.attrib["destination"],
+                    t.find("messageserver").attrib["title"].lower()) for t in graph.findall("transition")]
+    if (result["result"] != "satisfied" or result["states"] != 1
+            or transitions != [("1_0", "1_0", "tick")]
+            or [x for x in diagnostics if x.startswith("POR_READY_FRAME ")] !=
+               ["POR_READY_FRAME 1_0 0 0 1 0 0 2147483647 -"]
+            or any(x.startswith("POR_COMMIT ") for x in diagnostics)
+            or not any("accepted=1" in x and "exhaustive=1" in x for x in diagnostics)):
+        raise ValueError("Expected one exhaustive action and no reduction commits")
+
+
 def multi_actor_case(jar, output, source=None):
     if source is None:
         source = ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca"
@@ -564,6 +589,7 @@ def export_scalar_batch(jar, output):
         subprocess.run(["java", "-cp", classpath, "HandlerAstAudit", source, output / name, mode],
                        check=True, timeout=90)
 
+    export(ROOT / "tests/fixtures/JournalSingleReady.rebeca", "Single.json", "--journal-syntax")
     export(output / "DynamicChoice.rebeca", "DynamicChoice.json", "--journal-syntax")
     export(ROOT / "tests/fixtures/JournalBranchChoice.rebeca", "BranchChoice.json", "--journal-syntax")
     export(output / "IndependentFault.rebeca", "journal-handler-ast.json", "--scalar-batch")
@@ -996,6 +1022,10 @@ def strictMulti (full online : List Edge) (frontier : List Nat) (rows : List Row
 theorem strictAccepted :
     strictMulti multiEdges multiOnlineEdges multiFrontier [multiOnlineCommit] =
       some multiCompletedEdges := by native_decide
+example : AriaJournalJavaArraySend.strictReduction multiArrayExport [[0],[1,0]] 32
+    multiStates multiReady multiEdges multiOnlineEdges observe
+    ({multi_seen}.map live ++ [fault .assertion]) [multiOnlineCommit] multiFrontier =
+    some multiCompletedEdges := by native_decide
 def strictGuarantee := AriaJournalJavaArraySend.strict_sound strictAccepted
 example : strictMulti multiEdges multiOnlineEdges [] [multiOnlineCommit] = none := by native_decide
 example : strictMulti multiEdges.tail multiOnlineEdges multiFrontier [multiOnlineCommit] =
@@ -1037,6 +1067,7 @@ def main():
         branch = pool.submit(audit, args.rmc_jar.resolve(),
                              ROOT / "tests/fixtures/JournalBranchChoice.rebeca",
                              output / "branch-choice", actor_bindings=True)
+        pulse = pool.submit(single_ready_case, args.rmc_jar.resolve(), output)
         dynamic = pool.submit(dynamic_text_case, args.rmc_jar.resolve(), output)
         disjoint = pool.submit(disjoint_case, args.rmc_jar.resolve(), output)
         array = pool.submit(array_case, args.rmc_jar.resolve(), output)
@@ -1051,6 +1082,7 @@ def main():
         array_states, array_edges, payload, array_frames = array.result()
         initial_states, initial_edges = constructor.result()
         rollback_data = rollback.result()
+        pulse.result()
         dynamic.result()
         branch.result()
         choice_edges = []
@@ -1329,6 +1361,19 @@ def parameterWriteFaults :=
 def choiceReady : Nat → List AriaJournalReadyFrames.Frame
   | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, []⟩]
   | _ => []
+
+def pulseEdges : List Edge := [(live 0,1,live 0)]
+def pulseRun (seen : List Nat) (raw : List Edge) :=
+  AriaJournalJavaArraySend.strictRun (include_str "Single.json") [[0]] 2 [0] choiceReady
+    pulseEdges raw observe seen [] []
+
+theorem pulseAccepted : pulseRun [live 0] pulseEdges = some pulseEdges := by native_decide
+def pulseGuarantee := AriaJournalJavaArraySend.strict_sound pulseAccepted
+-- Even when the edge lists coincide, a bad visited set must not pass via fallback.
+example : pulseRun [] pulseEdges = none := by native_decide
+example : pulseRun [live 0] [] = none := by native_decide
+example : AriaJournalJavaArraySend.strictReduction (include_str "Single.json") [[0]]
+    2 [0] choiceReady pulseEdges pulseEdges observe [live 0] [] [] = none := by native_decide
 
 def simpleEdges : List Edge := {lean_edges(choice_edges[0])}
 def branchEdges : List Edge := {lean_edges(choice_edges[1])}

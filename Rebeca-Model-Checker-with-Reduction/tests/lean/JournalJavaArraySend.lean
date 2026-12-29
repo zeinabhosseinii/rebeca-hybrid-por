@@ -1856,38 +1856,66 @@ theorem explored_publication
 #print axioms model_closed
 #print axioms explored_publication
 
-/-- Strict audit for a nonempty native reduction transcript. No full-search
-    substitution can satisfy this check, since that would erase all commits. -/
+/-- Check the submitted proposal itself, including runs with no reduction.
+    The fallback publication function is never used to decide acceptance. -/
 def strictRun (exported : String) (bindings : List (List Nat)) (fuel : Nat)
     (states : List Nat) (emitted : Nat → List Frame) (full raw : List Edge)
     (observe : Nat → Nat) (seen : List Nat) (rows : List Row) (frontier : List Nat) :
     Option (List Edge) := do
-  if rows.isEmpty then none
   let edges ← completeFrontier full raw rows frontier
-  if checkNativeRun exported bindings fuel states emitted full edges observe seen rows
+  let (visited, expected, reference) ← model exported fuel
+  if checkActorBindings exported bindings && states == visited &&
+      checkFrames states expected emitted &&
+      AriaJournalFaultAwareAudit.checkProposal 0 states reference full observe
+        (AriaJournalTranscriptProducer.proposal states full edges seen rows)
     then some edges else none
 
-private theorem proposal_required
-    (nonempty : rows ≠ [])
-    (ok : AriaJournalTranscriptProducer.checkOnline 0 states reference
-      full edges observe seen rows = true) :
-    AriaJournalFaultAwareAudit.checkProposal 0 states reference full observe
-      (AriaJournalTranscriptProducer.proposal states full edges seen rows) = true := by
-  have certified : AriaJournalTranscriptProducer.certify 0 states reference full edges
-      observe seen rows = some ⟨edges, rows⟩ := by
-    simpa only [AriaJournalTranscriptProducer.checkOnline, beq_iff_eq] using ok
-  unfold AriaJournalTranscriptProducer.certify AriaJournalFaultAwareAudit.publish at certified
-  split at certified
-  · split at certified
-    · assumption
-    · cases certified
-      contradiction
-  · contradiction
+/-- Request proof of an actual reduction, excluding exhaustive executions. -/
+def strictReduction (exported : String) (bindings : List (List Nat)) (fuel : Nat)
+    (states : List Nat) (emitted : Nat → List Frame) (full raw : List Edge)
+    (observe : Nat → Nat) (seen : List Nat) (rows : List Row) (frontier : List Nat) :=
+  if rows.isEmpty then none else
+    strictRun exported bindings fuel states emitted full raw observe seen rows frontier
+
+theorem strict_iff :
+    strictRun exported bindings fuel states emitted full raw observe seen rows frontier = some edges ↔
+    completeFrontier full raw rows frontier = some edges ∧
+    expectedActorBindings exported = some bindings ∧
+    ∃ expected reference, model exported fuel = some (states, expected, reference) ∧
+      checkFrames states expected emitted = true ∧
+      AriaJournalFaultAwareAudit.checkProposal 0 states reference full observe
+        (AriaJournalTranscriptProducer.proposal states full edges seen rows) = true := by
+  cases h : completeFrontier full raw rows frontier with
+  | none => simp [strictRun, h]
+  | some completed =>
+    cases m : model exported fuel with
+    | none => simp [strictRun, h, m]
+    | some tuple =>
+      obtain ⟨visited, expected, reference⟩ := tuple
+      by_cases eq : completed = edges
+      · subst completed
+        by_cases hs : states = visited
+        · subst visited
+          simp [strictRun, h, m, checkActorBindings, and_assoc]
+        · simp [strictRun, h, m, hs, Ne.symm hs]
+      · simp [strictRun, h, m, eq]
+
+private theorem proposal_exact
+    (valid : AriaJournalFaultAwareAudit.checkProposal 0 states reference full observe
+      (AriaJournalTranscriptProducer.proposal states full edges seen rows) = true) :
+    AriaJournalTranscriptProducer.checkOnline 0 states reference full edges observe seen rows = true := by
+  have audit := valid
+  simp only [AriaJournalFaultAwareAudit.checkProposal, AriaJournalFaultAwareAudit.checkFaultPolicy,
+    Bool.and_eq_true] at audit
+  unfold AriaJournalTranscriptProducer.checkOnline AriaJournalTranscriptProducer.certify
+    AriaJournalFaultAwareAudit.publish
+  rw [if_pos audit.2.1.1, if_pos valid]
+  exact beq_iff_eq.mpr rfl
 
 theorem strict_sound
     (accepted : strictRun exported bindings fuel states emitted full raw observe seen rows
       frontier = some edges) :
-    expectedActorBindings exported = some bindings ∧ rows ≠ [] ∧
+    expectedActorBindings exported = some bindings ∧
     ∃ expected reference, model exported fuel = some (states, expected, reference) ∧
       full = edgesOf states reference ∧ 0 ∈ states ∧
       (∀ e ∈ full, e.2.2 ∈ auditVertices states) ∧
@@ -1901,22 +1929,56 @@ theorem strict_sound
         edges.filter (fun e => e.1 == row.source) = raw.filter (fun e => e.1 == row.source) ∧
         AriaJournalFaultAwareAudit.CommitValid full edges observe
           (AriaJournalTranscriptProducer.proposal states full edges seen rows).rank row) := by
-  have nonempty : rows ≠ [] := by
-    intro eq
-    simp [strictRun, eq] at accepted
-  cases h : completeFrontier full raw rows frontier with
-  | none => simp [strictRun, nonempty, h] at accepted
-  | some completed =>
-    simp [strictRun, nonempty, h] at accepted
-    obtain ⟨ok, rfl⟩ := accepted
-    obtain ⟨bindingsOK, expected, reference, built, eq, frames, faults, valid⟩ :=
-      checked_native_run_preserves_faults ok
-    obtain ⟨start, closed⟩ := model_closed built
-    simp only [checkNativeRun, checkOnline, built, Bool.and_eq_true] at ok
-    exact ⟨bindingsOK, nonempty, expected, reference, built, eq, start, eq.symm ▸ closed,
-      proposal_required nonempty ok.2.2, frames, faults,
-      fun row mem => ⟨AriaJournalTranscriptProducer.completed_frontier_keeps_commit_edges h mem,
-        valid row mem⟩⟩
+  obtain ⟨completed, bindingsOK, expected, reference, built, frames, valid⟩ :=
+    strict_iff.mp accepted
+  have online : checkOnline exported fuel states emitted full edges observe seen rows = true := by
+    simp [checkOnline, built, frames, proposal_exact valid]
+  obtain ⟨_, _, same, eq, occurs, faults, commits⟩ := checked_array_send_faults online
+  rw [built] at same
+  cases same
+  obtain ⟨start, closed⟩ := model_closed built
+  exact ⟨bindingsOK, expected, reference, built, eq, start, eq.symm ▸ closed,
+    valid, occurs, faults, fun row mem =>
+    ⟨AriaJournalTranscriptProducer.completed_frontier_keeps_commit_edges completed mem,
+     commits row mem⟩⟩
 
+theorem strictReduction_iff :
+    strictReduction exported bindings fuel states emitted full raw observe seen rows frontier =
+      some edges ↔ rows ≠ [] ∧
+        strictRun exported bindings fuel states emitted full raw observe seen rows frontier =
+          some edges := by
+  by_cases h : rows = [] <;> simp [strictReduction, h]
+
+/-- On nonempty transcripts the direct verifier accepts exactly the same
+    completed native runs as the original strict verifier. -/
+theorem reduction_exact (nonempty : rows ≠ []) :
+    strictReduction exported bindings fuel states emitted full raw observe seen rows frontier =
+      some edges ↔ completeFrontier full raw rows frontier = some edges ∧
+        checkNativeRun exported bindings fuel states emitted full edges observe seen rows = true := by
+  rw [strictReduction_iff, strict_iff]
+  constructor
+  · rintro ⟨_, completed, bound, expected, reference, built, frames, proposalOK⟩
+    refine ⟨completed, ?_⟩
+    simp [checkNativeRun, checkActorBindings, bound, checkOnline, built, frames,
+      proposal_exact proposalOK]
+  · rintro ⟨completed, ok⟩
+    obtain ⟨binding, expected, reference, built, _, _, _, _⟩ :=
+      checked_native_run_preserves_faults ok
+    simp only [checkNativeRun, checkOnline, built, Bool.and_eq_true] at ok
+    have certified : AriaJournalTranscriptProducer.certify 0 states reference full edges
+        observe seen rows = some ⟨edges, rows⟩ := by
+      simpa only [AriaJournalTranscriptProducer.checkOnline, beq_iff_eq] using ok.2.2
+    refine ⟨nonempty, completed, binding, expected, reference, built, ok.2.1.2, ?_⟩
+    unfold AriaJournalTranscriptProducer.certify AriaJournalFaultAwareAudit.publish at certified
+    split at certified
+    · split at certified
+      · assumption
+      · cases certified
+        contradiction
+    · contradiction
+
+
+#print axioms reduction_exact
 #print axioms strict_sound
+#print axioms strict_iff
 end AriaJournalJavaArraySend

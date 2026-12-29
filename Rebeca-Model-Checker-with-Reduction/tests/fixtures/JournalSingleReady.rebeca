@@ -1,0 +1,5 @@
+reactiveclass Pulse(2) {
+    Pulse() { self.tick(); }
+    msgsrv tick() { self.tick(); }
+}
+main { Pulse pulse():(); }
