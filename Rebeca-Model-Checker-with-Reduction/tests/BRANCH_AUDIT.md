@@ -129,3 +129,27 @@ given valid distinct numeric slots, nonempty groups, and agreement between
 the number of successful trials and reference widths. This last condition
 is checked on the replayed executions. A proof that every native execution
 meets it still requires a semantic link from the emitted handler to dispatch.
+
+## Identity casts and ordered block replay
+
+Build JournalOrderedHandler before JournalJavaArraySend, then build
+JournalNativeGuardText and JournalNativeReplay. Run the following in a fresh
+directory with the test Lean modules on LEAN_PATH.
+
+```sh
+python3 tests/check_identity_cast.py /tmp/identity-cast
+lean /tmp/identity-cast/IdentityCast.lean
+```
+
+The test checks the generated assertion handler against the exported Java AST,
+rejects altered Boolean and actor cast tokens, and checks both native traces.
+The interpreter supports Boolean identity casts and casts of scalar actor
+terms whose declared type is exactly the target. Cross-class casts are outside
+this rule.
+
+AriaOrderedHandler.emitted_block equates depth-first cursor replay and
+ordered block execution for arbitrary lists of semantic steps. Its application
+to sequenceCommands retains the exact list of outcomes, including duplicate
+successes and errors. The two sides share primitive step semantics. The
+theorem does not show that arbitrary generated C++ primitives implement those
+steps, or that Java always exports the correct source AST.

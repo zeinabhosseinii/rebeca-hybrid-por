@@ -1,3 +1,4 @@
+import JournalOrderedHandler
 import JournalJavaDispatch
 import JournalArrayArgument
 import JournalScalarGuards
@@ -392,6 +393,30 @@ private theorem integral_cast_exact (target : Kind) (operand : Eval Int32) :
     operand.map (integralCast AriaJournalScalarGuards.reference target) := by
   rw [AriaJournalScalarGuards.arithmetic_exact]
 
+/-- Restrict actor identity casts to typed scalar references. The frontend
+    excludes inheritance. No cross-class downcast is inferred here. -/
+def sameActorOperand (target : String) (operand : Json) : Bool := Id.run do
+  if (kind target).isSome then return false
+  let some [.str "term", _, _, ty, indices, suffix] := items operand | return false
+  return items ty == some [.str "type", .str target] &&
+    items indices == some [] && items suffix == some [.str "absent"]
+
+private def identityCast (actor : Bool) (x : Eval Value) : Eval Value := do
+  let value ← x
+  match actor, value with
+  | true, .actor _ | false, .flag _ => return value
+  | _, _ => .error none
+
+private theorem identityCast_exact (actor : Bool) (x : Eval Value)
+    (typed : ∀ v, x = .ok v → match actor, v with
+      | true, .actor _ | false, .flag _ => True
+      | _, _ => False) : identityCast actor x = x := by
+  cases x with
+  | error => rfl
+  | ok v =>
+    have h := typed v rfl
+    cases actor <;> cases v <;> first | rfl | contradiction
+
 private def expr : Nat → Json → Option Expr
   | 0, _ => none
   | fuel + 1, node => do
@@ -404,10 +429,13 @@ private def expr : Nat → Json → Option Expr
         return calcBinary op (← expr fuel left) (← expr fuel right)
       else none
     | [.str "cast", typeNode, operand] =>
-      let .scalar target ← shape typeNode | none
       let child ← expr fuel operand
+      let [.str "type", .str name] ← items typeNode | none
+      if sameActorOperand name operand then return fun vars => identityCast true (child vars)
+      let target ← kind name
       match target with
-      | .flag | .ref _ => none
+      | .flag => return fun vars => identityCast false (child vars)
+      | .ref _ => none
       | .word | .short | .byte =>
         return fun vars => ((child vars >>= word).map
           (integralCast AriaJournalScalarGuards.reference target)).map Value.word
@@ -638,14 +666,6 @@ private def call (fuel : Nat) (receiver : Variable) (node : Json) : Option Singl
       if ← guardValue m.vars >>= flag then return m else .error (some .assertion)
   else none
 
--- A failed branch terminates only itself. Each successful branch supplies its
--- own immutable machine to the continuation, including its private queue copy.
-def branchBind {E A B : Type} (xs : List (Except E A))
-    (k : A → List (Except E B)) : List (Except E B) :=
-  xs.flatMap fun x => match x with
-    | .error e => [.error e]
-    | .ok a => k a
-
 theorem branchBind_exact {E A B : Type} (xs : List (Except E A))
     (k : A → List (Except E B)) (out : Except E B) :
     out ∈ branchBind xs k ↔
@@ -685,6 +705,15 @@ private def single (cmd : Single) : Command := fun c m => [cmd c m]
 
 private def sequenceCommands (code : List Command) : Command := fun c m =>
   (code.map (fun cmd => cmd c)).foldl branchBind [.ok m]
+
+/-- Specialize ordered dynamic replay to the exact commands used for
+    decoded blocks, retaining successful worlds, faults and multiplicity. -/
+private theorem sequenceCommands_ordered (code : List Command) (c : Context) (m : Machine)
+    (out : List (Eval Machine)) :
+    AriaNativeRuntimeInvariants.Emits
+      [⟨0,[AriaOrderedHandler.plan (code.map (fun cmd => cmd c)) (.ok m)]⟩] out ↔
+      out = sequenceCommands code c m :=
+  AriaOrderedHandler.emitted_block _ _ _
 
 private theorem sequenceCommands_exact (code : List Command) (c : Context) (m : Machine)
     (out : Eval Machine) :

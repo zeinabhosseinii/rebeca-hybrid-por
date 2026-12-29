@@ -1,0 +1,11 @@
+reactiveclass A(2) {
+    A() { self.choose(); }
+    msgsrv choose() {
+        boolean b = ?(false, true);
+        self.run(b);
+    }
+    msgsrv run(boolean b) {
+        assertion((boolean)(b && (A)self == self));
+    }
+}
+main { A a():(); }

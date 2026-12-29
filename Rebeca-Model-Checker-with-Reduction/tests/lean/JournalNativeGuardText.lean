@@ -127,7 +127,10 @@ private def operandTokens (line : Nat) (params : List (String × String)) : Nat 
       let arg ← operandTokens line params fuel operand
       if ["short", "byte"].contains target then
         return ["ariaJournalNarrow", "<", target, ">", "("] ++ arg ++ [")"]
-      if target == "int" then return ["(", "(", "int", ")"] ++ arg ++ [")"]
+      if target == "int" || target == "boolean" then
+        return ["(", "(", target, ")"] ++ arg ++ [")"]
+      if sameActorOperand target operand then
+        return ["(", "dynamic_cast", "<", target ++ "Actor", "*", ">", "("] ++ arg ++ [")", ")"]
       none
     | [.str "literal", ty, .str value] =>
       let [.str "type", .str kind] ← items ty | none
