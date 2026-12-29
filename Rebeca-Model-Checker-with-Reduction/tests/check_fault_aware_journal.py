@@ -620,6 +620,13 @@ def export_scalar_batch(jar, output):
     if two_frames != {("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "0700000009000000")}:
         raise ValueError("Unexpected two-argument payload")
     (output / "TwoArgsActor.cpp").write_text((two_output / "ProbeActor.cpp").read_text())
+    mixed = ROOT / "tests/fixtures/JournalMixedPayload.rebeca"
+    mixed_dir = output / "mixed-audit"
+    mixed_rows, mixed_frames = audit(jar, mixed, mixed_dir, actor_bindings=True)
+    export(mixed, "JournalMixedPayload.json", "--journal-syntax")
+    if mixed_rows != two_rows or read_actor_bindings(mixed_dir) != [[0]] or mixed_frames != {
+            ("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "070000000900000002010305")}:
+        raise ValueError(f"Unexpected mixed payload {mixed_frames} or trace {mixed_rows}")
     export(two_args, "JournalTwoArgs.json", "--journal-syntax")
     export(prioritized, "journal-priority-array-ast.json", "--journal-syntax")
     with_args = output / "PriorityArrayConstructorArgs.rebeca"
@@ -1230,6 +1237,19 @@ theorem twoArgRun :
     AriaJournalJavaArraySend.checkNativeRun (include_str "JournalTwoArgs.json") [[0]]
       4 [0, 1] twoArgReady twoArgEdges twoArgEdges observe
       [live 0, live 1, fault .deadlock] [] = true := by native_decide
+
+def mixedReady (lastByte : UInt8) : Nat → List AriaJournalReadyFrames.Frame
+  | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, [7,0,0,0,9,0,0,0,2,1,3,lastByte]⟩]
+  | _ => []
+
+def mixedRun (lastByte : UInt8) :=
+  AriaJournalJavaArraySend.checkNativeRun (include_str "JournalMixedPayload.json") [[0]]
+    4 [0, 1] (mixedReady lastByte) twoArgEdges twoArgEdges observe
+    [live 0, live 1, fault .deadlock] []
+
+theorem mixedAccepted : mixedRun 5 = true := by native_decide
+example : mixedRun 1 = false := by native_decide
+def mixedFaults := AriaJournalJavaArraySend.checked_native_run_preserves_faults mixedAccepted
 
 def booleanExport := include_str "BooleanGuard.json"
 def booleanCpp := include_str "BooleanGuard.cpp"

@@ -434,6 +434,7 @@ private structure Message where
   priority : Int
   sender : Nat
   args : List Value
+  encoded : List Nat
 
 private structure ActorState where
   fields : Store
@@ -464,23 +465,54 @@ private structure Context where
   layouts : List MailboxLayout
   executing : Bool
 
-private def packedArgs : List Value → Option (List Int)
-  | [] => some []
-  | [.array values] => values.mapM fun v => (word v.value).toOption.map Int32.toInt
-  | values => values.mapM fun v => (word v).toOption.map Int32.toInt
+-- Macros.vm putListToArray writes numeric fields first, then bits in
+-- declaration order, starting at the least significant bit of each byte.
+private def numericSize : Kind → Nat
+  | .word => 4
+  | .short => 2
+  | .byte => 1
+  | .flag => 0
 
-private def payload (width : Nat) (args : List Value) : Option (List Nat) :=
-  match args with
-  | [.flag b] => if width == 0 then none else
-      some ((if b then 1 else 0) :: List.replicate (width - 1) 0)
-  | _ => (packedArgs args).map (fun words => AriaScalarSnapshot.wordBytes (AriaScalarSnapshot.payload width words))
+private def elements : Shape → Kind × Nat
+  | .scalar k => (k, 1)
+  | .array k n => (k, n)
+
+private def packBits (bits : List Bool) : List Nat :=
+  (List.range ((bits.length + 7) / 8)).map fun i =>
+    ((bits.drop (8 * i)).take 8).foldr (fun b n => (if b then 1 else 0) + 2*n) 0
+
+private def encodeFields (fields : Store) : Option (List Nat) := do
+  let mut raw := []
+  let mut bits := []
+  for (_, ty, value) in fields do
+    let (k, count) := elements ty
+    let atoms ← match value with
+      | .array xs => some xs
+      | v => v.atom.map (fun x => [x])
+    if atoms.length != count then none
+    for atom in atoms do
+      match k, atom with
+      | .flag, .flag b => bits := b :: bits
+      | .flag, _ => none
+      | _, .word n =>
+        let bytes := AriaScalarSnapshot.wordBytes (AriaScalarSnapshot.intBytes n.toInt)
+        raw := raw ++ bytes.take (numericSize k)
+      | _, _ => none
+  return raw ++ packBits bits.reverse
+
+private def payload (width : Nat) (raw : List Nat) : Option (List Nat) :=
+  if raw.length ≤ width then some (raw ++ List.replicate (width - raw.length) 0) else none
+
+private theorem padded_width (width : Nat) (raw : List Nat) (fits : raw.length ≤ width) :
+    ∃ bytes, payload width raw = some bytes ∧ bytes.length = width := by
+  simp [payload, fits, Nat.add_sub_of_le fits]
 
 /-- For untimed messages the FTTS queue orders by priority, tag, sender
     and unsigned payload bytes. -/
 private def insertMessage (width : Nat) (item : Message) (queue : List Message) :
     Option (List Message) := do
-  let bytes ← payload width item.args
-  let keys ← queue.mapM (fun msg => do return (msg, ← payload width msg.args))
+  let bytes ← payload width item.encoded
+  let keys ← queue.mapM (fun msg => do return (msg, ← payload width msg.encoded))
   let before := keys.takeWhile (fun (msg, raw) =>
     (compare (msg.priority, msg.tag, msg.sender, raw) (item.priority, item.tag, item.sender, bytes)) != .gt)
   return before.map Prod.fst ++ item :: (keys.drop before.length).map Prod.fst
@@ -553,7 +585,8 @@ private def enqueue (receiver name : String) (arguments : List Expr) : Command :
   let occupied := actor.queue.length + (if destination == c.actor && c.executing then 1 else 0)
   if occupied < layout.capacity then
     let priority := ((layout.priorities.find? (fun row => row.1 == tag)).map Prod.snd).getD 2147483647
-    let entry : Message := ⟨tag, priority, c.actor, bound.map (fun field => field.2.2)⟩
+    let encoded ← requireValue (encodeFields bound)
+    let entry : Message := ⟨tag, priority, c.actor, bound.map (fun field => field.2.2), encoded⟩
     let queue ← requireValue (insertMessage layout.payloadWidth entry actor.queue)
     return { m with world := m.world.set destination { actor with queue := queue } }
   else .error (some .queueOverflow)
@@ -666,19 +699,21 @@ private structure Program where
 
 private def handlerParameter (arg : Json) : Option Parameter := do
   let [.str "parameter", .str parameter, typeNode] ← items arg | none
-  match ← shape typeNode with
-  | .scalar .flag => some (parameter, .scalar .flag)
-  | .scalar .word => some (parameter, .scalar .word)
-  | .array .word size => some (parameter, .array .word size)
-  | _ => none
+  return (parameter, ← shape typeNode)
 
 private def handlerParameters (node : Json) : Option (List Parameter) := do
-  match ← items (← field node "parameters") with
-  | [] => some []
-  | [arg] => (handlerParameter arg).map (fun parameter => [parameter])
-  | args => args.mapM fun arg => do
-    let (name, .scalar .word) ← handlerParameter arg | none
-    return (name, .scalar .word)
+  (← items (← field node "parameters")).mapM handlerParameter
+
+private theorem parameters_in_order (args : List Json)
+    (ok : ∀ a ∈ args, ∃ p, handlerParameter a = some p) :
+    ∃ params, args.mapM handlerParameter = some params ∧
+      params.map some = args.map handlerParameter := by
+  induction args with
+  | nil => exact ⟨[], rfl, rfl⟩
+  | cons a rest ih =>
+    obtain ⟨p,h⟩ := ok a (by simp)
+    obtain ⟨ps,tail,eq⟩ := ih (fun x hx => ok x (by simp [hx]))
+    exact ⟨p :: ps, by simp [List.mapM_cons, h, tail], by simp [eq, h]⟩
 
 private def priority (node : Json) (globalAllowed : Bool) : Option (Int × Bool) := do
   match ← items (← field node "priorities") with
@@ -703,10 +738,10 @@ private def handlerRow (fuel : Nat) (node : Json) : Option HandlerRow := do
   return ⟨target, rank, global, command⟩
 
 private def width (row : HandlerRow) : Nat :=
-  match row.target.2.2 with
-  | [(_, .scalar .flag)] => 1
-  | [(_, .array .word count)] => 4 * count
-  | params => 4 * params.length
+  let sizes := row.target.2.2.map (fun p => elements p.2)
+  let raw := (sizes.map fun (k,n) => numericSize k * n).sum
+  let bits := (sizes.map fun (k,n) => if numericSize k == 0 then n else 0).sum
+  raw + (bits + 7) / 8
 
 private def constructorBody (fuel : Nat) (cls : Json) : Option (List Parameter × Command) := do
   let [row] ← items (← field cls "constructors") | none
@@ -984,7 +1019,7 @@ private structure AuditRow where
 private abbrev World := List ActorState
 
 private def frame (actor width : Nat) (message : Message) : Option Frame := do
-  let bytes ← payload width message.args
+  let bytes ← payload width message.encoded
   return ⟨⟨0, actor, message.tag, 0, 2147483647⟩, message.sender, bytes.map UInt8.ofNat⟩
 
 private def dispatch (p : Program) (world : World) (id slot : Nat)

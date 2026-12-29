@@ -1,0 +1,12 @@
+reactiveclass Probe(2) {
+  Probe() {
+    int[2] xs;
+    xs[0] = 7;
+    xs[1] = 9;
+    self.run(true, xs, (short) 258, false, (byte) 3, true);
+  }
+  msgsrv run(boolean check, int[2] xs, short n, boolean skip, byte b, boolean last) {
+    assertion(check && (skip || (xs[0] + xs[1] == 16 && n == 258 && b == 3 && last)));
+  }
+}
+main { Probe probe():(); }
