@@ -569,7 +569,7 @@ private def write (key : Variable) (value : Value) (machine : Machine) : Machine
 
 private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : Option Single := do
   let (key, indices) ← variableRef target
-  if !["state-variable", "local-variable"].contains key.scope then none else
+  if !["state-variable", "local-variable", "method-param-variable"].contains key.scope then none else
     match indices with
     | [] => return fun _ m => do
       let (ty, old) ← read m.vars key
@@ -1491,6 +1491,88 @@ theorem closed_graph_publication
     (online := online) (seen := seen) (rows := rows) valid
   exact ⟨pub, h, alt, certified_faults_and_commits h⟩
 
+open AriaJournalTranscriptProducer (completeFrontier completed_frontier_keeps_commit_edges)
+
+/-- A bad full trace cannot be repaired. For a sound full trace only unexpanded,
+    uncommitted frontier sources may be completed. Reject unsafe reductions by
+    publishing the audited full graph without any reduction decisions. -/
+def publishRun (exported : String) (fuel : Nat) (states : List Nat)
+    (emitted : Nat → List Frame) (full raw : List Edge) (observe : Nat → Nat)
+    (seen : List Nat) (rows : List Row) (frontier : List Nat) :
+    Option (List Edge × List Row) :=
+  if checkOnline exported fuel states emitted full full observe seen [] then
+    match completeFrontier full raw rows frontier with
+    | none => some (full, [])
+    | some edges =>
+      if checkOnline exported fuel states emitted full edges observe seen rows then
+        some (edges, rows)
+      else some (full, [])
+  else none
+
+theorem publication_total
+    (built : model exported fuel = some (states, frames, reference))
+    (start : 0 ∈ states)
+    (closed : ∀ e ∈ edgesOf states reference, e.2.2 ∈ auditVertices states)
+    (raw : List Edge) (observe : Nat → Nat) (seen : List Nat) (rows : List Row)
+    (frontier : List Nat) :
+    ∃ result, publishRun exported fuel states frames (edgesOf states reference)
+      raw observe seen rows frontier = some result := by
+  unfold publishRun
+  rw [if_pos (full_certificate_accepted built start closed observe seen)]
+  split
+  · exact ⟨_, rfl⟩
+  · split <;> exact ⟨_, rfl⟩
+
+theorem publication_sound
+    (published : publishRun exported fuel states emitted full raw observe seen rows frontier =
+      some (edges, commits)) :
+    ∃ expected reference, model exported fuel = some (states, expected, reference) ∧
+      full = edgesOf states reference ∧ 0 ∈ states ∧
+      (∀ e ∈ full, e.2.2 ∈ auditVertices states) ∧
+      (∀ s ∈ states, ∀ i : Nat, (emitted s)[i]? = (expected s)[i]?) ∧
+      (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph reference))
+        (.live 0) (.observed reason) ↔
+        AriaCond.Path (AriaPorSafety.Erase (step edges)) (live 0) (fault reason)) ∧
+      (∀ row ∈ commits,
+        edges.filter (fun e => e.1 == row.source) = raw.filter (fun e => e.1 == row.source) ∧
+        AriaJournalFaultAwareAudit.CommitValid full edges observe
+          (AriaJournalTranscriptProducer.proposal states full edges seen commits).rank row) := by
+  have certified : checkOnline exported fuel states emitted full edges observe seen commits = true ∧
+      ∀ row ∈ commits, edges.filter (fun e => e.1 == row.source) =
+        raw.filter (fun e => e.1 == row.source) := by
+    unfold publishRun at published
+    split at published
+    · rename_i base
+      cases h : completeFrontier full raw rows frontier with
+      | none =>
+        simp [h] at published
+        obtain ⟨rfl,rfl⟩ := published
+        exact ⟨base, by simp⟩
+      | some completed =>
+        simp only [h] at published
+        split at published
+        · rename_i verified
+          cases published
+          exact ⟨verified, fun _ mem => completed_frontier_keeps_commit_edges h mem⟩
+        · cases published
+          exact ⟨base, by simp⟩
+    · contradiction
+  obtain ⟨expected, reference, built, eq, frames, faults, valid⟩ :=
+    checked_array_send_faults certified.1
+  have accepted := certified.1
+  simp only [checkOnline, built, Bool.and_eq_true] at accepted
+  have pub := accepted.2
+  unfold AriaJournalTranscriptProducer.checkOnline AriaJournalTranscriptProducer.certify
+    AriaJournalFaultAwareAudit.publish at pub
+  split at pub
+  · rename_i fullOK
+    simp only [checkAudit, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at fullOK
+    exact ⟨expected, reference, built, eq, fullOK.1.1.1.1, fullOK.1.1.2, frames, faults,
+      fun row mem => ⟨certified.2 row mem, valid row mem⟩⟩
+  · contradiction
+
+#print axioms publication_total
+#print axioms publication_sound
 #print axioms full_certificate_accepted
 #print axioms closed_graph_publication
 #print axioms seed_exact

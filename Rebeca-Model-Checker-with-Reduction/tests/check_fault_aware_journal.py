@@ -642,6 +642,13 @@ def export_scalar_batch(jar, output):
             ("2_0", 1, 0): (1, "1", "0", "0", "2147483647", "-"),
             ("1_0", 0, 0): (0, "1", "0", "0", "2147483647", expected.hex())}:
         raise ValueError("Actor reference payload or trace mismatch")
+    write = ROOT / "tests/fixtures/JournalParameterWrite.rebeca"
+    write_dir = output / "parameter-write"
+    write_rows, write_frames = audit(jar, write, write_dir, actor_bindings=True)
+    export(write, "ParameterWrite.json", "--journal-syntax")
+    if write_rows != two_rows or read_actor_bindings(write_dir) != [[0]] or write_frames != {
+            ("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "07000000")}:
+        raise ValueError("Parameter mutation changed the input frame or result")
     mixed = ROOT / "tests/fixtures/JournalMixedPayload.rebeca"
     mixed_dir = output / "mixed-audit"
     mixed_rows, mixed_frames = audit(jar, mixed, mixed_dir, actor_bindings=True)
@@ -968,6 +975,16 @@ theorem multiSelectedBranches (a t : Nat) (chosen : a ∈ multiOnlineCommit.chos
   AriaJournalJavaArraySend.selected_branches_preserved nativeMultiReduced
     multiOnlineCommit (by simp) chosen edge
 
+def publishMulti (full online : List Edge) (frontier : List Nat) :=
+  AriaJournalJavaArraySend.publishRun multiArrayExport 32 multiStates multiReady full online
+    observe ({multi_seen}.map live ++ [fault .assertion]) [multiOnlineCommit] frontier
+
+theorem multiPublished : publishMulti multiEdges multiOnlineEdges multiFrontier =
+    some (multiCompletedEdges, [multiOnlineCommit]) := by native_decide
+example : publishMulti multiEdges multiOnlineEdges [] = some (multiEdges, []) := by native_decide
+example : publishMulti multiEdges.tail multiOnlineEdges multiFrontier = none := by native_decide
+def publishedGuarantee := AriaJournalJavaArraySend.publication_sound multiPublished
+
 def multiOnlineFaultsAndDecisions :=
   AriaJournalJavaArraySend.checked_array_send_faults nativeMultiReduced
 
@@ -1279,6 +1296,17 @@ theorem twoArgRun :
     AriaJournalJavaArraySend.checkNativeRun (include_str "JournalTwoArgs.json") [[0]]
       4 [0, 1] twoArgReady twoArgEdges twoArgEdges observe
       [live 0, live 1, fault .deadlock] [] = true := by native_decide
+
+def parameterReady : Nat → List AriaJournalReadyFrames.Frame
+  | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, [7,0,0,0]⟩]
+  | _ => []
+
+theorem parameterWriteAccepted :
+    AriaJournalJavaArraySend.checkNativeRun (include_str "ParameterWrite.json") [[0]]
+      4 [0,1] parameterReady twoArgEdges twoArgEdges observe
+      [live 0, live 1, fault .deadlock] [] = true := by native_decide
+def parameterWriteFaults :=
+  AriaJournalJavaArraySend.checked_native_run_preserves_faults parameterWriteAccepted
 
 def choiceReady : Nat → List AriaJournalReadyFrames.Frame
   | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, []⟩]

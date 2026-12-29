@@ -1,0 +1,5 @@
+reactiveclass Probe(2) {
+  Probe() { self.run(7); }
+  msgsrv run(int x) { x = x + 1; assertion(x == 8); }
+}
+main { Probe probe():(); }
