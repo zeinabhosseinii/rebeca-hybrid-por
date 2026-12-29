@@ -1,0 +1,32 @@
+reactiveclass Collector(4) {
+    Collector() {}
+
+    msgsrv consume(int[2] sample) {
+        assertion(!(sample[0] == 9));
+    }
+}
+
+reactiveclass Source(3) {
+    knownrebecs { Collector collector; }
+
+    Source() {
+        self.start();
+        self.tick(1);
+        self.tick(1);
+    }
+
+    msgsrv start() {
+        int[2] sample;
+        sample[0] = 9;
+        collector.consume(sample);
+        sample[0] = 7;
+        collector.consume(sample);
+    }
+
+    msgsrv tick(int x) {}
+}
+
+main {
+    Collector collector():();
+    Source source(collector):();
+}

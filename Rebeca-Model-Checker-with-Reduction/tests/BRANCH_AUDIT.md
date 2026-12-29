@@ -85,3 +85,19 @@ logged edges must match it. These tests use no online frontier repair.
 The Java 2.3 compiler rejects nondeterministic expressions in constructors
 before journal generation. JournalConstructorChoice.rebeca.in is a template
 for a synthetic Lean test, not evidence of an admitted multi-root input.
+
+## Repeated selected messages
+
+With JournalCommitLoop built, run `python3 tests/check_commit_loop.py /tmp/duplicate-run`
+in a fresh directory, then run Lean on Replay.lean and CommitLoop.lean there.
+The new fixture selects two identical adjacent messages. Ordinary exploration
+can execute one representative. Audit mode must record a target for both
+slots, including when both targets are the same state.
+
+The prefix checker recognizes two exact forms of the preprocessed C++ loop
+up to changeOrder. Its theorem covers arbitrary slot lists for successful
+single-result bodies under the small interpreter in JournalCommitLoop.
+It does not prove equivalence of the entire generated method, Java compiler,
+or C++ runtime. The paired native traces are checked separately by replay.
+For a repeated label with one result per occurrence, replay uses occurrence
+order. It rejects ambiguous partitions of multiple nondeterministic results.

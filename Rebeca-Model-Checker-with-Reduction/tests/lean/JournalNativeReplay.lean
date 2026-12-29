@@ -56,12 +56,33 @@ def frame (ready : Nat → List Frame) (t : Trace) (s a k : String) (data : List
     toString f.slot.deadline,hex f.payload] && (t.slots.lookup (s,a,k)).isNone)
   return {t with slots := ((s,a,k),f.slot.label)::t.slots, frames := (id,f)::t.frames}
 
-def advance (full : List Edge) (t : Trace) (s a k : String) (i : Nat)
+/-- RegisterFrame reuses labels. Recover an occurrence by its slot in the
+    ordered ready list, not by the label alone. Ambiguous branch partitions
+    for repeated nondeterministic frames are rejected. -/
+def outcomeIndex (multiplicity ordinal branches attempt : Nat) : Option Nat :=
+  if multiplicity == 1 then some attempt
+  else if branches == multiplicity && ordinal < multiplicity && attempt == 0 then
+    some ordinal
+  else none
+
+theorem deterministic_index (lt : ordinal < count) :
+    outcomeIndex count ordinal count 0 = some ordinal := by
+  by_cases h : count = 1
+  · have z : ordinal = 0 := by omega
+    simp [outcomeIndex,h,z]
+  · simp [outcomeIndex,h,lt]
+
+def advance (ready : Nat → List Frame) (full : List Edge) (t : Trace) (s a k : String) (i : Nat)
     (kind dst : String) : Option Trace := do
   let src ← t.names.state s
   let act ← t.names.action s a k
   let outcomes := full.filter fun e => e.1 == src && e.2.1 == act
-  let edge ← outcomes[i]?
+  let id ← t.ids.lookup s
+  let count := ((ready id).filter fun f => f.slot.label == act).length
+  let prior := t.slots.reverse.takeWhile fun entry => entry.1 != (s,a,k)
+  let ordinal := (prior.filter fun entry => entry.1.1 == s && entry.2 == act).length
+  let idx ← outcomeIndex count ordinal outcomes.length i
+  let edge ← outcomes[idx]?
   let target := edge.2.2
   if kind == "fault" then
     guard (failure dst == some target)
@@ -69,7 +90,7 @@ def advance (full : List Edge) (t : Trace) (s a k : String) (i : Nat)
   guard (kind == "advance" && target % 2 == 0)
   bindId t dst (target / 2)
 
-def recordCommit (full : List Edge) (t : Trace) (s name ks : String)
+def recordCommit (ready : Nat → List Frame) (full : List Edge) (t : Trace) (s name ks : String)
     (targets : List String) : Option Trace := do
   let src ← t.names.state s
   guard (!t.rows.any (fun r => r.source == src))
@@ -80,8 +101,10 @@ def recordCommit (full : List Edge) (t : Trace) (s name ks : String)
   let mut destinations := []
   for (k,d) in pairs do
     let act ← t.names.action s owner k
-    guard ((full.filter fun e => e.1 == src && e.2.1 == act).length == 1)
-    next ← advance full next s owner k 0 "advance" d
+    let id ← t.ids.lookup s
+    guard ((full.filter fun e => e.1 == src && e.2.1 == act).length ==
+      ((ready id).filter fun f => f.slot.label == act).length)
+    next ← advance ready full next s owner k 0 "advance" d
     chosen := act :: chosen
     destinations := (← next.names.state d) :: destinations
   return {next with rows := t.rows ++ [⟨src,chosen.reverse,destinations.reverse⟩]}
@@ -102,10 +125,10 @@ def scan (online : Bool) (ready : Nat → List Frame) (full : List Edge)
   | "FTTS_AUDIT" :: "FRAME" :: s :: a :: k :: data =>
     if online then some t else frame ready t s a k data
   | ["FTTS_AUDIT","ATTEMPT",s,a,k,i,_,kind,d] =>
-    advance full t s a k (← i.toNat?) kind d
+    advance ready full t s a k (← i.toNat?) kind d
   | "POR_COMMIT" :: s :: name :: ks :: targets =>
     guard online
-    recordCommit full t s name ks targets
+    recordCommit ready full t s name ks targets
   | _ => some t
 
 def reconstruct (online : Bool) (ready : Nat → List Frame) (full : List Edge)
