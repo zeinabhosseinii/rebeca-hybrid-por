@@ -44,6 +44,7 @@ FTTS_AUDIT COMPLETE""".splitlines()
         trace = [s for s in lines if s.startswith(("FTTS_AUDIT ", "POR_COMMIT "))]
         if trace != expected:
             raise ValueError((mode, trace))
+    (out / "SenderChoice.trace").write_bytes((out / "online/errors.log").read_bytes())
     (out / "SenderChoice.lean").write_text((fixtures / "SenderChoice.lean").read_text())
 
 

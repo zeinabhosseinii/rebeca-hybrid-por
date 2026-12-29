@@ -60,7 +60,12 @@ def main(out):
                     ROOT / "tests/HandlerAstAudit.java"], check=True)
     subprocess.run(["java", "-cp", os.pathsep.join(map(str, (out, jar))),
                     "HandlerAstAudit", src, out / "BranchMulti.json", "--journal-syntax"], check=True)
-    (out / "BranchMulti.lean").write_text("""import JournalJavaArraySend
+    (out / "BranchMulti.trace").write_bytes((directory / "errors-branches.log").read_bytes())
+    state_cases = "".join(f'  | "{key}" => some (live {value})\n' for key, value in ids.items())
+    slot_cases = "".join(f'  | "{key}", "{actor}", "{slot}" => some {label}\n'
+                         for key, queue in queues.items() for actor, slot, label in queue)
+    (out / "BranchMulti.lean").write_text("""import JournalNativeAttempts
+import JournalJavaArraySend
 import JournalFaultAwareAuditFixture
 open AriaJournalFaultAwareAuditFixture AriaFaultAuditCertificate
 open AriaFinitePor AriaOnlineCommitCertificate AriaTimedJournalProof
@@ -72,7 +77,19 @@ def noRepairFaults := AriaJournalJavaArraySend.strict_sound noRepair
 theorem exactAttempts : AriaJournalJavaArraySend.branchAudit multiArrayExport [[0],[1,0]] 32
     multiStates multiReady multiEdges nativeBranches observe
     ({data[6]}.map live ++ [fault .assertion]) [multiOnlineCommit] = true := by native_decide
-def exactGuarantee := AriaJournalJavaArraySend.branchAudit_sound exactAttempts
+open AriaNativeAttempts
+def nativeNames : Names where
+  state := fun
+{state_cases}  | _ => none
+  action := fun s a k => match s,a,k with
+{slot_cases}  | _,_,_ => none
+  actor := fun a => if a == "source" then some "1" else none
+  failure := fun t => if t == "assertion" then some (fault .assertion) else none
+theorem fromLog : auditLog nativeNames (include_str "BranchMulti.trace") multiArrayExport
+    [[0],[1,0]] 32 multiStates multiReady multiEdges observe
+    ({data[6]}.map live ++ [fault .assertion]) [multiOnlineCommit] = some nativeBranches := by
+  native_decide
+def exactGuarantee := AriaJournalJavaArraySend.branchAudit_sound (log_exact.mp fromLog).2
 """)
     print("Verified", len(edges), "online edges and", len(commits), "commit(s)")
 
