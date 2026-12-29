@@ -144,7 +144,7 @@ private def literal (typeNode : Json) (text : String) : Option Value := do
 
 private def variableRef (node : Json) : Option (Variable × List Json) := do
   let [.str "term", .str name, .str scope, _, indexes, suffix] ← items node | none
-  let reference := scope == "known-rebec" || (scope == "reserved-word" && name == "self")
+  let reference := scope == "known-rebec" || (scope == "reserved-word" && ["self", "sender"].contains name)
   if !(reference || ["state-variable", "local-variable", "method-param-variable"].contains scope) ||
       items suffix != some [.str "absent"] then none
   else return (⟨scope, name⟩, ← items indexes)
@@ -1159,6 +1159,14 @@ private def frame (actor width : Nat) (message : Message) : Option Frame := do
   let bytes ← payload width message.encoded
   return ⟨⟨0, actor, message.tag, 0, 2147483647⟩, message.sender, bytes.map UInt8.ofNat⟩
 
+-- Only a dispatched message supplies sender. It is not a persistent field.
+private def handlerStore (message : Message) (vars : Store) : Store :=
+  (⟨"reserved-word", "sender"⟩, .scalar .word, .actor message.sender) :: vars
+
+private theorem sender_lookup (message : Message) (vars : Store) :
+    read (handlerStore message vars) ⟨"reserved-word", "sender"⟩ =
+      .ok (.scalar .word, .actor message.sender) := by rfl
+
 private def dispatch (p : Program) (world : World) (id slot : Nat)
     (message : Message) : Eval (List (Eval World)) := do
   let actor ← requireValue p.actors[id]?
@@ -1167,7 +1175,7 @@ private def dispatch (p : Program) (world : World) (id slot : Nat)
   let params ← requireValue (bind handler.target.2.2 message.args)
   let remaining := world.set id { state with queue := state.queue.eraseIdx slot }
   let context : Context := ⟨id, actor.known, layoutFor p.actors, true⟩
-  let results := handler.body context ⟨params ++ state.fields ++ actorReferences context, remaining⟩
+  let results := handler.body context ⟨handlerStore message (params ++ state.fields ++ actorReferences context), remaining⟩
   return results.map (fun result => result >>= saveActorFields id)
 
 private structure Search where
@@ -1981,4 +1989,42 @@ theorem reduction_exact (nonempty : rows ≠ []) :
 #print axioms reduction_exact
 #print axioms strict_sound
 #print axioms strict_iff
+/-- Preserve multiplicity for every retained action. BFS order may differ. -/
+def requiredAttempts (full : List Edge) (seen : List Nat) (rows : List Row) :=
+  full.filter fun (src, action, _) =>
+    seen.contains src && match rows.find? (fun row => row.source == src) with
+      | none => true
+      | some row => row.chosen.contains action
+
+/-- Raw online mode: no frontier completion and no fallback. -/
+def branchAudit (exported : String) (bindings : List (List Nat)) (fuel : Nat)
+    (states : List Nat) (emitted : Nat → List Frame) (full raw : List Edge)
+    (observe : Nat → Nat) (seen : List Nat) (rows : List Row) : Bool :=
+  decide (raw.Perm (requiredAttempts full seen rows)) &&
+    (strictRun exported bindings fuel states emitted full raw observe seen rows [] == some raw)
+
+theorem branchAudit_exact :
+    branchAudit exported bindings fuel states emitted full raw observe seen rows = true ↔
+    (∀ e : Edge, @List.count Edge instBEqOfDecidableEq e raw = @List.count Edge instBEqOfDecidableEq e (requiredAttempts full seen rows)) ∧
+    strictRun exported bindings fuel states emitted full raw observe seen rows [] = some raw := by
+  simp only [branchAudit, Bool.and_eq_true, decide_eq_true_eq, List.perm_iff_count, beq_iff_eq]
+
+theorem branchAudit_sound
+    (ok : branchAudit exported bindings fuel states emitted full raw observe seen rows = true) :
+    ∃ expected reference, model exported fuel = some (states, expected, reference) ∧
+      full = edgesOf states reference ∧
+      (∀ e : Edge, @List.count Edge instBEqOfDecidableEq e raw =
+        @List.count Edge instBEqOfDecidableEq e (requiredAttempts (edgesOf states reference) seen rows)) ∧
+      (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph reference))
+        (.live 0) (.observed reason) ↔
+        AriaCond.Path (AriaPorSafety.Erase (step raw)) (live 0) (fault reason)) ∧
+      (∀ row ∈ rows, AriaJournalFaultAwareAudit.CommitValid full raw observe
+        (AriaJournalTranscriptProducer.proposal states full raw seen rows).rank row) := by
+  obtain ⟨counts, accepted⟩ := branchAudit_exact.mp ok
+  obtain ⟨_, expected, reference, built, eq, _, _, _, _, faults, valid⟩ := strict_sound accepted
+  exact ⟨expected, reference, built, eq, by rw [← eq]; exact counts, faults,
+    fun row h => (valid row h).2⟩
+
+#print axioms branchAudit_sound
+
 end AriaJournalJavaArraySend

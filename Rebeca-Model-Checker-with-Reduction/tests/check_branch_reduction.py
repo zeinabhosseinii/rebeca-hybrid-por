@@ -69,6 +69,10 @@ def nativeBranches : List Edge := {lean_edges(edges)}
 theorem noRepair : strictMulti multiEdges nativeBranches [] [multiOnlineCommit] =
     some nativeBranches := by native_decide
 def noRepairFaults := AriaJournalJavaArraySend.strict_sound noRepair
+theorem exactAttempts : AriaJournalJavaArraySend.branchAudit multiArrayExport [[0],[1,0]] 32
+    multiStates multiReady multiEdges nativeBranches observe
+    ({data[6]}.map live ++ [fault .assertion]) [multiOnlineCommit] = true := by native_decide
+def exactGuarantee := AriaJournalJavaArraySend.branchAudit_sound exactAttempts
 """)
     print("Verified", len(edges), "online edges and", len(commits), "commit(s)")
 

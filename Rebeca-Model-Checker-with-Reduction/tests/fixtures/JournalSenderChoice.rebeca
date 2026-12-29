@@ -1,0 +1,13 @@
+reactiveclass Pulse(2) {
+  Pulse() {}
+  msgsrv run() {
+    int x = ?(0, 1, 2);
+    assertion(sender != self && x != 0);
+  }
+}
+reactiveclass Start(2) {
+  knownrebecs { Pulse pulse; }
+  Start() { self.idle(); }
+  msgsrv idle() { pulse.run(); }
+}
+main { Pulse pulse():(); Start start(pulse):(); }
