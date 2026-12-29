@@ -70,6 +70,7 @@ def instrument_actor_bindings(output):
             f'referenceToRebecs->at({actor_id}) != _ref_{name} || '
             f'_ref_{name}->myID != {actor_id}) '
             'throw std::logic_error("actor table does not match allocation order");')
+        probe.append(f'cerr << "FTTS_TYPED_ADDRESS {actor_id} " << static_cast<const void*>(_ref_{name}) << endl;')
         values = ''.join(f' << " " << _ref_{name}->known[{slot}]' for slot in indices)
         probe.append(f'cerr << "FTTS_ACTOR_BINDINGS {actor_id}"{values} << endl;')
     path.write_text(source[:end] + "\n    ".join(probe) + "\n    " + source[end:])
@@ -620,6 +621,25 @@ def export_scalar_batch(jar, output):
     if two_frames != {("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "0700000009000000")}:
         raise ValueError("Unexpected two-argument payload")
     (output / "TwoArgsActor.cpp").write_text((two_output / "ProbeActor.cpp").read_text())
+    refs = ROOT / "tests/fixtures/JournalActorPayload.rebeca"
+    ref_dir = output / "actor-payload-audit"
+    ref_rows, ref_frames = audit(jar, refs, ref_dir, actor_bindings=True)
+    export(refs, "JournalActorPayload.json", "--journal-syntax")
+    addresses = re.findall(r"^FTTS_TYPED_ADDRESS (\d+) (0x[0-9a-fA-F]+)$",
+                           (ref_dir / "errors.log").read_text(), re.M)
+    if [i for i, _ in addresses] != ["0", "1"] or read_actor_bindings(ref_dir) != [[0, 1], [1]]:
+        raise ValueError("Incomplete actor reference table")
+    pointers = [int(a, 16) for _, a in addresses]
+    if 0 in pointers or len(set(pointers)) != 2:
+        raise ValueError("Invalid live actor addresses")
+    # Check actual typed pointer slots before converting to the FTTS comparison keys.
+    expected = b"".join(pointers[i].to_bytes(8, "little") for i in [1, 0])
+    if ref_rows != {"1_0": [(0, 0, "advance", "2_0")],
+                    "2_0": [(1, 0, "advance", "3_0")],
+                    "3_0": [(-1, -1, "fault", "deadlock")]} or ref_frames != {
+            ("2_0", 1, 0): (1, "1", "0", "0", "2147483647", "-"),
+            ("1_0", 0, 0): (0, "1", "0", "0", "2147483647", expected.hex())}:
+        raise ValueError("Actor reference payload or trace mismatch")
     mixed = ROOT / "tests/fixtures/JournalMixedPayload.rebeca"
     mixed_dir = output / "mixed-audit"
     mixed_rows, mixed_frames = audit(jar, mixed, mixed_dir, actor_bindings=True)
@@ -1237,6 +1257,21 @@ theorem twoArgRun :
     AriaJournalJavaArraySend.checkNativeRun (include_str "JournalTwoArgs.json") [[0]]
       4 [0, 1] twoArgReady twoArgEdges twoArgEdges observe
       [live 0, live 1, fault .deadlock] [] = true := by native_decide
+
+def refReady (peer : UInt8) : Nat → List AriaJournalReadyFrames.Frame
+  | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, [1,0,0,0,peer,0,0,0,1,0,0,0,0,0,0,0]⟩]
+  | 1 => [⟨⟨2, 1, 1, 0, 2147483647⟩, 0, []⟩]
+  | _ => []
+
+def refEdges : List Edge := [(live 0, 1, live 1), (live 1, 2, live 2), (live 2, 0, fault .deadlock)]
+def refRun (peer : UInt8) :=
+  AriaJournalJavaArraySend.checkNativeRun (include_str "JournalActorPayload.json") [[0,1],[1]]
+    5 [0, 1, 2] (refReady peer) refEdges refEdges observe
+    [live 0, live 1, live 2, fault .deadlock] []
+
+theorem refsAccepted : refRun 1 = true := by native_decide
+example : refRun 0 = false := by native_decide
+def refFaults := AriaJournalJavaArraySend.checked_native_run_preserves_faults refsAccepted
 
 def mixedReady (lastByte : UInt8) : Nat → List AriaJournalReadyFrames.Frame
   | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, [7,0,0,0,9,0,0,0,2,1,3,lastByte]⟩]

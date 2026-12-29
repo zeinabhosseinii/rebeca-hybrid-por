@@ -27,7 +27,7 @@ private def Value.atom : Value → Option Atom
   | .array _ | .actor _ => none
 
 private inductive Kind where
-  | word | short | byte | flag
+  | word | short | byte | flag | ref (cls : String)
 
 private inductive Shape where
   | scalar (kind : Kind)
@@ -39,6 +39,7 @@ private def atomEqual : Atom → Atom → Bool
   | _, _ => false
 
 private def valueEqual : Value → Value → Bool
+  | .actor a, .actor b => a == b
   | .word a, .word b => a == b
   | .flag a, .flag b => a == b
   | .array a, .array b => List.isEqv a b atomEqual
@@ -49,8 +50,10 @@ private def Kind.code : Kind → Nat
   | .short => 1
   | .byte => 2
   | .flag => 3
+  | .ref _ => 4
 
 private def shapeEqual : Shape → Shape → Bool
+  | .scalar (.ref a), .scalar (.ref b) => a == b
   | .scalar a, .scalar b => a.code == b.code
   | .array a n, .array b m => a.code == b.code && n == m
   | _, _ => false
@@ -60,6 +63,7 @@ private def Kind.default : Kind → Atom
   | _ => .word 0
 
 private def Kind.store : Kind → Value → Option Value
+  | .ref _, .actor id => some (.actor id)
   | .flag, .flag b => some (.flag b)
   | .word, .word n => some (.word n)
   | .short, .word n => some (.word (AriaJournalScalarGuards.reference.toShort n))
@@ -403,7 +407,7 @@ private def expr : Nat → Json → Option Expr
       let .scalar target ← shape typeNode | none
       let child ← expr fuel operand
       match target with
-      | .flag => none
+      | .flag | .ref _ => none
       | .word | .short | .byte =>
         return fun vars => ((child vars >>= word).map
           (integralCast AriaJournalScalarGuards.reference target)).map Value.word
@@ -454,6 +458,7 @@ private structure Machine where
 private abbrev Target := String × Nat × List Parameter
 
 private structure MailboxLayout where
+  className : String
   capacity : Nat
   targets : List Target
   payloadWidth : Nat
@@ -472,6 +477,7 @@ private def numericSize : Kind → Nat
   | .short => 2
   | .byte => 1
   | .flag => 0
+  | .ref _ => 8
 
 private def elements : Shape → Kind × Nat
   | .scalar k => (k, 1)
@@ -481,10 +487,41 @@ private def packBits (bits : List Bool) : List Nat :=
   (List.range ((bits.length + 7) / 8)).map fun i =>
     ((bits.drop (8 * i)).take 8).foldr (fun b n => (if b then 1 else 0) + 2*n) 0
 
-private def encodeFields (fields : Store) : Option (List Nat) := do
+-- Non-null FTTS actorReferenceKey padded to the 64-bit pointer slot.
+def actorSlot (id : Nat) : List Nat :=
+  [1, id / 16777216 % 256, id / 65536 % 256, id / 256 % 256, id % 256, 0, 0, 0]
+
+theorem actorSlot_exact {i j : Nat} (hi : i < 4294967296) (hj : j < 4294967296) :
+    actorSlot i = actorSlot j ↔ i = j := by
+  constructor
+  · intro h
+    simp [actorSlot] at h
+    omega
+  · intro h
+    rw [h]
+
+/-- For live entries of a fresh allocation table, the normalized FTTS
+    slots identify exactly the same pairs as native pointer equality. -/
+theorem actorSlot_native_eq {table : List Nat} (fresh : FreshActorTable table)
+    (bound : table.length ≤ 2147483647) {a b left right : Nat}
+    (ha : a < table.length) (hb : b < table.length)
+    (la : table[(UInt32.ofNat a).toNat]? = some left)
+    (lb : table[(UInt32.ofNat b).toNat]? = some right) :
+    actorSlot a = actorSlot b ↔ left = right := by
+  have eq := (allocated_actor_comparisons fresh bound ha hb la lb).1
+  rw [actorSlot_exact (by omega) (by omega)]
+  exact (by simpa only [beq_iff_eq] using (Bool.eq_iff_iff.mp eq).symm)
+
+private def encodeFields (layouts : List MailboxLayout) (fields : Store) : Option (List Nat) := do
   let mut raw := []
   let mut bits := []
   for (_, ty, value) in fields do
+    if let .scalar (.ref cls) := ty then
+      let .actor id := value | none
+      let target ← layouts[id]?
+      if target.className != cls || id ≥ 4294967296 then none
+      raw := raw ++ actorSlot id
+      continue
     let (k, count) := elements ty
     let atoms ← match value with
       | .array xs => some xs
@@ -574,10 +611,9 @@ private def bind : List Parameter → List Value → Option Store
     return (⟨"method-param-variable", name⟩, ty, ← ty.store v) :: (← bind rest values)
   | _, _ => none
 
-private def enqueue (receiver name : String) (arguments : List Expr) : Command := fun c m => do
+private def enqueue (receiver : Variable) (name : String) (arguments : List Expr) : Command := fun c m => do
   let values ← arguments.mapM (fun arg => arg m.vars)
-  let destination ← if receiver == "self" then .ok c.actor
-    else requireValue ((c.known.find? (fun entry => entry.1 == receiver)).map Prod.snd)
+  let (_, .actor destination) ← read m.vars receiver | .error none
   let actor ← requireValue m.world[destination]?
   let layout ← requireValue c.layouts[destination]?
   let (_, tag, params) ← requireValue (layout.targets.find? (fun row => row.1 == name))
@@ -585,19 +621,19 @@ private def enqueue (receiver name : String) (arguments : List Expr) : Command :
   let occupied := actor.queue.length + (if destination == c.actor && c.executing then 1 else 0)
   if occupied < layout.capacity then
     let priority := ((layout.priorities.find? (fun row => row.1 == tag)).map Prod.snd).getD 2147483647
-    let encoded ← requireValue (encodeFields bound)
+    let encoded ← requireValue (encodeFields c.layouts bound)
     let entry : Message := ⟨tag, priority, c.actor, bound.map (fun field => field.2.2), encoded⟩
     let queue ← requireValue (insertMessage layout.payloadWidth entry actor.queue)
     return { m with world := m.world.set destination { actor with queue := queue } }
   else .error (some .queueOverflow)
 
-private def call (fuel : Nat) (receiver : String) (node : Json) : Option Command := do
+private def call (fuel : Nat) (receiver : Variable) (node : Json) : Option Command := do
   let [.str "term", .str name, .str scope, _, indices, suffix] ← items node | none
   let [] ← items indices | none
   let [.str "args", .arr args] ← items suffix | none
   let arguments ← args.toList.mapM (expr fuel)
   if scope == "message-server" then return enqueue receiver name arguments
-  else if receiver == "self" && scope == "built-in-method" && name == "assertion" then
+  else if receiver == ⟨"reserved-word", "self"⟩ && scope == "built-in-method" && name == "assertion" then
     let [guardValue] := arguments | none
     return fun _ m => do
       if ← guardValue m.vars >>= flag then return m else .error (some .assertion)
@@ -665,10 +701,11 @@ private def stmt (scope : String) : Nat → Json → Option Command
     | [.str "member", receiver, message] =>
       let [.str "term", .str name, .str receiverScope, _, index, suffix] ← items receiver | none
       if items index == some [] && items suffix == some [.str "absent"] &&
-          ((name == "self" && receiverScope == "reserved-word") || receiverScope == "known-rebec") then
-        call fuel name message
+          ((name == "self" && receiverScope == "reserved-word") ||
+           ["known-rebec", "method-param-variable"].contains receiverScope) then
+        call fuel ⟨receiverScope, name⟩ message
       else none
-    | _ => call fuel "self" node
+    | _ => call fuel ⟨"reserved-word", "self"⟩ node
 termination_by structural fuel _ => fuel
 
 private structure HandlerRow where
@@ -699,7 +736,9 @@ private structure Program where
 
 private def handlerParameter (arg : Json) : Option Parameter := do
   let [.str "parameter", .str parameter, typeNode] ← items arg | none
-  return (parameter, ← shape typeNode)
+  if let some ty := shape typeNode then return (parameter, ty)
+  let [.str "type", .str cls] ← items typeNode | none
+  return (parameter, .scalar (.ref cls))
 
 private def handlerParameters (node : Json) : Option (List Parameter) := do
   (← items (← field node "parameters")).mapM handlerParameter
@@ -784,7 +823,7 @@ private def classProgram (fuel : Nat) (cls : Json) : Option ClassProgram :=
     let targets := handlers.map HandlerRow.target
     if targets.map (fun entry => entry.2.1) != List.range' 1 targets.length ||
         !distinctNames (targets.map Prod.fst) then none else
-      some ⟨name, ⟨capacity, targets, handlers.foldl (fun n row => max n (width row)) 0,
+      some ⟨name, ⟨name, capacity, targets, handlers.foldl (fun n row => max n (width row)) 0,
         handlers.map (fun row => (row.target.2.1, row.priority))⟩,
         references, setup, params, ctor, handlers⟩
   | _, _, _, _, _ => none
@@ -976,6 +1015,12 @@ private def initializeWorld (fuel : Nat) (actors : List InstanceProgram) : Eval 
 private def program (text : String) : Option Program := do
   let ast ← (Json.parse text).toOption
   let classes ← (← items (← field ast "classes")).mapM (classProgram text.length)
+  let names := classes.map ClassProgram.name
+  for cls in classes do
+    for handler in cls.handlers do
+      for (_, ty) in handler.target.2.2 do
+        if let .scalar (.ref name) := ty then
+          if !names.contains name then none
   let rows ← (← items (← field ast "instances")).mapM (fun row => instanceRow row)
   if rows.isEmpty || !distinctNames (rows.map InstanceRow.name) ||
       !distinctNames (classes.map ClassProgram.name) then none else
