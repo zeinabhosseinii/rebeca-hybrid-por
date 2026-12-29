@@ -11,6 +11,19 @@
 \#define ARIA_JOURNAL_FRAGMENT
 #end
 
+#ifdef ARIA_JOURNAL_BRANCH_AUDIT
+#ifndef ARIA_JOURNAL_FRAGMENT
+#error Branch auditing requires --journal-fragment
+#endif
+\#define ARIA_FTTS_FAULT_AUDIT
+// Only a committed full expansion may advance a failed choice cursor.
+// A rejected speculative attempt must restart at its first choice.
+inline bool& ariaRecordingExpansion() {
+    static thread_local bool active = false;
+    return active;
+}
+#endif
+
 \#include <cstdint>
 \#include <exception>
 \#include <limits>

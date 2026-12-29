@@ -18,6 +18,15 @@ theorem fullAccepted : strictRun ast [[0]] 4 [0,1] ready full full (fun _ => 0)
     [live 0,live 1,fault .assertion,fault .deadlock] [] [] = some full := by native_decide
 def fullPreserves := strict_sound fullAccepted
 
+-- The audit trace is independently checked against the native attempts.
+-- The second branch must exist before frontier completion is attempted.
+def audited : List Edge := [(live 0,1,fault .assertion), (live 0,1,live 1),
+  (live 1,0,fault .deadlock)]
+theorem branchAccepted : strictRun ast [[0]] 4 [0,1] ready full audited (fun _ => 0)
+    [live 0,live 1,fault .assertion,fault .deadlock] [] [] = some audited := by native_decide
+def branchPreserves := strict_sound branchAccepted
+
+-- Negative control: the ordinary first-error trace remains incomplete.
 theorem noCompletion (frontier : List Nat) : run frontier = none := by
   have empty : run [] = none := by native_decide
   have last : run [live 1] = none := by native_decide

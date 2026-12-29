@@ -1,11 +1,11 @@
-"""Reproduce the strictRun first-fault counterexample on generated C++."""
+"""Compare normal first-error behavior with exhaustive branch auditing."""
 import os
 from pathlib import Path
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from check_fault_aware_journal import ROOT, audit, compile_run, generate, read_actor_bindings
+from check_fault_aware_journal import ROOT, audit, compile_run, generate, read_actor_bindings, parse
 
 
 def main(out):
@@ -35,6 +35,15 @@ def main(out):
             or [x for x in log if x.startswith("POR_READY_FRAME ")] !=
                ["POR_READY_FRAME 1_0 0 0 1 0 0 2147483647 -"]):
         raise ValueError((result, transitions, log))
+    # Recompile exactly the same generated online code. The normal executable
+    # and its first-error diagnostics remain available for comparison.
+    audited = compile_run(online, ["-DPOR_DIAGNOSTICS", "-DEXPORT_STATE_SPACE",
+                                   "-DARIA_JOURNAL_BRANCH_AUDIT", "-fsanitize=undefined",
+                                   "-fno-sanitize-recover=all"], suffix="-branches")
+    trace = (online / "errors-branches.log").read_text()
+    if (audited["result"] != "audit completed" or parse(trace) != (rows, frames)
+            or "POR_COMMIT " in trace):
+        raise ValueError("Online branch audit differs from the independent full run")
     subprocess.run(["javac", "--release", "17", "-cp", jar, "-d", out,
                     ROOT / "tests/HandlerAstAudit.java"], check=True)
     subprocess.run(["java", "-cp", os.pathsep.join(map(str, (out, jar))),

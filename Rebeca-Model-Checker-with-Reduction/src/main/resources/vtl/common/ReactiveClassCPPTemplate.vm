@@ -32,7 +32,12 @@ public:
 
     #ifdef ARIA_FTTS_FAULT_AUDIT
     ~ChoiceReplay() noexcept {
-        if (std::uncaught_exception()) ariaAuditHasMoreChoices() = advance();
+        if (std::uncaught_exception()) {
+            #ifdef ARIA_JOURNAL_BRANCH_AUDIT
+            if (!ariaRecordingExpansion()) { path.clear(); return; }
+            #endif
+            ariaAuditHasMoreChoices() = advance();
+        }
     }
     #[[#elif defined(ARIA_JOURNAL_FRAGMENT)]]#
     ~ChoiceReplay() noexcept {

@@ -863,7 +863,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
             highestPriority = min(rebecs[r]->getPriority(), highestPriority);
 		}
 
-        #ifdef ARIA_FTTS_FAULT_AUDIT
+        #[[#if defined(ARIA_FTTS_FAULT_AUDIT) && !defined(ARIA_JOURNAL_BRANCH_AUDIT)]]#
         auditExpansion(currentTime, highestPriority);
         #[[#else]]#
         #ifdef PO
@@ -935,6 +935,10 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                 }
                 #endif
                 bool candidateIsFull = isPorCandidateFull(candidate, currentTime, highestPriority);
+                #ifdef ARIA_JOURNAL_BRANCH_AUDIT
+                // Exhaustive candidates belong to the branch-recording loop.
+                if (candidateIsFull) { tryMoreCandidates = false; break; }
+                #endif
                 // A send can activate a stronger priority and disable an omitted
                 // action without sharing any of its data or queue state.
                 if (!candidateIsFull && highestPriority != bestPossiblePriority) {
@@ -1150,6 +1154,11 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
 #endif
         #endif
 
+        #ifdef ARIA_JOURNAL_BRANCH_AUDIT
+        ariaRecordingExpansion() = true;
+        auditExpansion(currentTime, highestPriority);
+        ariaRecordingExpansion() = false;
+        #[[#else]]#
         for (int r = 0; r < REBEC_COUNT; r++) {
             if (rebecs[r]->getPriority() != highestPriority)
             	continue;
@@ -1190,6 +1199,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
             }
         }
 
+        #[[#endif]]# // ARIA_JOURNAL_BRANCH_AUDIT
         #ifdef PO
         } // end if (!reductionApplied)
         current.state->usedReducedSet = reductionApplied && !fullExpansion;
