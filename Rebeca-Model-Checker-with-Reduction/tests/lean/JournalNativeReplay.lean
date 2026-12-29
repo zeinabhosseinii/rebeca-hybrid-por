@@ -4,6 +4,8 @@ open AriaTimedJournalProof AriaJournalJavaArraySend AriaFinitePor AriaFaultAudit
 open AriaOnlineCommitCertificate AriaJournalReadyFrames AriaNativeAttempts
 
 structure Trace where
+  widths : Nat → Nat → List Nat
+  started : List (String × String × String) := []
   ids : List (String × Nat) := []
   slots : List ((String × String × String) × Nat) := []
   actors : List (String × String) := []
@@ -56,24 +58,55 @@ def frame (ready : Nat → List Frame) (t : Trace) (s a k : String) (data : List
     toString f.slot.deadline,hex f.payload] && (t.slots.lookup (s,a,k)).isNone)
   return {t with slots := ((s,a,k),f.slot.label)::t.slots, frames := (id,f)::t.frames}
 
-/-- RegisterFrame reuses labels. Recover an occurrence by its slot in the
-    ordered ready list, not by the label alone. Ambiguous branch partitions
-    for repeated nondeterministic frames are rejected. -/
-def outcomeIndex (multiplicity ordinal branches attempt : Nat) : Option Nat :=
-  if multiplicity == 1 then some attempt
-  else if branches == multiplicity && ordinal < multiplicity && attempt == 0 then
-    some ordinal
+/-- The flattened expansion concatenates the branches of each occurrence. -/
+def branchIndex (widths : List Nat) (ordinal attempt : Nat) (more : Bool) : Option Nat := do
+  let width ← widths[ordinal]?
+  if attempt < width ∧ more = decide (attempt + 1 < width) then
+    some ((widths.take ordinal).sum + attempt)
   else none
 
-theorem deterministic_index (lt : ordinal < count) :
-    outcomeIndex count ordinal count 0 = some ordinal := by
-  by_cases h : count = 1
-  · have z : ordinal = 0 := by omega
-    simp [outcomeIndex,h,z]
-  · simp [outcomeIndex,h,lt]
+theorem branchIndex_exact :
+    branchIndex widths ordinal attempt more = some idx ↔
+    ∃ width, widths[ordinal]? = some width ∧ attempt < width ∧
+      more = decide (attempt + 1 < width) ∧ (widths.take ordinal).sum + attempt = idx := by
+  cases h : widths[ordinal]? <;> simp [branchIndex,h,and_assoc]
+
+theorem branchIndex_lookup {α : Type} {block : List α} (blocks : List (List α)) (atSlot : blocks[ordinal]? = some block)
+    (ok : branchIndex (blocks.map List.length) ordinal attempt more = some idx) :
+    blocks.flatten[idx]? = block[attempt]? := by
+  obtain ⟨width,hw,lt,_,rfl⟩ := branchIndex_exact.mp ok
+  simp [List.getElem?_map,atSlot] at hw
+  subst width
+  clear ok
+  induction blocks generalizing ordinal with
+  | nil => simp at atSlot
+  | cons x xs ih =>
+    cases ordinal with
+    | zero => simp at atSlot; subst block; simp_all [List.getElem?_append]
+    | succ n =>
+      simp only [List.getElem?_cons_succ] at atSlot
+      simp only [List.flatten_cons, List.map_cons, List.take_succ_cons, List.sum_cons, Nat.add_assoc]
+      rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
+      exact ih atSlot
+
+/-- Every legal occurrence and attempt has an accepted index, including
+    faults and repeated outcomes. This direction does not assume acceptance. -/
+theorem branchIndex_complete {α : Type} {block : List α} (blocks : List (List α))
+    (atSlot : blocks[ordinal]? = some block) (inRange : attempt < block.length) :
+    ∃ idx, branchIndex (blocks.map List.length) ordinal attempt
+        (decide (attempt + 1 < block.length)) = some idx ∧
+      blocks.flatten[idx]? = some block[attempt] := by
+  let idx := ((blocks.map List.length).take ordinal).sum + attempt
+  have ok : branchIndex (blocks.map List.length) ordinal attempt
+      (decide (attempt + 1 < block.length)) = some idx :=
+    branchIndex_exact.mpr ⟨block.length, by simp [List.getElem?_map, atSlot],
+      inRange, rfl, rfl⟩
+  exact ⟨idx, ok, (branchIndex_lookup blocks atSlot ok).trans (List.getElem?_eq_getElem inRange)⟩
+
+#print axioms branchIndex_complete
 
 def advance (ready : Nat → List Frame) (full : List Edge) (t : Trace) (s a k : String) (i : Nat)
-    (kind dst : String) : Option Trace := do
+    (more : Bool) (kind dst : String) : Option Trace := do
   let src ← t.names.state s
   let act ← t.names.action s a k
   let outcomes := full.filter fun e => e.1 == src && e.2.1 == act
@@ -81,7 +114,11 @@ def advance (ready : Nat → List Frame) (full : List Edge) (t : Trace) (s a k :
   let count := ((ready id).filter fun f => f.slot.label == act).length
   let prior := t.slots.reverse.takeWhile fun entry => entry.1 != (s,a,k)
   let ordinal := (prior.filter fun entry => entry.1.1 == s && entry.2 == act).length
-  let idx ← outcomeIndex count ordinal outcomes.length i
+  let sizes := t.widths id act
+  guard (sizes.length == count && sizes.sum == outcomes.length)
+  let idx ← branchIndex sizes ordinal i more
+  guard (i != 0 || !t.started.contains (s,a,k))
+  let t := if i == 0 then {t with started := (s,a,k) :: t.started} else t
   let edge ← outcomes[idx]?
   let target := edge.2.2
   if kind == "fault" then
@@ -104,7 +141,7 @@ def recordCommit (ready : Nat → List Frame) (full : List Edge) (t : Trace) (s 
     let id ← t.ids.lookup s
     guard ((full.filter fun e => e.1 == src && e.2.1 == act).length ==
       ((ready id).filter fun f => f.slot.label == act).length)
-    next ← advance ready full next s owner k 0 "advance" d
+    next ← advance ready full next s owner k 0 false "advance" d
     chosen := act :: chosen
     destinations := (← next.names.state d) :: destinations
   return {next with rows := t.rows ++ [⟨src,chosen.reverse,destinations.reverse⟩]}
@@ -124,14 +161,14 @@ def scan (online : Bool) (ready : Nat → List Frame) (full : List Edge)
     frame ready t s a k data
   | "FTTS_AUDIT" :: "FRAME" :: s :: a :: k :: data =>
     if online then some t else frame ready t s a k data
-  | ["FTTS_AUDIT","ATTEMPT",s,a,k,i,_,kind,d] =>
-    advance ready full t s a k (← i.toNat?) kind d
+  | ["FTTS_AUDIT","ATTEMPT",s,a,k,i,m,kind,d] =>
+    advance ready full t s a k (← i.toNat?) (m == "1") kind d
   | "POR_COMMIT" :: s :: name :: ks :: targets =>
     guard online
     recordCommit ready full t s name ks targets
   | _ => some t
 
-def reconstruct (online : Bool) (ready : Nat → List Frame) (full : List Edge)
+def reconstruct (widths : Nat → Nat → List Nat) (online : Bool) (ready : Nat → List Frame) (full : List Edge)
     (text : String) : Option (Trace × List Edge) := do
   let lines := text.splitOn "\n"
   let mut actors : List (String × String) := []
@@ -141,7 +178,7 @@ def reconstruct (online : Bool) (ready : Nat → List Frame) (full : List Edge)
       guard (s == u && k == j && ((actors.lookup name).getD a == a))
       actors := (name,a)::actors
     | _,_ => pure ()
-  let t ← lines.foldlM (scan online ready full) ({actors} : Trace)
+  let t ← lines.foldlM (scan online ready full) ({actors,widths} : Trace)
   guard (t.ids.length == t.sources.length)
   for (_,id) in t.ids do
     guard (decide (((t.frames.reverse.filter fun p => p.1 == id).map Prod.snd) = ready id))
@@ -156,9 +193,10 @@ def verify (ast exhaustive online : String) (fuel : Nat) (observe : Nat → Nat)
     Option (List Edge × List Row) := do
   let (states,ready,reference) ← model ast fuel
   let full := edgesOf states reference
-  let (base,allEdges) ← reconstruct false ready full exhaustive
+  let widths ← branchWidths ast fuel
+  let (base,allEdges) ← reconstruct widths false ready full exhaustive
   if !decide (allEdges.Perm full) then return ← (none : Option (List Edge × List Row))
-  let (t,raw) ← reconstruct true ready full online
+  let (t,raw) ← reconstruct widths true ready full online
   let accepted ← auditLog t.names online ast base.bindings fuel states base.emitted full
     observe (seenOf raw) t.rows
   if accepted == raw then some (accepted,t.rows) else none
@@ -177,7 +215,7 @@ theorem verify_sound (ok : verify ast exhaustive online fuel observe = some (raw
         raw observe (AriaJournalTranscriptProducer.proposal states (edgesOf states reference)
           raw (seenOf raw) rows).rank row) := by
   simp only [verify, bindSome] at ok
-  obtain ⟨⟨states,ready,reference⟩,h,⟨base,allEdges⟩,b,rest⟩ := ok
+  obtain ⟨⟨states,ready,reference⟩,h,widths,_,⟨base,allEdges⟩,b,rest⟩ := ok
   try dsimp only at rest
   split at rest
   · simp at rest

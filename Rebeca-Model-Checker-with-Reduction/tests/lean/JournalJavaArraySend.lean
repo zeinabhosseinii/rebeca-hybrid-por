@@ -1150,6 +1150,7 @@ theorem checked_actor_bindings {exported : String} {nativeRows : List (List Nat)
   beq_iff_eq.mp accepted
 
 private structure AuditRow where
+  widths : List (Nat × Nat)
   frames : List Frame
   outcomes : List (Nat × Outcome Nat)
 
@@ -1202,7 +1203,7 @@ private def expandActor (p : Program) (world : World) (id : Nat) (mailbox : List
     let .ok results := dispatch p world id slot message | none
     if results.isEmpty then none
     let item := { raw with slot := { raw.slot with label := label } }
-    let initial := ({ current with actions := actions }, { row with frames := row.frames ++ [item] })
+    let initial := ({ current with actions := actions }, { row with frames := row.frames ++ [item], widths := row.widths ++ [(label, results.length)] })
     results.foldlM (fun (acc, audit) result => do
       let (worlds, outcome) ← match result with
         | .error none => none
@@ -1256,8 +1257,8 @@ theorem strongest_exact (rank : α → Int) (ready : List α)
 private def expandWorld (p : Program) (world : World) (search : Search) : Option Search := do
   let queues := strongest (fun (entry : Nat × Int × List Message) => entry.2.1) (readyQueues p world)
   let (next, row) ← queues.foldlM (fun (current, row) (id, _, mailbox) =>
-    expandActor p world id mailbox current row) (search, ⟨[], []⟩)
-  let completed := if row.frames.isEmpty then ⟨[], [(0, .fault .deadlock)]⟩ else row
+    expandActor p world id mailbox current row) (search, ⟨[], [], []⟩)
+  let completed := if row.frames.isEmpty then ⟨[], [], [(0, .fault .deadlock)]⟩ else row
   return { next with rows := next.rows ++ [completed] }
 
 private def finishSearch (search : Search) : Option Search :=
@@ -1346,6 +1347,21 @@ private theorem seed_exact (branches : List (Eval World)) (worlds final : List W
         simp [seedWorlds, h] at ok
         obtain ⟨rfl, rfl⟩ := ok
         exact congrArg (List.cons none) (ih _ es h)
+
+/-- Branch boundaries come from dispatch, independently of native logs. -/
+def branchWidths (exported : String) (fuel : Nat) : Option (Nat → Nat → List Nat) := do
+  let p ← program exported
+  let rows ← match p.initial with
+    | [] | [.error none] => none
+    | [.error (some _)] => some []
+    | [.ok init] => do
+      let result ← explore p fuel ⟨[init], [], []⟩
+      some (result.rows.map AuditRow.widths)
+    | branches => do
+      let (seeds, _) ← seedWorlds branches []
+      let result ← explore p fuel ⟨seeds, [], []⟩
+      some ([] :: result.rows.map AuditRow.widths)
+  return fun id act => (((rows[id]?).getD []).filter fun pair => pair.1 == act).map Prod.snd
 
 def model (exported : String) (fuel : Nat) :
     Option (List Nat × (Nat → List Frame) × Expansion Nat) := do
@@ -1682,7 +1698,7 @@ private theorem world_safe (h : expandWorld p w s = some out) (hs : safe lower s
   unfold expandWorld at h
   dsimp only at h
   generalize he : (strongest (fun (entry : Nat × Int × List Message) => entry.2.1) (readyQueues p w)).foldlM (fun (cur, row) (i, _, mail) =>
-    expandActor p w i mail cur row) (s, (⟨[], []⟩ : AuditRow)) = option at h
+    expandActor p w i mail cur row) (s, (⟨[], [], []⟩ : AuditRow)) = option at h
   cases option with
   | none => contradiction
   | some pair =>

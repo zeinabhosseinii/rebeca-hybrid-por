@@ -50,7 +50,7 @@ Build JournalNativeReplay with its imports and use fresh output directories:
 
 ```sh
 out=$(mktemp -d)
-for model in EqualQueues SenderChoice MultiActorArraySend Many Pair LongChain; do
+for model in EqualQueues SenderChoice MultiActorArraySend Many Pair LongChain RepeatedChoice; do
   python3 tests/check_native_replay.py tests/fixtures/Journal$model.rebeca "$out/$model"
   lean "$out/$model/Replay.lean"
 done
@@ -99,5 +99,18 @@ up to changeOrder. Its theorem covers arbitrary slot lists for successful
 single-result bodies under the small interpreter in JournalCommitLoop.
 It does not prove equivalence of the entire generated method, Java compiler,
 or C++ runtime. The paired native traces are checked separately by replay.
-For a repeated label with one result per occurrence, replay uses occurrence
-order. It rejects ambiguous partitions of multiple nondeterministic results.
+
+## Repeated nondeterministic frames
+
+RepeatedChoice schedules two identical tick messages. Each has a failing
+first choice and a successful second choice. The reference saves each
+dispatch result count in ready order before flattening outcomes. Replay
+uses those counts to check the native attempt number and continuation bit
+and to find the corresponding outcome. Reassigning both pairs of attempts
+to one slot is rejected even when the edge multiset is unchanged.
+
+branchIndex_complete and branchIndex_lookup cover arbitrary finite lists
+of branch lists. They do not prove that native dispatch generates those
+lists. The full and online FTTS_AUDIT ATTEMPT paths support repeated
+nondeterministic frames. POR_COMMIT still requires one target per slot.
+Computing the branch counts currently repeats the reference exploration.

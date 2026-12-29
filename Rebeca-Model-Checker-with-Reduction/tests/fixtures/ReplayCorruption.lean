@@ -23,4 +23,10 @@ example : run pair "0,1, 5_0 6_0" "0,1, 5_0" = true := by native_decide
 example : run pair "0,1, 5_0 6_0" "0,1, 6_0 5_0" = true := by native_decide
 example : run pair "0,1, 5_0 6_0" "0,0, 5_0 6_0" = true := by native_decide
 example : run pair "0,1, 5_0 6_0" "0,1, 5_0 6_0 6_0" = true := by native_decide
+def repeated := (include_str "RepeatedChoice/Model.json", include_str "RepeatedChoice/full.trace",
+  include_str "RepeatedChoice/online.trace")
+
+-- Same multiset of edges, but all four branches falsely attributed to slot zero.
+example : run repeated "ATTEMPT 2_0 1 1 " "ATTEMPT 2_0 1 0 " = true := by native_decide
+example : run repeated "ATTEMPT 2_0 1 1 0 1" "ATTEMPT 2_0 1 1 0 0" = true := by native_decide
 end Corruption
