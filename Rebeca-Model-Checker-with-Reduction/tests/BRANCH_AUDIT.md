@@ -43,3 +43,33 @@ frames, observations and the full graph separately. The acceptance theorem
 requires a successful decode, correct bindings and frames, reference
 construction, matching attempts and a valid proposal. It does not derive
 these premises from fragment membership or verify the logging implementation.
+
+## Automatic reconstruction (JournalNativeReplay)
+
+Build JournalNativeReplay with its imports and use fresh output directories:
+
+```sh
+out=$(mktemp -d)
+for model in EqualQueues SenderChoice MultiActorArraySend; do
+  python3 tests/check_native_replay.py tests/fixtures/Journal$model.rebeca "$out/$model"
+  lean "$out/$model/Replay.lean"
+done
+cp tests/fixtures/ReplayCorruption.lean "$out/"
+lean "$out/ReplayCorruption.lean"
+```
+
+The same Replay.lean consumes the exported AST, exhaustive log and online
+log for each model, with a test exploration bound of 256 and constant
+observation for fault reachability. It needs no fixture-specific state IDs,
+ready lists, commit rows, action labels or target lists. Each run has its
+own injective ID map rooted at the first state. Propagate it along reference
+outcomes using the logged owner, ready frame, slot and attempt index. Check
+revisits and reject aliases. A queue alone cannot identify a world.
+EqualQueues checks this with two identical queues and different field values.
+
+This checks consistency of observable transitions, not native memory equality.
+The format assumes a single initial root, zero time bundle, reference order
+within each actor, adjacent ready slot/frame records, and singleton commits.
+It does not prove that the compiler emits these records for every input.
+The full log must contain instrumented actor bindings. The exhaustive run is
+separate evidence, never a repair of missing online transitions.

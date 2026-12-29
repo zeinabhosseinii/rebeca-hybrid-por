@@ -1,0 +1,19 @@
+import JournalNativeReplay
+open AriaNativeReplay
+namespace Corruption
+def run (dir : String × String × String) (before after : String) : Bool :=
+  let changed := dir.2.2.replace before after
+  changed != dir.2.2 && (verify dir.1 dir.2.1 changed 256 (fun _ => 0)).isNone
+
+def equal := (include_str "EqualQueues/Model.json", include_str "EqualQueues/full.trace",
+  include_str "EqualQueues/online.trace")
+def multi := (include_str "MultiActorArraySend/Model.json", include_str "MultiActorArraySend/full.trace",
+  include_str "MultiActorArraySend/online.trace")
+
+example : run equal "advance 3_0" "advance 2_0" = true := by native_decide
+example : run equal "fault assertion" "fault queueOverflow" = true := by native_decide
+example : run multi "POR_COMMIT 2_0 source" "POR_COMMIT 2_0 unknown" = true := by native_decide
+example : run multi "POR_COMMIT 2_0 source 0, 4_0" "POR_COMMIT 2_0 source 0, 1_0" =
+    true := by native_decide
+example : run multi "0700000000000000" "0900000000000000" = true := by native_decide
+end Corruption

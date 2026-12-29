@@ -1,0 +1,7 @@
+reactiveclass Counter(3) {
+  statevars { int value; }
+  Counter() { value = 0; self.choose(); }
+  msgsrv choose() { value = ?(1, 2); self.check(); }
+  msgsrv check() { assertion(value == 1); }
+}
+main { Counter counter():(); }
