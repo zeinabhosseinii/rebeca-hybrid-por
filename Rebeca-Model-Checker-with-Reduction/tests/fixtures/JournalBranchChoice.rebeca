@@ -1,0 +1,11 @@
+reactiveclass Choice(2) {
+    statevars { int value; }
+    Choice() { self.run(); }
+    msgsrv run() {
+        int first = ?(0, 1);
+        if (first == 0) { value = ?(7, 9); }
+        else { value = ?(11, 13); }
+        assertion(value != 13);
+    }
+}
+main { Choice choice():(); }

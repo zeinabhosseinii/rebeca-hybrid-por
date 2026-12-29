@@ -390,7 +390,7 @@ reactiveclass Choice(2) {
 }
 main { Choice choice():(); }
 """)
-    rows, _ = audit(jar, source, output / "dynamic-choice")
+    rows, _ = audit(jar, source, output / "dynamic-choice", actor_bindings=True)
     ids, edges = graph(rows, lambda _state, actor, _slot: 1 if actor >= 0 else 0)
     (output / "NativeDynamicText.lean").write_text(f"""import JournalScalarText
 import JournalFaultRollback
@@ -562,6 +562,8 @@ def export_scalar_batch(jar, output):
         subprocess.run(["java", "-cp", classpath, "HandlerAstAudit", source, output / name, mode],
                        check=True, timeout=90)
 
+    export(output / "DynamicChoice.rebeca", "DynamicChoice.json", "--journal-syntax")
+    export(ROOT / "tests/fixtures/JournalBranchChoice.rebeca", "BranchChoice.json", "--journal-syntax")
     export(output / "IndependentFault.rebeca", "journal-handler-ast.json", "--scalar-batch")
     export(output / "IndependentFault.rebeca", "journal-dispatch-ast.json", "--journal-syntax")
     export(output / "ArraySend.rebeca", "journal-array-ast.json", "--journal-syntax")
@@ -960,6 +962,12 @@ example :
 
 theorem nativeMultiReduced : checkMultiReduced multiCompletedEdges = true := by native_decide
 
+theorem multiSelectedBranches (a t : Nat) (chosen : a ∈ multiOnlineCommit.chosen)
+    (edge : AriaFinitePor.step multiEdges multiOnlineCommit.source a t) :
+    AriaFinitePor.step multiCompletedEdges multiOnlineCommit.source a t :=
+  AriaJournalJavaArraySend.selected_branches_preserved nativeMultiReduced
+    multiOnlineCommit (by simp) chosen edge
+
 def multiOnlineFaultsAndDecisions :=
   AriaJournalJavaArraySend.checked_array_send_faults nativeMultiReduced
 
@@ -991,6 +999,9 @@ def main():
     prioritized_source.write_text(original.read_text().replace(
         "    msgsrv ", "    @globalPriority(1)\n    msgsrv "))
     with ThreadPoolExecutor(max_workers=5) as pool:
+        branch = pool.submit(audit, args.rmc_jar.resolve(),
+                             ROOT / "tests/fixtures/JournalBranchChoice.rebeca",
+                             output / "branch-choice", actor_bindings=True)
         dynamic = pool.submit(dynamic_text_case, args.rmc_jar.resolve(), output)
         disjoint = pool.submit(disjoint_case, args.rmc_jar.resolve(), output)
         array = pool.submit(array_case, args.rmc_jar.resolve(), output)
@@ -1006,6 +1017,17 @@ def main():
         initial_states, initial_edges = constructor.result()
         rollback_data = rollback.result()
         dynamic.result()
+        branch.result()
+        choice_edges = []
+        for directory, expected in [("dynamic-choice", [1, 2]), ("branch-choice", [1, 2, 3, "assertion"])]:
+            run = output / directory
+            rows, frames = parse((run / "errors.log").read_text())
+            _, edges = graph(rows, lambda _s, actor, _slot: 1 if actor >= 0 else 0)
+            if (read_actor_bindings(run) != [[0]] or
+                    frames != {("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "-")} or
+                    [t for s, _, t in edges if s == 0] != expected):
+                raise ValueError(f"Unexpected choice trace for {directory}")
+            choice_edges.append(edges)
         counted_edges, counted_frames = counted.result()
         multi_data = multi.result()
         prioritized_data = prioritized.result()
@@ -1257,6 +1279,29 @@ theorem twoArgRun :
     AriaJournalJavaArraySend.checkNativeRun (include_str "JournalTwoArgs.json") [[0]]
       4 [0, 1] twoArgReady twoArgEdges twoArgEdges observe
       [live 0, live 1, fault .deadlock] [] = true := by native_decide
+
+def choiceReady : Nat → List AriaJournalReadyFrames.Frame
+  | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, []⟩]
+  | _ => []
+
+def simpleEdges : List Edge := {lean_edges(choice_edges[0])}
+def branchEdges : List Edge := {lean_edges(choice_edges[1])}
+
+def simpleRun (edges : List Edge) :=
+  AriaJournalJavaArraySend.checkNativeRun (include_str "DynamicChoice.json") [[0]]
+    5 [0,1,2] choiceReady simpleEdges edges observe [live 0,live 1,live 2,fault .deadlock] []
+
+def branchRun (edges : List Edge) :=
+  AriaJournalJavaArraySend.checkNativeRun (include_str "BranchChoice.json") [[0]]
+    6 [0,1,2,3] choiceReady branchEdges edges observe
+    [live 0,live 1,live 2,live 3,fault .assertion,fault .deadlock] []
+
+theorem simpleAccepted : simpleRun simpleEdges = true := by native_decide
+theorem branchAccepted : branchRun branchEdges = true := by native_decide
+example : simpleRun (simpleEdges.eraseIdx 1) = false := by native_decide
+example : branchRun (branchEdges.eraseIdx 3) = false := by native_decide
+def simpleFaults := AriaJournalJavaArraySend.checked_native_run_preserves_faults simpleAccepted
+def branchFaults := AriaJournalJavaArraySend.checked_native_run_preserves_faults branchAccepted
 
 def refReady (peer : UInt8) : Nat → List AriaJournalReadyFrames.Frame
   | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, [1,0,0,0,peer,0,0,0,1,0,0,0,0,0,0,0]⟩]

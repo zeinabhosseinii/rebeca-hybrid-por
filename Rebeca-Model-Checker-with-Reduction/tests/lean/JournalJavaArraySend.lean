@@ -561,13 +561,13 @@ private def actorReferences (c : Context) : Store :=
     (key, .scalar .word, .actor id)
   entry self c.actor :: c.known.map (fun (name, id) => entry ⟨"known-rebec", name⟩ id)
 
-private abbrev Command := Context → Machine → Eval Machine
+private abbrev Single := Context → Machine → Eval Machine
 
 private def write (key : Variable) (value : Value) (machine : Machine) : Machine :=
   { machine with vars := machine.vars.map fun row =>
       if row.1 == key then (key, row.2.1, value) else row }
 
-private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : Option Command := do
+private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : Option Single := do
   let (key, indices) ← variableRef target
   if !["state-variable", "local-variable"].contains key.scope then none else
     match indices with
@@ -588,14 +588,6 @@ private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : 
         return write key (.array (xs.set n stored)) m
     | _ => none
 
-private def declarations (fuel : Nat) (scope : String) (ty : Shape) (rows : List Json) :
-    Option (List (Variable × Shape × Expr)) :=
-  rows.mapM fun row => do
-    let [.str "local", .str name, init] ← items row | none
-    let initializer ←
-      if items init == some [.str "absent"] then some (fun _ => .ok ty.default) else expr fuel init
-    return (⟨scope, name⟩, ty, initializer)
-
 private def addDeclarations (rows : List (Variable × Shape × Expr)) (machine : Machine) :
     Eval Machine :=
   rows.foldlM (fun m (key, ty, initValue) => do
@@ -611,7 +603,7 @@ private def bind : List Parameter → List Value → Option Store
     return (⟨"method-param-variable", name⟩, ty, ← ty.store v) :: (← bind rest values)
   | _, _ => none
 
-private def enqueue (receiver : Variable) (name : String) (arguments : List Expr) : Command := fun c m => do
+private def enqueue (receiver : Variable) (name : String) (arguments : List Expr) : Single := fun c m => do
   let values ← arguments.mapM (fun arg => arg m.vars)
   let (_, .actor destination) ← read m.vars receiver | .error none
   let actor ← requireValue m.world[destination]?
@@ -627,7 +619,7 @@ private def enqueue (receiver : Variable) (name : String) (arguments : List Expr
     return { m with world := m.world.set destination { actor with queue := queue } }
   else .error (some .queueOverflow)
 
-private def call (fuel : Nat) (receiver : Variable) (node : Json) : Option Command := do
+private def call (fuel : Nat) (receiver : Variable) (node : Json) : Option Single := do
   let [.str "term", .str name, .str scope, _, indices, suffix] ← items node | none
   let [] ← items indices | none
   let [.str "args", .arr args] ← items suffix | none
@@ -639,27 +631,95 @@ private def call (fuel : Nat) (receiver : Variable) (node : Json) : Option Comma
       if ← guardValue m.vars >>= flag then return m else .error (some .assertion)
   else none
 
-private def withBlockScope (command : Command) : Command := fun c before => do
-  let after ← command c before
-  return { after with vars := after.vars.filter (fun row =>
-    row.1.scope != "local-variable" || before.vars.any (fun old => old.1 == row.1)) }
+-- A failed branch terminates only itself. Each successful branch supplies its
+-- own immutable machine to the continuation, including its private queue copy.
+def branchBind {E A B : Type} (xs : List (Except E A))
+    (k : A → List (Except E B)) : List (Except E B) :=
+  xs.flatMap fun x => match x with
+    | .error e => [.error e]
+    | .ok a => k a
 
-private def chooseBranch (condition : Expr) (yes no : Command) : Command := fun c machine => do
-  let taken ← condition machine.vars >>= flag
-  if taken then withBlockScope yes c machine else withBlockScope no c machine
+theorem branchBind_exact {E A B : Type} (xs : List (Except E A))
+    (k : A → List (Except E B)) (out : Except E B) :
+    out ∈ branchBind xs k ↔
+      (∃ e, .error e ∈ xs ∧ out = .error e) ∨ (∃ a, .ok a ∈ xs ∧ out ∈ k a) := by
+  rw [branchBind, List.mem_flatMap]
+  constructor
+  · rintro ⟨x, hx, h⟩
+    cases x with
+    | error e => exact .inl ⟨e, hx, List.mem_singleton.mp h⟩
+    | ok a => exact .inr ⟨a, hx, h⟩
+  · rintro (⟨e, h, rfl⟩ | ⟨a, h, ha⟩)
+    · exact ⟨.error e, h, List.mem_singleton_self _⟩
+    · exact ⟨.ok a, h, ha⟩
 
--- Loop fuel is independent of the graph exploration budget. Recheck the
--- guard even after the last iteration and reject an exhausted true guard.
+/-- Relational specification of a block. Errors are terminal even when
+    other alternatives are still executing later commands. -/
+def branchReach {E A : Type} : List (A → List (Except E A)) →
+    (Except E A → Prop) → Except E A → Prop
+  | [], reachable => reachable
+  | cmd :: rest, reachable => branchReach rest (fun out =>
+      (∃ e, reachable (.error e) ∧ out = .error e) ∨
+      (∃ a, reachable (.ok a) ∧ out ∈ cmd a))
+
+theorem all_branches_exact {E A : Type} (code : List (A → List (Except E A)))
+    (initial : List (Except E A)) (out : Except E A) :
+    out ∈ code.foldl branchBind initial ↔ branchReach code (· ∈ initial) out := by
+  induction code generalizing initial with
+  | nil => rfl
+  | cons cmd rest ih =>
+    rw [List.foldl_cons, ih, branchReach]
+    have exactStep := fun x => propext (branchBind_exact initial cmd x)
+    rw [funext exactStep]
+
+private abbrev Command := Context → Machine → List (Eval Machine)
+
+private def single (cmd : Single) : Command := fun c m => [cmd c m]
+
+private def sequenceCommands (code : List Command) : Command := fun c m =>
+  (code.map (fun cmd => cmd c)).foldl branchBind [.ok m]
+
+private theorem sequenceCommands_exact (code : List Command) (c : Context) (m : Machine)
+    (out : Eval Machine) :
+    out ∈ sequenceCommands code c m ↔
+      branchReach (code.map (fun cmd => cmd c)) (· ∈ [.ok m]) out :=
+  all_branches_exact _ _ _
+
+private def alternatives (fuel : Nat) (node : Json) : Option (List Expr) := do
+  match ← items node with
+  | [.str "choice", .arr values] =>
+    if values.isEmpty then none else values.toList.mapM fun v => do
+      let [.str "literal", _, _] ← items v | none
+      expr fuel v
+  | _ => return [← expr fuel node]
+
+private def selectCommands (cmds : List Single) : Command := fun c m =>
+  cmds.map fun cmd => cmd c m
+
+private theorem selectCommands_exact (cmds : List Single) (c : Context) (m : Machine)
+    (out : Eval Machine) :
+    out ∈ selectCommands cmds c m ↔ ∃ cmd ∈ cmds, cmd c m = out := by
+  exact List.mem_map
+
+private def withBlockScope (command : Command) : Command := fun c before =>
+  (command c before).map fun result => result.map fun after =>
+    { after with vars := after.vars.filter (fun row =>
+      row.1.scope != "local-variable" || before.vars.any (fun old => old.1 == row.1)) }
+
+private def chooseBranch (condition : Expr) (yes no : Command) : Command := fun c machine =>
+  match condition machine.vars >>= flag with
+  | .error e => [.error e]
+  | .ok taken => withBlockScope (if taken then yes else no) c machine
+
 private def runCounted (test : Expr) (body : Command) (c : Context) :
-    Nat → Machine → Eval Machine
-  | remaining, m => do
-    if !(← test m.vars >>= flag) then return m
-    match remaining with
-    | 0 => .error none
-    | n + 1 =>
-      let next ← withBlockScope body c m
-      runCounted test body c n next
-termination_by structural n _ => n
+    Nat → Machine → List (Eval Machine)
+  | remaining, m =>
+    match test m.vars >>= flag with
+    | .error e => [.error e]
+    | .ok false => [.ok m]
+    | .ok true => match remaining with
+      | 0 => [.error none]
+      | n + 1 => branchBind (withBlockScope body c m) (runCounted test body c n)
 
 private def countedCommand (fuel : Nat) (condition : Json) (body : Command) :
     Option Command := do
@@ -669,9 +729,10 @@ private def countedCommand (fuel : Nat) (condition : Json) (body : Command) :
   let .word limit ← literal ty text | none
   let current ← expr fuel counter
   let test ← expr fuel condition
-  return fun c m => do
-    let start ← current m.vars >>= word
-    runCounted test body c (limit.toInt - start.toInt).toNat m
+  return fun c m =>
+    match current m.vars >>= word with
+    | .error e => [.error e]
+    | .ok start => runCounted test body c (limit.toInt - start.toInt).toNat m
 
 theorem counted_budget_step (limit start : Int) (enabled : start < limit) :
     (limit - start).toNat = (limit - (start + 1)).toNat + 1 := by omega
@@ -682,30 +743,36 @@ private def stmt (scope : String) : Nat → Json → Option Command
     match ← items node with
     | [.str "block", .arr body] =>
       let code ← body.toList.mapM (stmt scope fuel)
-      return withBlockScope (fun c m => code.foldlM (fun state cmd => cmd c state) m)
-    | [.str "absent"] => return fun _ machine => .ok machine
+      return withBlockScope (sequenceCommands code)
+    | [.str "absent"] => return fun _ machine => [.ok machine]
     | [.str "while", condition, body] =>
       countedCommand fuel condition (← stmt scope fuel body)
     | [.str "if", condition, yes, no] =>
       return chooseBranch (← expr fuel condition) (← stmt scope fuel yes) (← stmt scope fuel no)
     | [.str "declare", typeNode, .arr rows] =>
-      let entries ← declarations fuel scope (← shape typeNode) rows.toList
-      return fun _ m => addDeclarations entries m
+      let ty ← shape typeNode
+      let code ← rows.toList.mapM fun row => do
+        let [.str "local", .str name, init] ← items row | none
+        let values ← if items init == some [.str "absent"] then
+          some [fun _ => .ok ty.default] else alternatives fuel init
+        return selectCommands (values.map fun value => fun _ m =>
+          addDeclarations [(⟨scope, name⟩, ty, value)] m)
+      return sequenceCommands code
     | [.str "binary", .str "=", target, rhs] =>
-      let value ← expr fuel rhs
-      assignment fuel target (fun _ => value)
+      let values ← alternatives fuel rhs
+      return selectCommands (← values.mapM fun value => assignment fuel target (fun _ => value))
     | [.str form, .str "++", target] =>
       if ["unary", "postfix"].contains form then
-        assignment fuel target (fun current _ => (word current >>= fun n => arithmetic .add n 1).map .word)
+        return single (← assignment fuel target (fun current _ => (word current >>= fun n => arithmetic .add n 1).map .word))
       else none
     | [.str "member", receiver, message] =>
       let [.str "term", .str name, .str receiverScope, _, index, suffix] ← items receiver | none
       if items index == some [] && items suffix == some [.str "absent"] &&
           ((name == "self" && receiverScope == "reserved-word") ||
            ["known-rebec", "method-param-variable"].contains receiverScope) then
-        call fuel ⟨receiverScope, name⟩ message
+        return single (← call fuel ⟨receiverScope, name⟩ message)
       else none
-    | _ => call fuel ⟨"reserved-word", "self"⟩ node
+    | _ => return single (← call fuel ⟨"reserved-word", "self"⟩ node)
 termination_by structural fuel _ => fuel
 
 private structure HandlerRow where
@@ -989,10 +1056,16 @@ private def saveActorFields (id : Nat) (machine : Machine) : Eval (List ActorSta
     let fields := machine.vars.filter (fun row => row.1.scope == "state-variable")
     .ok (machine.world.set id { current with fields := fields })
 
+-- Initialization still requires a single initial world. Never silently pick
+-- the first constructor branch when multiple worlds would be possible.
+private def uniqueInitial : List (Eval Machine) → Eval Machine
+  | [x] => x
+  | _ => .error none
+
 private def runSetup (context : Context) : List Command → Machine → Eval Machine
   | [], machine => .ok machine
   | command :: rest, machine =>
-    match command context machine with
+    match uniqueInitial (command context machine) with
     | .error reason => .error reason
     | .ok next => runSetup context rest next
 
@@ -1003,7 +1076,7 @@ private def initializeActor (fuel : Nat) (layouts : List MailboxLayout) (world :
   let arguments ← requireValue (actor.arguments.mapM (expr fuel))
   let values ← arguments.mapM (fun arg => arg [])
   let parameters ← requireValue (bind actor.actorClass.constructorParams values)
-  let initial ← actor.actorClass.construct c { prepared with vars := parameters ++ prepared.vars }
+  let initial ← uniqueInitial (actor.actorClass.construct c { prepared with vars := parameters ++ prepared.vars })
   saveActorFields id initial
 
 private def initializeWorld (fuel : Nat) (actors : List InstanceProgram) : Eval (List ActorState) := do
@@ -1068,15 +1141,15 @@ private def frame (actor width : Nat) (message : Message) : Option Frame := do
   return ⟨⟨0, actor, message.tag, 0, 2147483647⟩, message.sender, bytes.map UInt8.ofNat⟩
 
 private def dispatch (p : Program) (world : World) (id slot : Nat)
-    (message : Message) : Eval World := do
+    (message : Message) : Eval (List (Eval World)) := do
   let actor ← requireValue p.actors[id]?
   let state ← requireValue world[id]?
   let handler ← requireValue (actor.actorClass.handlers.find? (fun row => row.target.2.1 == message.tag))
   let params ← requireValue (bind handler.target.2.2 message.args)
   let remaining := world.set id { state with queue := state.queue.eraseIdx slot }
   let context : Context := ⟨id, actor.known, layoutFor p.actors, true⟩
-  let result ← handler.body context ⟨params ++ state.fields ++ actorReferences context, remaining⟩
-  saveActorFields id result
+  let results := handler.body context ⟨params ++ state.fields ++ actorReferences context, remaining⟩
+  return results.map (fun result => result >>= saveActorFields id)
 
 private structure Search where
   worlds : List World
@@ -1099,15 +1172,19 @@ private def expandActor (p : Program) (world : World) (id : Nat) (mailbox : List
   mailbox.zipIdx.foldlM (fun (current, row) (message, slot) => do
     let raw ← frame id actor.actorClass.layout.payloadWidth message
     let (actions, label) := registerFrame current.actions raw
-    let (worlds, outcome) ← match dispatch p world id slot message with
-      | .error none => none
-      | .error (some reason) => some (current.worlds, Outcome.fault reason)
-      | .ok successor =>
-        let (worlds, target) := register current.worlds successor
-        some (worlds, Outcome.advance target)
+    let .ok results := dispatch p world id slot message | none
+    if results.isEmpty then none
     let item := { raw with slot := { raw.slot with label := label } }
-    return ({ current with worlds := worlds, actions := actions },
-      ⟨row.frames ++ [item], row.outcomes ++ [(label, outcome)]⟩))
+    let initial := ({ current with actions := actions }, { row with frames := row.frames ++ [item] })
+    results.foldlM (fun (acc, audit) result => do
+      let (worlds, outcome) ← match result with
+        | .error none => none
+        | .error (some reason) => some (acc.worlds, Outcome.fault reason)
+        | .ok successor =>
+          let (worlds, target) := register acc.worlds successor
+          some (worlds, Outcome.advance target)
+      return ({ acc with worlds := worlds },
+        { audit with outcomes := audit.outcomes ++ [(label, outcome)] })) initial)
     (search, row)
 
 private def readyQueues (p : Program) (world : World) : List (Nat × Int × List Message) :=
@@ -1282,6 +1359,19 @@ theorem checked_native_run_preserves_faults
   simp only [checkNativeRun, Bool.and_eq_true] at accepted
   exact ⟨checked_actor_bindings accepted.1, checked_array_send_faults accepted.2⟩
 
+/-- A selected action may have multiple targets. Every one is retained,
+    including fault targets, by any accepted online transcript. -/
+theorem selected_branches_preserved
+    (accepted : checkOnline exported fuel states emitted
+      full online observe seen rows = true)
+    (row : Row) (recorded : row ∈ rows) {action target : Nat}
+    (selected : action ∈ row.chosen) (branch : step full row.source action target) :
+    step online row.source action target := by
+  obtain ⟨_, _, _, _, _, _, valid⟩ := checked_array_send_faults accepted
+  exact ((valid row recorded).2.2 selected branch).1
+
+#print axioms all_branches_exact
+#print axioms selected_branches_preserved
 #print axioms checked_array_send_faults
 
 end AriaJournalJavaArraySend
