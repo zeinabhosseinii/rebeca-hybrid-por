@@ -36,7 +36,7 @@ branch-reduction command above. Keep each generated .trace and .json
 beside its .lean file. Run Lean on SenderChoice.lean and BranchMulti.lean.
 
 The decoder checks zero-based contiguous attempts, continuation flags,
-quiescent rows, singleton commits and the completion marker. It ignores
+quiescent rows, commits with one target per slot and the completion marker. It ignores
 diagnostics and does not validate frame text or reconstruct state identity.
 The fixture maps native names to reference labels and supplies commit rows,
 frames, observations and the full graph separately. The acceptance theorem
@@ -50,7 +50,7 @@ Build JournalNativeReplay with its imports and use fresh output directories:
 
 ```sh
 out=$(mktemp -d)
-for model in EqualQueues SenderChoice MultiActorArraySend; do
+for model in EqualQueues SenderChoice MultiActorArraySend Many Pair LongChain; do
   python3 tests/check_native_replay.py tests/fixtures/Journal$model.rebeca "$out/$model"
   lean "$out/$model/Replay.lean"
 done
@@ -59,7 +59,7 @@ lean "$out/ReplayCorruption.lean"
 ```
 
 The same Replay.lean consumes the exported AST, exhaustive log and online
-log for each model, with a test exploration bound of 256 and constant
+log for each model, with a budget derived from the exhaustive row count and constant
 observation for fault reachability. It needs no fixture-specific state IDs,
 ready lists, commit rows, action labels or target lists. Each run has its
 own injective ID map rooted at the first state. Propagate it along reference
@@ -69,7 +69,19 @@ EqualQueues checks this with two identical queues and different field values.
 
 This checks consistency of observable transitions, not native memory equality.
 The format assumes a single initial root, zero time bundle, reference order
-within each actor, adjacent ready slot/frame records, and singleton commits.
+within each actor, adjacent ready slot/frame records, and commits with one target per slot.
 It does not prove that the compiler emits these records for every input.
 The full log must contain instrumented actor bindings. The exhaustive run is
 separate evidence, never a repair of missing online transitions.
+
+Many selects two distinct handlers in one native decision. Pair selects
+two parameter values of one handler. The checker preserves slot order and
+target multiplicity, refusing duplicate slot numbers and unmatched counts.
+It does not infer a partition if a selected slot has multiple outcomes.
+LongChain requires 257 state expansions. The full log supplies a budget,
+not a completeness assumption: the reference must still close and all
+logged edges must match it. These tests use no online frontier repair.
+
+The Java 2.3 compiler rejects nondeterministic expressions in constructors
+before journal generation. JournalConstructorChoice.rebeca.in is a template
+for a synthetic Lean test, not evidence of an admitted multi-root input.

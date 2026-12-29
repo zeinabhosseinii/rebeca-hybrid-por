@@ -1,0 +1,10 @@
+reactiveclass Counter(2) {
+    statevars { int n; }
+    Counter() { n = 0; self.step(); }
+    msgsrv step() {
+        n++;
+        if (n < 257) { self.step(); }
+        assertion(n < 257);
+    }
+}
+main { Counter counter():(); }

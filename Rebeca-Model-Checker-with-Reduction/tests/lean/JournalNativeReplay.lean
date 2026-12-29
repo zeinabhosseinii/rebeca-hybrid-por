@@ -57,20 +57,34 @@ def frame (ready : Nat → List Frame) (t : Trace) (s a k : String) (data : List
   return {t with slots := ((s,a,k),f.slot.label)::t.slots, frames := (id,f)::t.frames}
 
 def advance (full : List Edge) (t : Trace) (s a k : String) (i : Nat)
-    (kind dst : String) (commit : Bool) : Option Trace := do
+    (kind dst : String) : Option Trace := do
   let src ← t.names.state s
   let act ← t.names.action s a k
   let outcomes := full.filter fun e => e.1 == src && e.2.1 == act
   let edge ← outcomes[i]?
   let target := edge.2.2
   if kind == "fault" then
-    guard (!commit && failure dst == some target)
+    guard (failure dst == some target)
     return t
   guard (kind == "advance" && target % 2 == 0)
-  let t ← bindId t dst (target / 2)
-  if !commit then return t
-  guard (outcomes.length == 1 && !t.rows.any (fun r => r.source == src))
-  return {t with rows := t.rows ++ [⟨src,[act],[target]⟩]}
+  bindId t dst (target / 2)
+
+def recordCommit (full : List Edge) (t : Trace) (s name ks : String)
+    (targets : List String) : Option Trace := do
+  let src ← t.names.state s
+  guard (!t.rows.any (fun r => r.source == src))
+  let owner ← t.actors.lookup name
+  let pairs ← commitPairs ks targets
+  let mut next := t
+  let mut chosen := []
+  let mut destinations := []
+  for (k,d) in pairs do
+    let act ← t.names.action s owner k
+    guard ((full.filter fun e => e.1 == src && e.2.1 == act).length == 1)
+    next ← advance full next s owner k 0 "advance" d
+    chosen := act :: chosen
+    destinations := (← next.names.state d) :: destinations
+  return {next with rows := t.rows ++ [⟨src,chosen.reverse,destinations.reverse⟩]}
 
 def scan (online : Bool) (ready : Nat → List Frame) (full : List Edge)
     (t : Trace) (line : String) : Option Trace := do
@@ -88,11 +102,10 @@ def scan (online : Bool) (ready : Nat → List Frame) (full : List Edge)
   | "FTTS_AUDIT" :: "FRAME" :: s :: a :: k :: data =>
     if online then some t else frame ready t s a k data
   | ["FTTS_AUDIT","ATTEMPT",s,a,k,i,_,kind,d] =>
-    advance full t s a k (← i.toNat?) kind d false
-  | ["POR_COMMIT",s,name,ks,d] =>
-    guard (online && ks.endsWith ",")
-    let a ← t.actors.lookup name
-    advance full t s a (ks.dropRight 1) 0 "advance" d true
+    advance full t s a k (← i.toNat?) kind d
+  | "POR_COMMIT" :: s :: name :: ks :: targets =>
+    guard online
+    recordCommit full t s name ks targets
   | _ => some t
 
 def reconstruct (online : Bool) (ready : Nat → List Frame) (full : List Edge)
@@ -158,5 +171,25 @@ theorem verify_sound (ok : verify ast exhaustive online fuel observe = some (raw
     cases built
     exact ⟨states,ready,reference,h,errors,valid⟩
   · contradiction
+/-- Each complete native row pays for one world expansion. The existing
+    closure and full-edge tests still reject missing worlds. -/
+def rowBudget (text : String) : Nat :=
+  ((text.splitOn "\n").filter (fun line => line.startsWith "FTTS_AUDIT ROW ")).length
+
+def replay (ast exhaustive online : String) (observe : Nat → Nat) :=
+  verify ast exhaustive online (rowBudget exhaustive) observe
+
+theorem replay_sound (ok : replay ast exhaustive online observe = some (raw,rows)) :
+    ∃ states ready reference,
+      model ast (rowBudget exhaustive) = some (states,ready,reference) ∧
+      (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph reference))
+        (.live 0) (.observed reason) ↔
+        AriaCond.Path (AriaPorSafety.Erase (step raw)) (live 0) (fault reason)) ∧
+      (∀ row ∈ rows, AriaJournalFaultAwareAudit.CommitValid (edgesOf states reference)
+        raw observe (AriaJournalTranscriptProducer.proposal states (edgesOf states reference)
+          raw (seenOf raw) rows).rank row) :=
+  verify_sound ok
+
+#print axioms replay_sound
 #print axioms verify_sound
 end AriaNativeReplay

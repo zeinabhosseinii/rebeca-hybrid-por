@@ -15,6 +15,29 @@ structure Cursor where
   rev : List Edge := []
   complete : Bool := false
 
+/-- Pair native slots and targets only when the correspondence is unambiguous. -/
+def commitPairs (slots : String) (targets : List String) : Option (List (String × String)) := do
+  guard (slots.endsWith ",")
+  let ks := (slots.dropRight 1).splitOn ","
+  guard (!targets.isEmpty && ks.length == targets.length && decide ks.Nodup &&
+    ks.all (fun k => k.toNat?.isSome))
+  return ks.zip targets
+
+theorem commitPairs_exact (h : commitPairs slots targets = some pairs) :
+    pairs.map Prod.fst = (slots.dropRight 1).splitOn "," ∧ pairs.map Prod.snd = targets := by
+  unfold commitPairs at h
+  simp only [guard] at h
+  split at h
+  · simp only [pure_bind] at h
+    split at h
+    · rename_i valid
+      simp only [Bool.and_eq_true, beq_iff_eq] at valid
+      simp at h
+      subst pairs
+      simp [List.map_fst_zip, List.map_snd_zip, valid.1.1.2]
+    · contradiction
+  · contradiction
+
 def consume (n : Names) (c : Cursor) (line : String) : Option Cursor := do
   match line.splitOn " " with
   | ["FTTS_AUDIT","ATTEMPT",s,a,k,i,m,t,d] =>
@@ -30,10 +53,14 @@ def consume (n : Names) (c : Cursor) (line : String) : Option Cursor := do
   | ["FTTS_AUDIT","QUIESCENT",s] =>
     guard (!c.complete && c.pending.isNone)
     return {c with rev := (← n.state s,0,fault .deadlock) :: c.rev}
-  | ["POR_COMMIT",s,a,slots,d] =>
-    guard (!c.complete && c.pending.isNone && slots.endsWith ",")
-    let edge := (← n.state s, ← n.action s (← n.actor a) (slots.dropRight 1), ← n.state d)
-    return {c with rev := edge :: c.rev}
+  | "POR_COMMIT" :: s :: a :: slots :: targets =>
+    guard (!c.complete && c.pending.isNone)
+    let owner ← n.actor a
+    let src ← n.state s
+    let pairs ← commitPairs slots targets
+    let edges ← pairs.mapM fun (k,d) => do
+      return (src, ← n.action s owner k, ← n.state d)
+    return {c with rev := edges.reverse ++ c.rev}
   | ["FTTS_AUDIT","COMPLETE"] =>
     guard (!c.complete && c.pending.isNone)
     return {c with complete := true}
