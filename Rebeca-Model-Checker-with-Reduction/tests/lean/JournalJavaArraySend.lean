@@ -761,9 +761,11 @@ private def stmt (scope : String) : Nat → Json → Option Command
     | [.str "binary", .str "=", target, rhs] =>
       let values ← alternatives fuel rhs
       return selectCommands (← values.mapM fun value => assignment fuel target (fun _ => value))
-    | [.str form, .str "++", target] =>
-      if ["unary", "postfix"].contains form then
-        return single (← assignment fuel target (fun current _ => (word current >>= fun n => arithmetic .add n 1).map .word))
+    | [.str form, .str op, target] =>
+      if ["unary", "postfix"].contains form && ["++", "--"].contains op then
+        let update := if op == "++" then AriaNativeCheckedIntOps.Op.add else .subtract
+        return single (← assignment fuel target (fun current _ =>
+          (word current >>= fun n => arithmetic update n 1).map .word))
       else none
     | [.str "member", receiver, message] =>
       let [.str "term", .str name, .str receiverScope, _, index, suffix] ← items receiver | none
@@ -798,7 +800,7 @@ private structure InstanceProgram where
 
 private structure Program where
   actors : List InstanceProgram
-  initial : Eval (List ActorState)
+  initial : List (Eval (List ActorState))
   globalPriority : Bool
 
 private def handlerParameter (arg : Json) : Option Parameter := do
@@ -1056,33 +1058,38 @@ private def saveActorFields (id : Nat) (machine : Machine) : Eval (List ActorSta
     let fields := machine.vars.filter (fun row => row.1.scope == "state-variable")
     .ok (machine.world.set id { current with fields := fields })
 
--- Initialization still requires a single initial world. Never silently pick
--- the first constructor branch when multiple worlds would be possible.
-private def uniqueInitial : List (Eval Machine) → Eval Machine
-  | [x] => x
-  | _ => .error none
-
-private def runSetup (context : Context) : List Command → Machine → Eval Machine
-  | [], machine => .ok machine
-  | command :: rest, machine =>
-    match uniqueInitial (command context machine) with
-    | .error reason => .error reason
-    | .ok next => runSetup context rest next
-
-private def initializeActor (fuel : Nat) (layouts : List MailboxLayout) (world : List ActorState)
-    (actor : InstanceProgram) (id : Nat) : Eval (List ActorState) := do
+-- Each actor starts from the world left by its predecessors. A failure
+-- terminates only its own initialization path.
+private def initializeActor (fuel : Nat) (layouts : List MailboxLayout)
+    (actor : InstanceProgram) (id : Nat) (world : List ActorState) :
+    List (Eval (List ActorState)) :=
   let c : Context := ⟨id, actor.known, layouts, false⟩
-  let prepared ← runSetup c actor.actorClass.setup ⟨actorReferences c, world⟩
-  let arguments ← requireValue (actor.arguments.mapM (expr fuel))
-  let values ← arguments.mapM (fun arg => arg [])
-  let parameters ← requireValue (bind actor.actorClass.constructorParams values)
-  let initial ← uniqueInitial (actor.actorClass.construct c { prepared with vars := parameters ++ prepared.vars })
-  saveActorFields id initial
+  let prepared := sequenceCommands actor.actorClass.setup c ⟨actorReferences c, world⟩
+  let params : Eval Store := do
+    let arguments ← requireValue (actor.arguments.mapM (expr fuel))
+    let values ← arguments.mapM (fun arg => arg [])
+    requireValue (bind actor.actorClass.constructorParams values)
+  branchBind prepared fun m =>
+    match params with
+    | .error e => [.error e]
+    | .ok fields =>
+      (actor.actorClass.construct c { m with vars := fields ++ m.vars }).map
+        (fun result => result >>= saveActorFields id)
 
-private def initializeWorld (fuel : Nat) (actors : List InstanceProgram) : Eval (List ActorState) := do
-  let empty : List ActorState := actors.map (fun _ => ⟨[], []⟩)
-  let layouts := layoutFor actors
-  actors.zipIdx.foldlM (fun world (actor, id) => initializeActor fuel layouts world actor id) empty
+private def initialSteps (fuel : Nat) (actors : List InstanceProgram) :=
+  actors.zipIdx.map fun (actor, id) => initializeActor fuel (layoutFor actors) actor id
+
+private def emptyWorld (actors : List InstanceProgram) : List ActorState :=
+  actors.map (fun _ => ⟨[], []⟩)
+
+private def initializeWorld (fuel : Nat) (actors : List InstanceProgram) :=
+  (initialSteps fuel actors).foldl branchBind [.ok (emptyWorld actors)]
+
+private theorem initial_worlds_exact (fuel : Nat) (actors : List InstanceProgram)
+    (out : Eval (List ActorState)) :
+    out ∈ initializeWorld fuel actors ↔
+      branchReach (initialSteps fuel actors) (· ∈ [.ok (emptyWorld actors)]) out :=
+  all_branches_exact _ _ _
 
 /-- The interpreter schedules untimed messages and rejects worklist exhaustion. -/
 private def program (text : String) : Option Program := do
@@ -1266,18 +1273,80 @@ private theorem exploration_rows_cover_worlds (fuel : Nat)
       | none => simp [explore, found, expanded] at accepted
       | some next => exact ih (by simpa only [explore, found, expanded, Option.bind_some] using accepted)
 
+-- The virtual root exists only for multiple initial outcomes. It is not
+-- a scheduled message. Reserve label zero and offset all live IDs by one.
+private def shiftInitial : Outcome Nat → Outcome Nat
+  | .advance n => .advance (n + 1)
+  | .fault e => .fault e
+
+private def seedWorlds : List (Eval World) → List World →
+    Option (List World × List (Nat × Outcome Nat))
+  | [], worlds => some (worlds, [])
+  | .error none :: _, _ => none
+  | .error (some reason) :: rest, worlds => do
+    let (final, edges) ← seedWorlds rest worlds
+    return (final, (0, .fault reason) :: edges)
+  | .ok world :: rest, worlds => do
+    let (updated, id) := register worlds world
+    let (final, edges) ← seedWorlds rest updated
+    return (final, (0, .advance (id + 1)) :: edges)
+
+-- Keep one edge per branch even when equal worlds share a search node.
+-- Compare the entire ordered list of fault observations, not just its size.
+private theorem seed_exact (branches : List (Eval World)) (worlds final : List World)
+    (edges : List (Nat × Outcome Nat)) (ok : seedWorlds branches worlds = some (final, edges)) :
+    edges.map (fun entry => match entry.2 with
+      | .advance _ => none
+      | .fault e => some e) =
+    branches.map (fun x => match x with
+      | .ok _ => none
+      | .error e => e) := by
+  induction branches generalizing worlds edges with
+  | nil =>
+    simp [seedWorlds] at ok
+    simp [← ok.2]
+  | cons head rest ih =>
+    cases head with
+    | error e =>
+      cases e with
+      | none => simp [seedWorlds] at ok
+      | some reason =>
+        cases h : seedWorlds rest worlds with
+        | none => simp [seedWorlds, h] at ok
+        | some pair =>
+          obtain ⟨ws, es⟩ := pair
+          simp [seedWorlds, h] at ok
+          obtain ⟨rfl, rfl⟩ := ok
+          exact congrArg (List.cons (some reason)) (ih worlds es h)
+    | ok w =>
+      cases h : seedWorlds rest (register worlds w).1 with
+      | none => simp [seedWorlds, h] at ok
+      | some pair =>
+        obtain ⟨ws, es⟩ := pair
+        simp [seedWorlds, h] at ok
+        obtain ⟨rfl, rfl⟩ := ok
+        exact congrArg (List.cons none) (ih _ es h)
+
 def model (exported : String) (fuel : Nat) :
     Option (List Nat × (Nat → List Frame) × Expansion Nat) := do
   let p ← program exported
   match p.initial with
-  | .error none => none
-  | .error (some reason) =>
+  | [] | [.error none] => none
+  | [.error (some reason)] =>
     return ([0], fun _ => [], fun s => if s == 0 then [(0, .fault reason)] else [])
-  | .ok initial =>
+  | [.ok initial] =>
     let result ← explore p fuel ⟨[initial], [], []⟩
     return (List.range result.rows.length,
       fun s => (result.rows[s]?.map AuditRow.frames).getD [],
       fun s => (result.rows[s]?.map AuditRow.outcomes).getD [])
+  | branches =>
+    let (seeds, edges) ← seedWorlds branches []
+    let result ← explore p fuel ⟨seeds, [], []⟩
+    let frames := [] :: result.rows.map AuditRow.frames
+    let expansion := edges :: result.rows.map (fun row =>
+      row.outcomes.map (fun (a, out) => (a, shiftInitial out)))
+    return (List.range expansion.length, fun s => frames[s]?.getD [],
+      fun s => expansion[s]?.getD [])
 
 def checkOnline (exported : String) (fuel : Nat) (states : List Nat)
     (emitted : Nat → List Frame) (full online : List Edge) (observe : Nat → Nat)
@@ -1370,6 +1439,62 @@ theorem selected_branches_preserved
   obtain ⟨_, _, _, _, _, _, valid⟩ := checked_array_send_faults accepted
   exact ((valid row recorded).2.2 selected branch).1
 
+private theorem closed_full_audit (start : 0 ∈ states)
+    (closed : ∀ e ∈ edgesOf states reference, e.2.2 ∈ auditVertices states)
+    (observe : Nat → Nat) : checkAudit 0 states reference (edgesOf states reference)
+      (edgesOf states reference) (fun _ => 0) observe (fun _ => .full) 0 = true := by
+  have sources : ∀ e ∈ edgesOf states reference, e.1 ∈ auditVertices states := by
+    intro e he
+    obtain ⟨s, hs, h⟩ := List.mem_flatMap.mp he
+    obtain ⟨⟨a, result⟩, _, rfl⟩ := List.mem_map.mp h
+    exact List.mem_append_left _ (List.mem_map_of_mem hs)
+  have valid : checkAudit 0 states reference (edgesOf states reference)
+      (edgesOf states reference) (fun _ => 0) observe (fun _ => .full) 0 = true := by
+    simp [checkAudit, check, checkDecision, start, closed, sources, outgoing]
+    exact ⟨fun a b c h => closed (a,b,c) h, fun a b c h => sources (a,b,c) h,
+      fun _ _ _ _ _ h => .inr h⟩
+  exact valid
+
+/-- Acceptance for the exact full graph of any completed, closed exploration.
+    This does not assume that an arbitrary proposed reduction is safe. -/
+theorem full_certificate_accepted
+    (built : model exported fuel = some (states, frames, reference))
+    (start : 0 ∈ states)
+    (closed : ∀ e ∈ edgesOf states reference, e.2.2 ∈ auditVertices states)
+    (observe : Nat → Nat) (seen : List Nat) :
+    checkOnline exported fuel states frames (edgesOf states reference)
+      (edgesOf states reference) observe seen [] = true := by
+  have valid := closed_full_audit start closed observe
+  have ok : AriaJournalTranscriptProducer.checkOnline 0 states reference
+      (edgesOf states reference) (edgesOf states reference) observe seen [] = true := by
+    obtain ⟨pub, h, alt⟩ := AriaJournalTranscriptProducer.certify_returns_checked_result
+      (online := edgesOf states reference) (seen := seen) (rows := []) valid
+    unfold AriaJournalTranscriptProducer.checkOnline
+    rw [h, alt.elim id id]
+    simp
+  simp [checkOnline, built, checkFrames, ok]
+open AriaJournalTranscriptProducer in
+theorem closed_graph_publication
+    (start : 0 ∈ states)
+    (closed : ∀ e ∈ edgesOf states reference, e.2.2 ∈ auditVertices states)
+    (online : List Edge) (observe : Nat → Nat) (seen : List Nat) (rows : List Row) :
+    ∃ pub, certify 0 states reference (edgesOf states reference) online observe seen rows = some pub ∧
+      (pub = ⟨online, rows⟩ ∨ pub = ⟨edgesOf states reference, []⟩) ∧
+      (∀ reason : Failure,
+        AriaCond.Path (AriaPorSafety.Erase (graph reference)) (.live 0) (.observed reason) ↔
+        AriaCond.Path (AriaPorSafety.Erase (step pub.edges)) (live 0) (fault reason)) ∧
+      (∀ row ∈ pub.commits, AriaJournalFaultAwareAudit.CommitValid
+        (edgesOf states reference) pub.edges observe
+        (proposal states (edgesOf states reference) online seen rows).rank row) := by
+  have valid := closed_full_audit start closed observe
+  obtain ⟨pub, h, alt⟩ := certify_returns_checked_result
+    (online := online) (seen := seen) (rows := rows) valid
+  exact ⟨pub, h, alt, certified_faults_and_commits h⟩
+
+#print axioms full_certificate_accepted
+#print axioms closed_graph_publication
+#print axioms seed_exact
+#print axioms initial_worlds_exact
 #print axioms all_branches_exact
 #print axioms selected_branches_preserved
 #print axioms checked_array_send_faults

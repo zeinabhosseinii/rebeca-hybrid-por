@@ -1,0 +1,6 @@
+reactiveclass Probe(2) {
+    statevars { int n; }
+    Probe() { n = ?(7, 9); self.run(); }
+    msgsrv run() { n--; assertion(n == 6); }
+}
+main { Probe probe():(); }
