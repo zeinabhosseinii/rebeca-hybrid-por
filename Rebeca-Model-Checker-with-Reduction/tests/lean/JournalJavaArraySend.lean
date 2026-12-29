@@ -567,14 +567,21 @@ private def write (key : Variable) (value : Value) (machine : Machine) : Machine
   { machine with vars := machine.vars.map fun row =>
       if row.1 == key then (key, row.2.1, value) else row }
 
+private def checkedStore (c : Context) (ty : Shape) (v : Value) : Eval Value := do
+  if let .scalar (.ref cls) := ty then
+    let .actor id := v | .error none
+    let layout ← requireValue c.layouts[id]?
+    if layout.className != cls then .error none
+  requireValue (ty.store v)
+
 private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : Option Single := do
   let (key, indices) ← variableRef target
   if !["state-variable", "local-variable", "method-param-variable"].contains key.scope then none else
     match indices with
-    | [] => return fun _ m => do
+    | [] => return fun c m => do
       let (ty, old) ← read m.vars key
       let v ← change old m.vars
-      return write key (← requireValue (ty.store v)) m
+      return write key (← checkedStore c ty v) m
     | [index] =>
       let atIndex ← expr fuel index
       return fun _ m => do
@@ -588,13 +595,13 @@ private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : 
         return write key (.array (xs.set n stored)) m
     | _ => none
 
-private def addDeclarations (rows : List (Variable × Shape × Expr)) (machine : Machine) :
+private def addDeclarations (c : Context) (rows : List (Variable × Shape × Expr)) (machine : Machine) :
     Eval Machine :=
   rows.foldlM (fun m (key, ty, initValue) => do
     if m.vars.any (fun row => row.1 == key) then .error none
     else
       let v ← initValue m.vars
-      let stored ← requireValue (ty.store v)
+      let stored ← checkedStore c ty v
       return { m with vars := (key, ty, stored) :: m.vars }) machine
 
 private def bind : List Parameter → List Value → Option Store
@@ -750,13 +757,18 @@ private def stmt (scope : String) : Nat → Json → Option Command
     | [.str "if", condition, yes, no] =>
       return chooseBranch (← expr fuel condition) (← stmt scope fuel yes) (← stmt scope fuel no)
     | [.str "declare", typeNode, .arr rows] =>
-      let ty ← shape typeNode
+      let ty ← match shape typeNode with
+        | some ty => some ty
+        | none => do
+          if scope != "local-variable" then none
+          let [.str "type", .str cls] ← items typeNode | none
+          some (Shape.scalar (.ref cls))
       let code ← rows.toList.mapM fun row => do
         let [.str "local", .str name, init] ← items row | none
         let values ← if items init == some [.str "absent"] then
           some [fun _ => .ok ty.default] else alternatives fuel init
-        return selectCommands (values.map fun value => fun _ m =>
-          addDeclarations [(⟨scope, name⟩, ty, value)] m)
+        return selectCommands (values.map fun value => fun c m =>
+          addDeclarations c [(⟨scope, name⟩, ty, value)] m)
       return sequenceCommands code
     | [.str "binary", .str "=", target, rhs] =>
       let values ← alternatives fuel rhs
@@ -771,7 +783,7 @@ private def stmt (scope : String) : Nat → Json → Option Command
       let [.str "term", .str name, .str receiverScope, _, index, suffix] ← items receiver | none
       if items index == some [] && items suffix == some [.str "absent"] &&
           ((name == "self" && receiverScope == "reserved-word") ||
-           ["known-rebec", "method-param-variable"].contains receiverScope) then
+           ["known-rebec", "method-param-variable", "local-variable"].contains receiverScope) then
         return single (← call fuel ⟨receiverScope, name⟩ message)
       else none
     | _ => return single (← call fuel ⟨"reserved-word", "self"⟩ node)
@@ -1844,4 +1856,67 @@ theorem explored_publication
 #print axioms model_closed
 #print axioms explored_publication
 
+/-- Strict audit for a nonempty native reduction transcript. No full-search
+    substitution can satisfy this check, since that would erase all commits. -/
+def strictRun (exported : String) (bindings : List (List Nat)) (fuel : Nat)
+    (states : List Nat) (emitted : Nat → List Frame) (full raw : List Edge)
+    (observe : Nat → Nat) (seen : List Nat) (rows : List Row) (frontier : List Nat) :
+    Option (List Edge) := do
+  if rows.isEmpty then none
+  let edges ← completeFrontier full raw rows frontier
+  if checkNativeRun exported bindings fuel states emitted full edges observe seen rows
+    then some edges else none
+
+private theorem proposal_required
+    (nonempty : rows ≠ [])
+    (ok : AriaJournalTranscriptProducer.checkOnline 0 states reference
+      full edges observe seen rows = true) :
+    AriaJournalFaultAwareAudit.checkProposal 0 states reference full observe
+      (AriaJournalTranscriptProducer.proposal states full edges seen rows) = true := by
+  have certified : AriaJournalTranscriptProducer.certify 0 states reference full edges
+      observe seen rows = some ⟨edges, rows⟩ := by
+    simpa only [AriaJournalTranscriptProducer.checkOnline, beq_iff_eq] using ok
+  unfold AriaJournalTranscriptProducer.certify AriaJournalFaultAwareAudit.publish at certified
+  split at certified
+  · split at certified
+    · assumption
+    · cases certified
+      contradiction
+  · contradiction
+
+theorem strict_sound
+    (accepted : strictRun exported bindings fuel states emitted full raw observe seen rows
+      frontier = some edges) :
+    expectedActorBindings exported = some bindings ∧ rows ≠ [] ∧
+    ∃ expected reference, model exported fuel = some (states, expected, reference) ∧
+      full = edgesOf states reference ∧ 0 ∈ states ∧
+      (∀ e ∈ full, e.2.2 ∈ auditVertices states) ∧
+      AriaJournalFaultAwareAudit.checkProposal 0 states reference full observe
+        (AriaJournalTranscriptProducer.proposal states full edges seen rows) = true ∧
+      (∀ s ∈ states, ∀ i : Nat, (emitted s)[i]? = (expected s)[i]?) ∧
+      (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph reference))
+        (.live 0) (.observed reason) ↔
+        AriaCond.Path (AriaPorSafety.Erase (step edges)) (live 0) (fault reason)) ∧
+      (∀ row ∈ rows,
+        edges.filter (fun e => e.1 == row.source) = raw.filter (fun e => e.1 == row.source) ∧
+        AriaJournalFaultAwareAudit.CommitValid full edges observe
+          (AriaJournalTranscriptProducer.proposal states full edges seen rows).rank row) := by
+  have nonempty : rows ≠ [] := by
+    intro eq
+    simp [strictRun, eq] at accepted
+  cases h : completeFrontier full raw rows frontier with
+  | none => simp [strictRun, nonempty, h] at accepted
+  | some completed =>
+    simp [strictRun, nonempty, h] at accepted
+    obtain ⟨ok, rfl⟩ := accepted
+    obtain ⟨bindingsOK, expected, reference, built, eq, frames, faults, valid⟩ :=
+      checked_native_run_preserves_faults ok
+    obtain ⟨start, closed⟩ := model_closed built
+    simp only [checkNativeRun, checkOnline, built, Bool.and_eq_true] at ok
+    exact ⟨bindingsOK, nonempty, expected, reference, built, eq, start, eq.symm ▸ closed,
+      proposal_required nonempty ok.2.2, frames, faults,
+      fun row mem => ⟨AriaJournalTranscriptProducer.completed_frontier_keeps_commit_edges h mem,
+        valid row mem⟩⟩
+
+#print axioms strict_sound
 end AriaJournalJavaArraySend

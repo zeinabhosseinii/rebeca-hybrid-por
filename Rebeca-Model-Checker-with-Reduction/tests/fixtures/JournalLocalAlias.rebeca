@@ -1,0 +1,13 @@
+reactiveclass Peer(2) {
+  Peer() {}
+  msgsrv idle() {}
+}
+reactiveclass Probe(2) {
+  knownrebecs { Peer peer; }
+  Probe() { self.run(peer, self); }
+  msgsrv run(Peer other, Probe origin) {
+    assertion(other == peer && origin == self);
+    Peer alias = other; alias.idle();
+  }
+}
+main { Probe probe(peer):(); Peer peer():(); }

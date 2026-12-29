@@ -280,7 +280,9 @@ def multi_online(jar, source, output, ready, edges, label):
 def multi_actor_case(jar, output, source=None):
     if source is None:
         source = ROOT / "tests/fixtures/JournalMultiActorArraySend.rebeca"
-    rows, frames = audit(jar, source, output / "multi-actor-audit")
+    rows, frames = audit(jar, source, output / "multi-actor-audit", actor_bindings=True)
+    if read_actor_bindings(output / "multi-actor-audit") != [[0], [1, 0]]:
+        raise ValueError("Unexpected multi-actor binding table")
     ids = breadth_first_ids(rows)
     ready = ready_rows(ids, frames)
     labels = {}
@@ -623,25 +625,27 @@ def export_scalar_batch(jar, output):
     if two_frames != {("1_0", 0, 0): (0, "1", "0", "0", "2147483647", "0700000009000000")}:
         raise ValueError("Unexpected two-argument payload")
     (output / "TwoArgsActor.cpp").write_text((two_output / "ProbeActor.cpp").read_text())
-    refs = ROOT / "tests/fixtures/JournalActorPayload.rebeca"
-    ref_dir = output / "actor-payload-audit"
-    ref_rows, ref_frames = audit(jar, refs, ref_dir, actor_bindings=True)
-    export(refs, "JournalActorPayload.json", "--journal-syntax")
-    addresses = re.findall(r"^FTTS_TYPED_ADDRESS (\d+) (0x[0-9a-fA-F]+)$",
-                           (ref_dir / "errors.log").read_text(), re.M)
-    if [i for i, _ in addresses] != ["0", "1"] or read_actor_bindings(ref_dir) != [[0, 1], [1]]:
-        raise ValueError("Incomplete actor reference table")
-    pointers = [int(a, 16) for _, a in addresses]
-    if 0 in pointers or len(set(pointers)) != 2:
-        raise ValueError("Invalid live actor addresses")
-    # Check actual typed pointer slots before converting to the FTTS comparison keys.
-    expected = b"".join(pointers[i].to_bytes(8, "little") for i in [1, 0])
-    if ref_rows != {"1_0": [(0, 0, "advance", "2_0")],
-                    "2_0": [(1, 0, "advance", "3_0")],
-                    "3_0": [(-1, -1, "fault", "deadlock")]} or ref_frames != {
-            ("2_0", 1, 0): (1, "1", "0", "0", "2147483647", "-"),
-            ("1_0", 0, 0): (0, "1", "0", "0", "2147483647", expected.hex())}:
-        raise ValueError("Actor reference payload or trace mismatch")
+    for fixture, directory in [("JournalActorPayload", "actor-payload-audit"),
+                               ("JournalLocalAlias", "alias-audit")]:
+        refs = ROOT / f"tests/fixtures/{fixture}.rebeca"
+        ref_dir = output / directory
+        ref_rows, ref_frames = audit(jar, refs, ref_dir, actor_bindings=True)
+        export(refs, f"{fixture}.json", "--journal-syntax")
+        addresses = re.findall(r"^FTTS_TYPED_ADDRESS (\d+) (0x[0-9a-fA-F]+)$",
+                               (ref_dir / "errors.log").read_text(), re.M)
+        if [i for i, _ in addresses] != ["0", "1"] or read_actor_bindings(ref_dir) != [[0, 1], [1]]:
+            raise ValueError("Incomplete actor reference table")
+        pointers = [int(a, 16) for _, a in addresses]
+        if 0 in pointers or len(set(pointers)) != 2:
+            raise ValueError("Invalid live actor addresses")
+        # Check actual typed pointer slots before converting to the FTTS comparison keys.
+        expected = b"".join(pointers[i].to_bytes(8, "little") for i in [1, 0])
+        if ref_rows != {"1_0": [(0, 0, "advance", "2_0")],
+                        "2_0": [(1, 0, "advance", "3_0")],
+                        "3_0": [(-1, -1, "fault", "deadlock")]} or ref_frames != {
+                ("2_0", 1, 0): (1, "1", "0", "0", "2147483647", "-"),
+                ("1_0", 0, 0): (0, "1", "0", "0", "2147483647", expected.hex())}:
+            raise ValueError("Actor reference payload or trace mismatch")
     write = ROOT / "tests/fixtures/JournalParameterWrite.rebeca"
     write_dir = output / "parameter-write"
     write_rows, write_frames = audit(jar, write, write_dir, actor_bindings=True)
@@ -984,6 +988,20 @@ theorem multiPublished : publishMulti multiEdges multiOnlineEdges multiFrontier 
 example : publishMulti multiEdges multiOnlineEdges [] = some (multiEdges, []) := by native_decide
 example : publishMulti multiEdges.tail multiOnlineEdges multiFrontier = none := by native_decide
 def publishedGuarantee := AriaJournalJavaArraySend.publication_sound multiPublished
+
+def strictMulti (full online : List Edge) (frontier : List Nat) (rows : List Row) :=
+  AriaJournalJavaArraySend.strictRun multiArrayExport [[0],[1,0]] 32 multiStates multiReady
+    full online observe ({multi_seen}.map live ++ [fault .assertion]) rows frontier
+
+theorem strictAccepted :
+    strictMulti multiEdges multiOnlineEdges multiFrontier [multiOnlineCommit] =
+      some multiCompletedEdges := by native_decide
+def strictGuarantee := AriaJournalJavaArraySend.strict_sound strictAccepted
+example : strictMulti multiEdges multiOnlineEdges [] [multiOnlineCommit] = none := by native_decide
+example : strictMulti multiEdges.tail multiOnlineEdges multiFrontier [multiOnlineCommit] =
+    none := by native_decide
+example : strictMulti multiEdges multiOnlineEdges multiFrontier
+    [{{multiOnlineCommit with targets := [live 0]}}] = none := by native_decide
 
 def multiOnlineFaultsAndDecisions :=
   AriaJournalJavaArraySend.checked_array_send_faults nativeMultiReduced
@@ -1345,6 +1363,12 @@ def refRun (peer : UInt8) :=
 theorem refsAccepted : refRun 1 = true := by native_decide
 example : refRun 0 = false := by native_decide
 def refFaults := AriaJournalJavaArraySend.checked_native_run_preserves_faults refsAccepted
+
+theorem aliasAccepted :
+    AriaJournalJavaArraySend.checkNativeRun (include_str "JournalLocalAlias.json") [[0,1],[1]]
+      5 [0,1,2] (refReady 1) refEdges refEdges observe
+      [live 0,live 1,live 2,fault .deadlock] [] = true := by native_decide
+def aliasFaults := AriaJournalJavaArraySend.checked_native_run_preserves_faults aliasAccepted
 
 def mixedReady (lastByte : UInt8) : Nat → List AriaJournalReadyFrames.Frame
   | 0 => [⟨⟨1, 0, 1, 0, 2147483647⟩, 0, [7,0,0,0,9,0,0,0,2,1,3,lastByte]⟩]
