@@ -579,6 +579,34 @@ private def chooseBranch (condition : Expr) (yes no : Command) : Command := fun 
   let taken ← condition machine.vars >>= flag
   if taken then withBlockScope yes c machine else withBlockScope no c machine
 
+-- Loop fuel is independent of the graph exploration budget. Recheck the
+-- guard even after the last iteration and reject an exhausted true guard.
+private def runCounted (test : Expr) (body : Command) (c : Context) :
+    Nat → Machine → Eval Machine
+  | remaining, m => do
+    if !(← test m.vars >>= flag) then return m
+    match remaining with
+    | 0 => .error none
+    | n + 1 =>
+      let next ← withBlockScope body c m
+      runCounted test body c n next
+termination_by structural n _ => n
+
+private def countedCommand (fuel : Nat) (condition : Json) (body : Command) :
+    Option Command := do
+  let [.str "binary", .str "<", counter, bound] ← items condition | none
+  let (_, []) ← variableRef counter | none
+  let [.str "literal", ty, .str text] ← items bound | none
+  let .word limit ← literal ty text | none
+  let current ← expr fuel counter
+  let test ← expr fuel condition
+  return fun c m => do
+    let start ← current m.vars >>= word
+    runCounted test body c (limit.toInt - start.toInt).toNat m
+
+theorem counted_budget_step (limit start : Int) (enabled : start < limit) :
+    (limit - start).toNat = (limit - (start + 1)).toNat + 1 := by omega
+
 private def stmt (scope : String) : Nat → Json → Option Command
   | 0, _ => none
   | fuel + 1, node => do
@@ -587,6 +615,8 @@ private def stmt (scope : String) : Nat → Json → Option Command
       let code ← body.toList.mapM (stmt scope fuel)
       return withBlockScope (fun c m => code.foldlM (fun state cmd => cmd c state) m)
     | [.str "absent"] => return fun _ machine => .ok machine
+    | [.str "while", condition, body] =>
+      countedCommand fuel condition (← stmt scope fuel body)
     | [.str "if", condition, yes, no] =>
       return chooseBranch (← expr fuel condition) (← stmt scope fuel yes) (← stmt scope fuel no)
     | [.str "declare", typeNode, .arr rows] =>

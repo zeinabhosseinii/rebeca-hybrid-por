@@ -1253,16 +1253,19 @@ def booleanFaults :=
   And.intro (AriaJournalNativeGuardText.checked_assertion_text booleanText)
     (AriaJournalJavaArraySend.checked_native_run_preserves_faults booleanRun)
 
--- The counted loop has a separate audit. The unified checker cannot cover
--- every admitted export until its interpreter also supports that syntax.
-theorem countedOutsideUnified :
-    AriaJournalJavaArraySend.executionSupported (include_str "journal-loop-ast.json") = false :=
+def checkUnifiedLoop (exported : String) (edges : List Edge) :=
+  AriaJournalJavaArraySend.checkNativeRun exported [[0]] 2 [0] countedEmitted
+    countedCppEdges edges observe [live 0, fault .assertion] []
+
+theorem unifiedLoopAccepted : checkUnifiedLoop countedExport countedCppEdges = true :=
   by native_decide
 
-theorem countedRejectsEveryTranscript (bindings fuel states emitted full online observe seen rows) :
-    AriaJournalJavaArraySend.checkNativeRun (include_str "journal-loop-ast.json")
-      bindings fuel states emitted full online observe seen rows = false :=
-  AriaJournalJavaArraySend.unsupported_execution_rejects_native_run countedOutsideUnified
+def unifiedLoopFaults :=
+  AriaJournalJavaArraySend.checked_native_run_preserves_faults unifiedLoopAccepted
+
+example : checkUnifiedLoop countedExport [] = false := by native_decide
+example : checkUnifiedLoop (countedExport.replace "while" "unsupported") countedCppEdges =
+    false := by native_decide
 
 def twoArgCpp := include_str "TwoArgsActor.cpp"
 def twoArgText := AriaJournalNativeGuardText.checkAssertionText
