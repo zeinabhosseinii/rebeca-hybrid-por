@@ -7,7 +7,7 @@ from check_native_replay import capture, ROOT
 
 def extract(directory):
     for mode, flags in [
-        ("full", ["-fsanitize=undefined", "-fno-sanitize-recover=all"]),
+        ("full", ["-DARIA_BINDING_AUDIT", "-fsanitize=undefined", "-fno-sanitize-recover=all"]),
         ("online", ["-DARIA_JOURNAL_BRANCH_AUDIT", "-DPOR_DIAGNOSTICS", "-DEXPORT_STATE_SPACE"]),
     ]:
         cpp = subprocess.check_output(

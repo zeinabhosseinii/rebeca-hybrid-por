@@ -47,35 +47,6 @@ main { Probe probe():(); }
 """
 
 
-def instrument_actor_bindings(output):
-    """Read the actual actor vector and known slots after native initialization."""
-    path = output / "AbstractTimedRebecaAnalyzer.cpp"
-    source = path.read_text()
-    start = source.index("void AbstractTimedRebecaAnalyzer::instantiationPart()")
-    end = source.index("numberOfStates = 0;", start)
-    body = source[start:end]
-    actors = re.findall(r"referenceToRebecs->push_back\(_ref_(\w+)\);", body)
-    if not actors or len(set(actors)) != len(actors):
-        raise ValueError("Missing or repeated actor allocation in generated C++")
-    slots = {name: [] for name in actors}
-    for owner, slot in re.findall(r"_ref_(\w+)->known\[(\d+)\] =", body):
-        slots[owner].append(int(slot))
-    probe = []
-    for actor_id, name in enumerate(actors):
-        indices = sorted(slots[name])
-        if not indices or indices != list(range(len(indices))):
-            raise ValueError(f"Missing or repeated known slots for {name}")
-        probe.append(
-            f'if (rebecs.at({actor_id}) != _ref_{name} || '
-            f'referenceToRebecs->at({actor_id}) != _ref_{name} || '
-            f'_ref_{name}->myID != {actor_id}) '
-            'throw std::logic_error("actor table does not match allocation order");')
-        probe.append(f'cerr << "FTTS_TYPED_ADDRESS {actor_id} " << static_cast<const void*>(_ref_{name}) << endl;')
-        values = ''.join(f' << " " << _ref_{name}->known[{slot}]' for slot in indices)
-        probe.append(f'cerr << "FTTS_ACTOR_BINDINGS {actor_id}"{values} << endl;')
-    path.write_text(source[:end] + "\n    ".join(probe) + "\n    " + source[end:])
-
-
 def read_actor_bindings(output):
     rows = []
     for line in (output / "errors.log").read_text().splitlines():
@@ -93,9 +64,10 @@ def audit(jar, source, output, *, actor_bindings=False):
     result = generate(jar, source, output, "--aria-fault-audit")
     if result.returncode or not (output / "TimedModelChecker.cpp").is_file():
         raise ValueError(result.stdout)
+    flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"]
     if actor_bindings:
-        instrument_actor_bindings(output)
-    report = compile_run(output, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+        flags.append("-DARIA_BINDING_AUDIT")
+    report = compile_run(output, flags)
     if report["result"] != "audit completed":
         raise ValueError(report)
     return parse((output / "errors.log").read_text())

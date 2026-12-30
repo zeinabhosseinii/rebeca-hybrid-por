@@ -66,6 +66,34 @@ def trace (text : String) := String.intercalate "\n" ((lines text).filter fun l 
 def check (online : Bool) (text : String) :=
   scan online (events text) && AriaPayloadProbe.check (snapshots text)
 
+theorem scan_complete (h : Aligned online es) : scan online es = true := by
+  induction h with
+  | done => rfl
+  | dispatch _ ih => simp [scan,ih]
+  | trial enabled _ ih => subst online; simp [scan,ih]
+
+def ScopeEvidence (online : Bool) (text : String) : Prop :=
+  Aligned online (events text) ∧
+    ∀ line ∈ AriaPayloadProbe.rows (snapshots text), ∃ n ids,
+      AriaPayloadProbe.parse line = some (n,ids) ∧ ids.Perm (List.range n)
+
+theorem scope_exact : check online text = true ↔ ScopeEvidence online text := by
+  rw [check, Bool.and_eq_true, AriaPayloadProbe.check, List.all_eq_true]
+  constructor
+  · rintro ⟨s,h⟩
+    refine ⟨scan_sound s,fun line mem => ?_⟩
+    specialize h line mem
+    cases e : AriaPayloadProbe.parse line with
+    | none => simp [e] at h
+    | some p =>
+      obtain ⟨n,ids⟩ := p
+      exact ⟨n,ids,rfl,by simpa [e] using h⟩
+  · rintro ⟨s,h⟩
+    refine ⟨scan_complete s,fun line mem => ?_⟩
+    obtain ⟨n,ids,e,perm⟩ := h line mem
+    simp [e,perm]
+
+#print axioms scope_exact
 #print axioms scan_sound
 end AriaScopes
 
@@ -136,4 +164,15 @@ theorem initial_deadlock_exact
   exact ⟨states,ready,reference,built,fun reason => (errors reason).trans (singleton_failure _ _)⟩
 
 #print axioms initial_deadlock_exact
+end AriaScopes
+
+namespace AriaScopes
+/-- Admission to the language fragment alone cannot replace audit emission.
+    In particular a normal run with no payload records cannot be certified. -/
+theorem missing_payload_rejected (ast full online : String) (observe : Nat → Nat)
+    (missing : snapshots full = "") : verifyScoped ast full online observe = none := by
+  have empty : AriaPayloadProbe.check "" = false := by native_decide
+  simp [verifyScoped,check,missing,empty]
+
+#print axioms missing_payload_rejected
 end AriaScopes

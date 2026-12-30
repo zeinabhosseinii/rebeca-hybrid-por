@@ -21,18 +21,11 @@ def probe(root, mode, flags):
     for path in (root / mode).iterdir():
         if path.suffix in (".h", ".cpp"):
             shutil.copyfile(path, out / path.name)
-    path = out / "AbstractActor.cpp"
-    code = path.read_text()
-    for anchor, extra in [
-        ("#include <limits>", (ROOT / "tests/fixtures/PayloadProbe.inc").read_text()),
-        ("this->stateSize = stateSize;", "payloadProbe::check(this,true);"),
-        ("long AbstractActor::execute() {", "payloadProbe::Scope auditScope(this);"),
-    ]:
-        if code.count(anchor) != 1:
-            raise ValueError(anchor)
-        code = code.replace(anchor, anchor + "\n" + extra)
-    path.write_text(code)
-    report = compile_run(out, flags)
+    # Enable the generator's built-in audit on unchanged translation units.
+    report = compile_run(out, [*flags, "-DARIA_SCOPE_AUDIT"])
+    for path in out.iterdir():
+        if path.suffix in (".h", ".cpp") and path.read_bytes() != (root / mode / path.name).read_bytes():
+            raise ValueError(f"generated source changed: {path.name}")
     if report["result"] != "audit completed":
         raise ValueError(report)
     logs = (out / "errors.log").read_text().splitlines(keepends=True)
@@ -54,10 +47,11 @@ def probe(root, mode, flags):
 
 if __name__ == "__main__":
     root = Path(sys.argv[1]).resolve()
-    idle_full = probe(root, "full", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+    idle_full = probe(root, "full", ["-DARIA_BINDING_AUDIT", "-fsanitize=undefined", "-fno-sanitize-recover=all"])
     idle_online = probe(root, "online", ["-DARIA_JOURNAL_BRANCH_AUDIT", "-DPOR_DIAGNOSTICS",
                            "-DEXPORT_STATE_SPACE"])
     if idle_full != idle_online:
         raise ValueError("initial deadlock differs between full and online runs")
     fixture = "IdleScope.lean" if idle_full else "ScopedReplay.lean"
     shutil.copyfile(ROOT / "tests/fixtures" / fixture, root / "Scopes.lean")
+    shutil.copyfile(ROOT / "tests/fixtures/GeneratedAudit.lean", root / "GeneratedAudit.lean")

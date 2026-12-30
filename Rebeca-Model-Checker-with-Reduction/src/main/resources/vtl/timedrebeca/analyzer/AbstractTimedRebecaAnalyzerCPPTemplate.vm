@@ -276,6 +276,24 @@ void AbstractTimedRebecaAnalyzer::instantiationPart() {
         #set($counter = $counter + 1)
 	#end
 
+    #if ($fileGeneratorProperties.isJournalFragment())
+    #[[#ifdef ARIA_BINDING_AUDIT]]#
+    #foreach($instance in $mainDefinition.getMainRebecDefinition())
+        #set($id = $foreach.index)
+        #set($actor = "_ref_${instance.getName()}")
+    if (rebecs.at($id) != $actor || referenceToRebecs->at($id) != $actor ||
+        ${actor}->myID != $id)
+        throw std::logic_error("actor table does not match allocation order");
+    cerr << "FTTS_TYPED_ADDRESS $id " << static_cast<const void*>($actor) << endl;
+    cerr << "FTTS_ACTOR_BINDINGS $id" << " " << ${actor}->known[0]
+        #foreach($binding in $instance.getBindings())
+         << " " << ${actor}->known[$foreach.count]
+        #end
+         << endl;
+    #end
+    #[[#endif]]#
+    #end
+
 	numberOfStates = 0;
 	numberOfTransitions = 0;
     numberOfTimedBundles = 0;

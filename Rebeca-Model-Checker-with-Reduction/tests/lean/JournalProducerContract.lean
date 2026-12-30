@@ -10,7 +10,7 @@ open AriaNativeAttempts AriaScopes
 def Contract (ast exhaustive online : String) (observe : Nat → Nat)
     (raw : List Edge) (rows : List Row) : Prop :=
   (AriaSyntaxCodec.auditBodies ast).toOption.isSome = true ∧
-  AriaScopes.check false exhaustive = true ∧ AriaScopes.check true online = true ∧
+  ScopeEvidence false exhaustive ∧ ScopeEvidence true online ∧
   ∃ states ready reference widths base emitted journal,
     model ast (rowBudget (trace exhaustive)) = some (states,ready,reference) ∧
     branchWidths ast (rowBudget (trace exhaustive)) = some widths ∧
@@ -61,14 +61,14 @@ theorem exact_contract :
         obtain ⟨_,bound,expected,reference,built,frames,policy⟩ := strict_iff.mp strict
         rw [m] at built
         cases built
-        exact ⟨guards.1.1,guards.1.2,guards.2,states,ready,ref,widths,base,edges,journal,
+        exact ⟨guards.1.1,scope_exact.mp guards.1.2,scope_exact.mp guards.2,states,ready,ref,widths,base,edges,journal,
           m,w,b,perm,o,rfl,bound,covered,List.perm_iff_count.mpr counts,policy⟩
       · contradiction
     · contradiction
   · rintro ⟨syntaxOK,fc,oc,states,ready,ref,widths,base,edges,journal,m,w,b,perm,o,rfl,
         bound,covered,attempts,policy⟩
     have accepted := accept_replay (reconstructed o).1 bound m (covered_frames b covered) attempts policy
-    simp [syntaxOK, fc, oc, verify, m, w, b, perm, covered, o, accepted]
+    simp [syntaxOK, scope_exact.mpr fc, scope_exact.mpr oc, verify, m, w, b, perm, covered, o, accepted]
 #print axioms exact_contract
 
 /-- If the producer establishes the contract, every captured full transition has

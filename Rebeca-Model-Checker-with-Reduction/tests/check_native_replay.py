@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 from check_syntax_bytecode import extract as extract_syntax_bytecode
-from check_fault_aware_journal import ROOT, generate, compile_run, instrument_actor_bindings
+from check_fault_aware_journal import ROOT, generate, compile_run
 
 
 def capture(src, out):
@@ -20,8 +20,7 @@ def capture(src, out):
         generate(jar, src, directory, option).check_returncode()
         flags = ["-DARIA_JOURNAL_BRANCH_AUDIT", "-DPOR_DIAGNOSTICS", "-DEXPORT_STATE_SPACE"]
         if mode == "full":
-            instrument_actor_bindings(directory)
-            flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"]
+            flags = ["-DARIA_BINDING_AUDIT", "-fsanitize=undefined", "-fno-sanitize-recover=all"]
         report = compile_run(directory, flags)
         if report["result"] != "audit completed":
             raise ValueError(report)

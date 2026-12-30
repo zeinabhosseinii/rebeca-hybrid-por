@@ -4,6 +4,9 @@
 \#include <stdio.h>
 \#include <string.h>
 \#include <limits>
+#[[#ifdef ARIA_SCOPE_AUDIT]]#
+#include("vtl/common/JournalPayloadProbe.inc")
+#[[#endif]]#
 
 namespace {
 void actorReferenceKey(const AbstractActor* actor, unsigned char (&key)[5]) {
@@ -93,6 +96,9 @@ AbstractActor::AbstractActor(ActorId myID, char* myName, int maxQueueLength, int
         }
     
     #applyPatch($patches 'AdditionalInitializations' '')
+    #[[#ifdef ARIA_SCOPE_AUDIT]]#
+    payloadProbe::check(this,true);
+    #[[#endif]]#
 }
 
 AbstractActor::~AbstractActor(){
@@ -153,6 +159,9 @@ void AbstractActor::assertion(boolean condition, string message) {
 
 
 long AbstractActor::execute() {
+    #[[#ifdef ARIA_SCOPE_AUDIT]]#
+    payloadProbe::Scope auditScope(this);
+    #[[#endif]]#
  	
  	preMessageExecutionInitialization();
 	return methodSelectorAndExecutor();
