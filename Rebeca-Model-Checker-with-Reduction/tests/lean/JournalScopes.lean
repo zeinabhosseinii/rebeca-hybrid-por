@@ -100,3 +100,40 @@ theorem scoped_sound (ok : verifyScoped ast exhaustive online observe = some (ra
 
 #print axioms scoped_sound
 end AriaScopes
+
+namespace AriaScopes
+open AriaNativeReplay AriaTimedJournalProof AriaJournalJavaArraySend AriaFinitePor
+open AriaFaultAuditCertificate AriaOnlineCommitCertificate AriaJournalReadyFrames AriaNativeAttempts
+
+theorem singleton_failure (f reason : Failure) :
+    AriaCond.Path (AriaPorSafety.Erase (step [(live 0,0,fault f)])) (live 0) (fault reason)
+      ↔ reason = f := by
+  constructor
+  · intro path
+    have ne : live 0 ≠ fault reason := by simp [live,fault]
+    generalize h : fault reason = dst at path
+    cases path with
+    | refl => exact False.elim (ne h.symm)
+    | cons edge tail =>
+      obtain ⟨a, edge⟩ := edge
+      simp [step] at edge
+      obtain ⟨_,rfl⟩ := edge
+      cases tail with
+      | refl => exact fault_injective.mp h
+      | cons e _ =>
+        obtain ⟨b,e⟩ := e
+        simp [step,live,fault] at e
+  · rintro rfl
+    exact .cons ⟨0,List.mem_singleton_self _⟩ (.refl _)
+
+theorem initial_deadlock_exact
+    (ok : verifyScoped ast exhaustive online observe = some ([(live 0,0,fault .deadlock)],rows)) :
+    ∃ states ready reference,
+      @modelWith AriaJournalPrimitives.cpp ast (rowBudget (trace exhaustive)) = some (states,ready,reference) ∧
+      ∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph reference))
+        (.live 0) (.observed reason) ↔ reason = .deadlock := by
+  obtain ⟨_,_,_,_,states,ready,reference,built,errors,_⟩ := scoped_sound ok
+  exact ⟨states,ready,reference,built,fun reason => (errors reason).trans (singleton_failure _ _)⟩
+
+#print axioms initial_deadlock_exact
+end AriaScopes

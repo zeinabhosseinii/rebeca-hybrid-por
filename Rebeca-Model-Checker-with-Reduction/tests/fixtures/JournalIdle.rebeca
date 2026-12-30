@@ -1,0 +1,5 @@
+reactiveclass Idle(2) {
+    Idle() {}
+    msgsrv unused() {}
+}
+main { Idle idle():(); }
