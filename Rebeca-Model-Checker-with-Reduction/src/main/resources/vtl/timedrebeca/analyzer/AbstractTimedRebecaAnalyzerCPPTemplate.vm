@@ -242,15 +242,44 @@ void AbstractTimedRebecaAnalyzer::instantiationPart() {
         referenceToRebecs->push_back(_ref_${instance.getName()});
 	#end
 
-	#set($counter = 0)
-    #foreach($instance in $mainDefinition.getMainRebecDefinition())
-    	#set($type = $instance.getType().getTypeName())
+    #macro(journalBindActor $instance)
     _ref_${instance.getName()}->known = new ActorId[MAX_KNOWN];
     	#set($counter2 = 1)
     	_ref_${instance.getName()}->known[0] = _ref_${instance.getName()}->myID;
     	#foreach($expression in $instance.getBindings()) _ref_${instance.getName()}->known[$counter2] = $translator.translate($expression, "")->myID;
     		#set($counter2 = $counter2 + 1)
 		#end
+    #end
+    ## The audit must record all bindings even if the first constructor throws.
+    #if ($fileGeneratorProperties.isJournalFragment())
+    #[[#ifdef ARIA_BINDING_AUDIT]]#
+    #foreach($instance in $mainDefinition.getMainRebecDefinition())
+        #journalBindActor($instance)
+        #set($id = $foreach.index)
+        #set($actor = "_ref_${instance.getName()}")
+    if (rebecs.at($id) != $actor || referenceToRebecs->at($id) != $actor ||
+        ${actor}->myID != $id)
+        throw std::logic_error("actor table does not match allocation order");
+    cerr << "FTTS_TYPED_ADDRESS $id " << static_cast<const void*>($actor) << endl;
+    cerr << "FTTS_ACTOR_BINDINGS $id" << " " << ${actor}->known[0]
+        #foreach($binding in $instance.getBindings())
+         << " " << ${actor}->known[$foreach.count]
+        #end
+         << endl;
+    #end
+    #[[#endif]]#
+    #end
+
+	#set($counter = 0)
+    #foreach($instance in $mainDefinition.getMainRebecDefinition())
+        #set($type = $instance.getType().getTypeName())
+    #if ($fileGeneratorProperties.isJournalFragment())
+    #[[#ifndef ARIA_BINDING_AUDIT]]#
+    #end
+    #journalBindActor($instance)
+    #if ($fileGeneratorProperties.isJournalFragment())
+    #[[#endif]]#
+    #end
 
 		#if ($fileGeneratorProperties.getCoreVersion() == "CORE_2_0")
 			#set($initialMsgName = "_msg_initial")
@@ -275,24 +304,6 @@ void AbstractTimedRebecaAnalyzer::instantiationPart() {
 		);
         #set($counter = $counter + 1)
 	#end
-
-    #if ($fileGeneratorProperties.isJournalFragment())
-    #[[#ifdef ARIA_BINDING_AUDIT]]#
-    #foreach($instance in $mainDefinition.getMainRebecDefinition())
-        #set($id = $foreach.index)
-        #set($actor = "_ref_${instance.getName()}")
-    if (rebecs.at($id) != $actor || referenceToRebecs->at($id) != $actor ||
-        ${actor}->myID != $id)
-        throw std::logic_error("actor table does not match allocation order");
-    cerr << "FTTS_TYPED_ADDRESS $id " << static_cast<const void*>($actor) << endl;
-    cerr << "FTTS_ACTOR_BINDINGS $id" << " " << ${actor}->known[0]
-        #foreach($binding in $instance.getBindings())
-         << " " << ${actor}->known[$foreach.count]
-        #end
-         << endl;
-    #end
-    #[[#endif]]#
-    #end
 
 	numberOfStates = 0;
 	numberOfTransitions = 0;

@@ -178,10 +178,41 @@ def consume (n : Names) (c : Cursor) (line : String) : Option Cursor := do
   | "FTTS_AUDIT" :: "QUIESCENT" :: _ | "FTTS_AUDIT" :: "COMPLETE" :: _ => none
   | _ => some c
 
+-- A constructor exception terminates initialization before any scheduler row.
+-- Require exactly the native envelope, with no committed or trial actions.
+def initialLines (text : String) :=
+  ((text.splitOn "\n").filter fun line =>
+    line.startsWith "FTTS_AUDIT" || line.startsWith "POR_").map (·.splitOn " ")
+
+def initialReport (reason : String) := [
+  ["FTTS_AUDIT","ROW","1_0"],
+  ["FTTS_AUDIT","INITIAL_FAULT","1_0",reason],
+  ["FTTS_AUDIT","END_ROW","1_0"],
+  ["FTTS_AUDIT","COMPLETE"]]
+
+def initialTag (reason : String) :=
+  ["assertion","numericOverflow","arrayBounds","zeroDivisor","invalidShift",
+    "queueOverflow","clockOverflow"].contains reason
+
 def decode (n : Names) (text : String) : Option (List Edge) := do
+  let records := initialLines text
+  if records.any (fun line => line[1]? == some "INITIAL_FAULT") then
+    let some reason := records[1]?.bind (·[3]?) | none
+    guard (records == initialReport reason && initialTag reason)
+    let src ← n.state "1_0"
+    guard (src == live 0)
+    return [(src,0,← n.failure reason)]
   let c ← (text.splitOn "\n").foldlM (consume n) ({} : Cursor)
   guard c.complete
   return c.rev.reverse
+
+theorem initial_decode {n : Names} (report : initialLines text = initialReport reason)
+    (tag : initialTag reason = true) (root : n.state "1_0" = some (live 0))
+    (mapped : n.failure reason = some dst) :
+    decode n text = some [(live 0,0,dst)] := by
+  simp [decode,report,initialReport,tag,root,mapped,guard,List.any_cons]
+
+#print axioms initial_decode
 
 def auditLog (n : Names) (text exported : String) (bindings : List (List Nat)) (fuel : Nat)
     (states : List Nat) (emitted : Nat → List Frame) (full : List Edge)

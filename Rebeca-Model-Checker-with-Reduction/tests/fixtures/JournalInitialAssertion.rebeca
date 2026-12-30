@@ -1,0 +1,5 @@
+reactiveclass Probe(2) {
+    Probe() { assertion(false); }
+    msgsrv unused() {}
+}
+main { Probe probe():(); }

@@ -1,0 +1,8 @@
+reactiveclass Producer(1) {
+    Producer() {
+        self.consume(7);
+        self.consume(9);
+    }
+    msgsrv consume(int value) {}
+}
+main { Producer producer():(); }

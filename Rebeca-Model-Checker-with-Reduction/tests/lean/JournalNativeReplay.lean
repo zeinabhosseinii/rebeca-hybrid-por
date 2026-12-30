@@ -157,6 +157,8 @@ def scan (online : Bool) (ready : Nat → List Frame) (full : List Edge)
   | "FTTS_ACTOR_BINDINGS" :: id :: vals =>
     guard (id == toString t.bindings.length)
     return {t with bindings := t.bindings ++ [← vals.mapM String.toNat?]}
+  | ["FTTS_AUDIT","INITIAL_FAULT","1_0",_] =>
+    if online then enter t "1_0" else some t
   | ["POR_STATE",key] =>
     guard (online && key.startsWith "state=")
     enter t (key.drop 6 ++ "_0")

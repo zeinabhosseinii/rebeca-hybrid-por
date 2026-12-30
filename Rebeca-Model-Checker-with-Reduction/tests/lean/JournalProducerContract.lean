@@ -94,3 +94,39 @@ theorem captured_exact (h : Contract ast exhaustive online observe raw rows) :
 
 #print axioms captured_exact
 end AriaProducerContract
+
+namespace AriaProducerContract
+open AriaNativeReplay AriaTimedJournalProof AriaJournalJavaArraySend AriaFinitePor
+open AriaFaultAuditCertificate AriaNativeAttempts AriaScopes
+
+/-- Read the error category from the online constructor report. No hypothesis
+    on the recorded graph being a singleton or on the actor ID lookup. -/
+theorem initial_fault_exact
+    (ok : verifyScoped ast exhaustive online observe = some (raw,rows))
+    (report : initialLines (trace online) = initialReport reason)
+    (mapped : AriaNativeReplay.failure reason = some (fault f)) :
+    raw = [(live 0,0,fault f)] ∧
+    ∃ states ready reference,
+      @modelWith AriaJournalPrimitives.cpp ast (rowBudget (trace exhaustive)) =
+        some (states,ready,reference) ∧
+      ∀ other : Failure, AriaCond.Path (AriaPorSafety.Erase (graph reference))
+        (.live 0) (.observed other) ↔ other = f := by
+  have singleton : raw = [(live 0,0,fault f)] := by
+    obtain ⟨_,_,_,_,_,_,_,_,_,journal,_,_,_,_,o,_⟩ := exact_contract.mp ok
+    have d := (reconstructed o).1
+    have name : journal.names.failure reason = some (fault f) := mapped
+    cases root : journal.names.state "1_0" with
+    | none => simp [decode,report,initialReport,root,List.any_cons] at d
+    | some src =>
+      simp [decode,report,initialReport,root,name,List.any_cons,guard] at d
+      split at d
+      · split at d
+        · simp_all
+        · contradiction
+      · contradiction
+  subst raw
+  obtain ⟨_,_,_,_,states,ready,reference,built,errors,_⟩ := scoped_sound ok
+  exact ⟨rfl,states,ready,reference,built,fun other => (errors other).trans (singleton_failure _ _)⟩
+
+#print axioms initial_fault_exact
+end AriaProducerContract
