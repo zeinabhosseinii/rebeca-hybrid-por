@@ -5,9 +5,37 @@ import sys
 from pathlib import Path
 
 
+def check_projection(text):
+    """Regression guard on getter order only. Does not verify JVM data flow."""
+    marker = "private static com.google.gson.JsonArray projectSyntax("
+    if text.count(marker) != 1:
+        raise ValueError("ambiguous projectSyntax")
+    body = text.split(marker)[1].split("\n\n", 1)[0]
+    actual = re.findall(r"invokevirtual[^\n]*objectmodel/([\w]+\.get\w+):", body)
+    expected = """
+    BlockStatement.getStatements
+    ConditionalStatement.getCondition ConditionalStatement.getStatement ConditionalStatement.getElseStatement
+    WhileStatement.getCondition WhileStatement.getStatement
+    FieldDeclaration.getVariableDeclarators VariableDeclarator.getVariableInitializer
+    VariableDeclarator.getVariableName OrdinaryVariableInitializer.getValue FieldDeclaration.getType
+    BinaryExpression.getOperator BinaryExpression.getLeft BinaryExpression.getRight
+    UnaryExpression.getOperator UnaryExpression.getExpression
+    PlusSubExpression.getOperator PlusSubExpression.getValue
+    CastExpression.getType CastExpression.getExpression NonDetExpression.getChoices
+    DotPrimary.getLeft DotPrimary.getRight Literal.getType Literal.getLiteralValue
+    TermPrimary.getParentSuffixPrimary ParentSuffixPrimary.getArguments
+    TimedRebecaParentSuffixPrimary.getAfterExpression TimedRebecaParentSuffixPrimary.getDeadlineExpression
+    TermPrimary.getName TermPrimary.getLabel TermPrimary.getLabel Label.getName
+    TermPrimary.getType TermPrimary.getIndices
+    """.split()
+    if actual != expected:
+        raise ValueError(f"projectSyntax getter sequence changed: {actual}")
+
+
 def extract(directory):
     text = subprocess.check_output(
         ["javap", "-p", "-c", "-classpath", str(directory), "HandlerAstAudit"], text=True)
+    check_projection(text)
     marker = "private static com.google.gson.JsonArray syntaxList("
     if text.count(marker) != 1:
         raise ValueError("ambiguous syntaxList")

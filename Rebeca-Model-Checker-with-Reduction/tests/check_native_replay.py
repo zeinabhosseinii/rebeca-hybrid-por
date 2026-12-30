@@ -27,7 +27,7 @@ def capture(src, out):
             raise ValueError(report)
         (out / (mode + ".h")).write_bytes((directory / "Types.h").read_bytes())
         (out / (mode + ".trace")).write_bytes((directory / "errors.log").read_bytes())
-    for fixture in ("Replay.lean", "WideDispatch.lean", "SyntaxVM.lean"):
+    for fixture in ("Replay.lean", "WideDispatch.lean", "SyntaxVM.lean", "SyntaxCodec.lean"):
         (out / fixture).write_bytes((ROOT / "tests/fixtures" / fixture).read_bytes())
 
 
