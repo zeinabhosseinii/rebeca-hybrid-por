@@ -19,6 +19,17 @@ def extract(directory):
         start = cpp.index(signature)
         end = cpp.index("int AbstractTimedRebecaAnalyzer::getNumberOfAlternatives(", start)
         (directory / (mode + ".queue.cpp")).write_text(cpp[start:end])
+        actor = subprocess.check_output(
+            ["g++", "-std=c++11", "-pthread", "-O2", *flags, "-E", "-P",
+             "AbstractActor.cpp"], cwd=directory / mode, text=True)
+        helper = "constexpr int ariaStorageLength(int length) {"
+        alloc = "const int storageLength = ariaStorageLength(maxQueueLength);"
+        if actor.count(helper) != 1 or actor.count(alloc) != 1:
+            raise ValueError("Ambiguous storage helper or constructor")
+        first, second = actor.index(helper), actor.index(alloc)
+        excerpt = actor[first:actor.index("}", first)+1] + "\n" + actor[
+            second:actor.index("this->stateSize = stateSize;", second)]
+        (directory / (mode + ".allocation.cpp")).write_text(excerpt)
     (directory / "QueueMemory.lean").write_bytes((ROOT / "tests/fixtures/QueueMemory.lean").read_bytes())
 
 

@@ -1,4 +1,4 @@
-import JournalPayloadLifetime
+import JournalAllocation
 open AriaQueueMemory
 namespace QueueMemoryTest
 def full := include_str "full.queue.cpp"
@@ -25,4 +25,16 @@ theorem liveAfterPromotion (h : i < n) (bound : off < width) :
       some (AriaJournalPrimitives.promote (allocate n) i) := by
     simp [execute, onlineOK, fits]
   exact (selected_live (starts_owned n) onlineOK fits step).2 0 off (by omega) bound
+end QueueMemoryTest
+
+namespace QueueMemoryTest
+open AriaAllocation
+def allocFull := include_str "full.allocation.cpp"
+def allocOnline := include_str "online.allocation.cpp"
+theorem allocationFullOK : recognized allocFull = true := by native_decide
+theorem allocationOnlineOK : recognized allocOnline = true := by native_decide
+example : recognized (allocFull.replace "i < maxQueueLength" "i <= maxQueueLength") = false := by native_decide
+example : recognized (allocOnline.replace "new char*[storageLength]()" "new char*[storageLength]") = false := by native_decide
+example : run allocFull 0 4 = some [none] := by simp [layout allocationFullOK, storage]
+example : run allocOnline 2 0 = some [none, none] := by rw [layout allocationOnlineOK]; rfl
 end QueueMemoryTest
