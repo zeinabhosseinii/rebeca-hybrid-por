@@ -256,6 +256,22 @@ theorem replay_sound (ok : replay ast exhaustive online observe = some (raw,rows
           raw (seenOf raw) rows).rank row) :=
   verify_sound ok
 
+/-- Transfer the error and commit result to the interpreter using the
+    checked C++ primitive equations. The log still needs independent validation. -/
+theorem cpp_replay_sound (ok : replay ast exhaustive online observe = some (raw,rows)) :
+    ∃ states ready reference,
+      @modelWith AriaJournalPrimitives.cpp ast (rowBudget exhaustive) = some (states,ready,reference) ∧
+      (∀ reason : Failure, AriaCond.Path (AriaPorSafety.Erase (graph reference))
+        (.live 0) (.observed reason) ↔
+        AriaCond.Path (AriaPorSafety.Erase (step raw)) (live 0) (fault reason)) ∧
+      (∀ row ∈ rows, AriaJournalFaultAwareAudit.CommitValid (edgesOf states reference)
+        raw observe (AriaJournalTranscriptProducer.proposal states (edgesOf states reference)
+          raw (seenOf raw) rows).rank row) :=
+  by
+    obtain ⟨states,ready,reference,built,errors,commits⟩ := replay_sound ok
+    exact ⟨states,ready,reference,(cpp_model_exact _ _).1.trans built,errors,commits⟩
+
+#print axioms cpp_replay_sound
 #print axioms replay_sound
 #print axioms verify_sound
 end AriaNativeReplay

@@ -1,3 +1,4 @@
+import JournalPrimitives
 import JournalOrderedHandler
 import JournalJavaDispatch
 import JournalArrayArgument
@@ -63,12 +64,16 @@ private def Kind.default : Kind → Atom
   | .flag => .flag false
   | _ => .word 0
 
+section Implementations
+variable [ops : AriaJournalPrimitives.Ops]
+omit ops
+
 private def Kind.store : Kind → Value → Option Value
   | .ref _, .actor id => some (.actor id)
   | .flag, .flag b => some (.flag b)
   | .word, .word n => some (.word n)
-  | .short, .word n => some (.word (AriaJournalScalarGuards.reference.toShort n))
-  | .byte, .word n => some (.word (AriaJournalScalarGuards.reference.toByte n))
+  | .short, .word n => some (.word (ops.number.toShort n))
+  | .byte, .word n => some (.word (ops.number.toByte n))
   | _, _ => none
 
 private def Shape.default : Shape → Value
@@ -127,11 +132,10 @@ private def flag : Value → Eval Bool
   | _ => .error none
 
 private def arithmetic (op : AriaNativeCheckedIntOps.Op) (a b : Int32) : Eval Int32 :=
-  (AriaJournalScalarGuards.reference.binary op a b).mapError some
+  (ops.number.binary op a b).mapError some
 
 private def checkedIndex (xs : List α) (idx : Int32) : Eval Nat :=
-  if idx.toInt < 0 || xs.length ≤ idx.toInt.toNat then .error (some .arrayBounds)
-  else .ok idx.toInt.toNat
+  ops.index idx xs.length
 
 private abbrev Expr := Store → Eval Value
 
@@ -250,6 +254,7 @@ private def calcBinary (op : String) (left right : Expr) : Expr := fun vars =>
       return .flag (if op == "==" then same else !same)
     else numericBinary op (← word a) (← word b)
 
+include ops in
 /-- The selected left operand determines the result independently of
     the right operand, including a right-hand array or arithmetic fault. -/
 theorem short_circuit_skips_right (right : Expr) (vars : Store) :
@@ -257,6 +262,7 @@ theorem short_circuit_skips_right (right : Expr) (vars : Store) :
     calcBinary "||" (fun _ => .ok (.flag true)) right vars = .ok (.flag true) := by
   constructor <;> rfl
 
+include ops in
 theorem short_circuit_preserves_left_fault (reason : Failure) (right : Expr) (vars : Store) :
     calcBinary "&&" (fun _ => .error (some reason)) right vars = .error (some reason) ∧
     calcBinary "||" (fun _ => .error (some reason)) right vars = .error (some reason) := by
@@ -353,6 +359,7 @@ theorem actor_table_logical_exact {table : List Nat} (fresh : FreshActorTable ta
   have cmp := allocated_actor_comparisons fresh javaBound a.isLt b.isLt (lookup a) (lookup b)
   simp only [cmp.1]
 
+include ops in
 theorem cpp_logical_handler_result (isAnd : Bool) (left right : Expr) (vars : Store)
     (lhs : Except Failure Bool) (rhs : Unit → Except Failure Bool) (out : Except Failure Bool)
     (leftExact : (left vars >>= flag) = lhs.mapError some)
@@ -426,7 +433,12 @@ private def expr : Nat → Json → Option Expr
       return fun _ => .ok v
     | [.str "binary", .str op, left, right] =>
       if ["&&", "||", "==", "!=", "+", "-", "*", "/", "%", "<", "<=", ">", ">="].contains op then
-        return calcBinary op (← expr fuel left) (← expr fuel right)
+        let l ← expr fuel left
+        let r ← expr fuel right
+        if op == "&&" || op == "||" then
+          return fun vars => (ops.logical (op == "&&") (l vars >>= flag)
+            (fun _ => r vars >>= flag)).map Value.flag
+        return calcBinary op l r
       else none
     | [.str "cast", typeNode, operand] =>
       let child ← expr fuel operand
@@ -438,7 +450,7 @@ private def expr : Nat → Json → Option Expr
       | .ref _ => none
       | .word | .short | .byte =>
         return fun vars => ((child vars >>= word).map
-          (integralCast AriaJournalScalarGuards.reference target)).map Value.word
+          (integralCast ops.number target)).map Value.word
     | [.str "unary", .str op, value] =>
       let child ← expr fuel value
       if op == "!" then return fun vars => (child vars >>= flag).map (fun b => .flag (!b))
@@ -645,8 +657,7 @@ private def enqueue (receiver : Variable) (name : String) (arguments : List Expr
   let layout ← requireValue c.layouts[destination]?
   let (_, tag, params) ← requireValue (layout.targets.find? (fun row => row.1 == name))
   let bound ← requireValue (bind params values)
-  let occupied := actor.queue.length + (if destination == c.actor && c.executing then 1 else 0)
-  if occupied < layout.capacity then
+  if ops.room actor.queue.length layout.capacity (destination == c.actor && c.executing) then
     let priority := ((layout.priorities.find? (fun row => row.1 == tag)).map Prod.snd).getD 2147483647
     let encoded ← requireValue (encodeFields c.layouts bound)
     let entry : Message := ⟨tag, priority, c.actor, bound.map (fun field => field.2.2), encoded⟩
@@ -663,7 +674,8 @@ private def call (fuel : Nat) (receiver : Variable) (node : Json) : Option Singl
   else if receiver == ⟨"reserved-word", "self"⟩ && scope == "built-in-method" && name == "assertion" then
     let [guardValue] := arguments | none
     return fun _ m => do
-      if ← guardValue m.vars >>= flag then return m else .error (some .assertion)
+      ops.assertOk (← guardValue m.vars >>= flag)
+      return m
   else none
 
 theorem branchBind_exact {E A B : Type} (xs : List (Except E A))
@@ -1126,6 +1138,7 @@ private def emptyWorld (actors : List InstanceProgram) : List ActorState :=
 private def initializeWorld (fuel : Nat) (actors : List InstanceProgram) :=
   (initialSteps fuel actors).foldl branchBind [.ok (emptyWorld actors)]
 
+include ops in
 private theorem initial_worlds_exact (fuel : Nat) (actors : List InstanceProgram)
     (out : Eval (List ActorState)) :
     out ∈ initializeWorld fuel actors ↔
@@ -1310,6 +1323,7 @@ private theorem finishedSearch_is_complete
     exact beq_iff_eq.mp complete
   · contradiction
 
+include ops in
 private theorem exploration_rows_cover_worlds (fuel : Nat)
     (accepted : explore p fuel search = some result) :
     result.rows.length = result.worlds.length := by
@@ -1378,7 +1392,7 @@ private theorem seed_exact (branches : List (Eval World)) (worlds final : List W
         exact congrArg (List.cons none) (ih _ es h)
 
 /-- Branch boundaries come from dispatch, independently of native logs. -/
-def branchWidths (exported : String) (fuel : Nat) : Option (Nat → Nat → List Nat) := do
+def widthsWith (exported : String) (fuel : Nat) : Option (Nat → Nat → List Nat) := do
   let p ← program exported
   let rows ← match p.initial with
     | [] | [.error none] => none
@@ -1392,7 +1406,7 @@ def branchWidths (exported : String) (fuel : Nat) : Option (Nat → Nat → List
       some ([] :: result.rows.map AuditRow.widths)
   return fun id act => (((rows[id]?).getD []).filter fun pair => pair.1 == act).map Prod.snd
 
-def model (exported : String) (fuel : Nat) :
+def modelWith (exported : String) (fuel : Nat) :
     Option (List Nat × (Nat → List Frame) × Expansion Nat) := do
   let p ← program exported
   match p.initial with
@@ -1412,6 +1426,30 @@ def model (exported : String) (fuel : Nat) :
       row.outcomes.map (fun (a, out) => (a, shiftInitial out)))
     return (List.range expansion.length, fun s => frames[s]?.getD [],
       fun s => expansion[s]?.getD [])
+
+end Implementations
+
+local instance referenceOps : AriaJournalPrimitives.Ops := AriaJournalPrimitives.reference
+
+def model := @modelWith AriaJournalPrimitives.reference
+def branchWidths := @widthsWith AriaJournalPrimitives.reference
+
+/-- All decoded handlers, including unreachable ones, retain the exact
+    ordered result list at every input machine under primitive substitution.
+    This statement is about the AST semantics, not the native compiler. -/
+theorem handler_primitives_exact (fuel : Nat) (node : Json) (c : Context) (m : Machine) :
+    (@handlerRow AriaJournalPrimitives.cpp fuel node).map (fun h => h.body c m) =
+    (@handlerRow AriaJournalPrimitives.reference fuel node).map (fun h => h.body c m) := by
+  rw [AriaJournalPrimitives.primitives_exact]
+
+theorem cpp_model_exact (exported : String) (fuel : Nat) :
+    @modelWith AriaJournalPrimitives.cpp exported fuel = model exported fuel ∧
+    @widthsWith AriaJournalPrimitives.cpp exported fuel = branchWidths exported fuel := by
+  rw [AriaJournalPrimitives.primitives_exact]
+  exact ⟨rfl,rfl⟩
+
+#print axioms handler_primitives_exact
+#print axioms cpp_model_exact
 
 def checkOnline (exported : String) (fuel : Nat) (states : List Nat)
     (emitted : Nat → List Frame) (full online : List Edge) (observe : Nat → Nat)
@@ -1474,7 +1512,7 @@ theorem unsupported_execution_rejects_native_run
     (unsupported : executionSupported exported = false) :
     checkNativeRun exported bindings fuel states emitted full online observe seen rows = false := by
   cases parsed : program exported with
-  | none => simp [checkNativeRun, checkOnline, model, parsed]
+  | none => simp [checkNativeRun, checkOnline, model, modelWith, parsed]
   | some _ => simp [executionSupported, parsed] at unsupported
 
 theorem checked_native_run_preserves_faults
@@ -1836,7 +1874,7 @@ private theorem seed_bounds (bs : List (Eval World)) (ws : List World)
 theorem model_closed
     (built : model exported fuel = some (states, frames, reference)) :
     0 ∈ states ∧ ∀ e ∈ edgesOf states reference, e.2.2 ∈ auditVertices states := by
-  unfold model at built
+  unfold model modelWith at built
   cases parsed : program exported with
   | none => simp [parsed] at built
   | some p =>

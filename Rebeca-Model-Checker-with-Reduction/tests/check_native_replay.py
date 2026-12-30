@@ -23,8 +23,10 @@ def capture(src, out):
         report = compile_run(directory, flags)
         if report["result"] != "audit completed":
             raise ValueError(report)
+        (out / (mode + ".h")).write_bytes((directory / "Types.h").read_bytes())
         (out / (mode + ".trace")).write_bytes((directory / "errors.log").read_bytes())
-    (out / "Replay.lean").write_bytes((ROOT / "tests/fixtures/Replay.lean").read_bytes())
+    for fixture in ("Replay.lean", "WideDispatch.lean"):
+        (out / fixture).write_bytes((ROOT / "tests/fixtures" / fixture).read_bytes())
 
 
 if __name__ == "__main__":

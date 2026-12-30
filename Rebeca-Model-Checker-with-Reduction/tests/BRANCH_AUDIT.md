@@ -50,9 +50,10 @@ Build JournalNativeReplay with its imports and use fresh output directories:
 
 ```sh
 out=$(mktemp -d)
-for model in EqualQueues SenderChoice MultiActorArraySend Many Pair LongChain RepeatedChoice ChoiceCommit; do
+for model in EqualQueues SenderChoice MultiActorArraySend Many Pair LongChain RepeatedChoice ChoiceCommit PrimitiveFlow; do
   python3 tests/check_native_replay.py tests/fixtures/Journal$model.rebeca "$out/$model"
   lean "$out/$model/Replay.lean"
+  lean "$out/$model/WideDispatch.lean"
 done
 cp tests/fixtures/ReplayCorruption.lean "$out/"
 lean "$out/ReplayCorruption.lean"
@@ -153,3 +154,24 @@ to sequenceCommands retains the exact list of outcomes, including duplicate
 successes and errors. The two sides share primitive step semantics. The
 theorem does not show that arbitrary generated C++ primitives implement those
 steps, or that Java always exports the correct source AST.
+
+## Primitive equation refinement
+
+Build JournalPrimitives before JournalJavaArraySend, then JournalWideDispatch
+after JournalNativeReplay. The exported AST interpreter takes an Ops instance.
+The reference and checked-operation instances give the same graph and branch
+width functions for every AST string and exploration budget, including failed
+interpretations. This equality does not imply successful interpretation.
+Replay.lean evaluates both instances against the captured logs.
+
+WideDispatch.lean checks the nested conditional of ariaWideInt in both
+generated Types.h files. The recognizer handles the exact emitted grammar.
+It evaluates the dispatch for all operation tags and rejects unknown branches.
+The theorem extracted_replay_sound combines that check with accepted replay.
+The helper calls inside the conditional are modeled in Lean. Their compiled
+instructions, macro expansion, Java AST extraction, C++ lvalues, reference
+allocation, queue storage, and execution of entire native bodies have not
+been verified by this theorem. The implementations still share control,
+storage and message encoding logic. PrimitiveFlow exercises successful
+delivery, signed byte narrowing, short-circuit division, invalid indexing,
+an assertion violation and a quiescent state.

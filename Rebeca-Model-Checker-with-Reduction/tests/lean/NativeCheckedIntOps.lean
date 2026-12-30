@@ -48,11 +48,23 @@ theorem right_shift_value (left scale : Int) (positive : 0 < scale) :
     change -1 - Int.ediv (n : Int) scale = -(Int.ediv (n : Int) scale + 1)
     omega
 
+/-- Corresponds to ariaIntDivide after both operands have been widened.
+    The zero test precedes either truncating operation. -/
+def nativeDivide (left right : Int) (rem : Bool) : Except Fault Int :=
+  if right == 0 then .error .zeroDivisor
+  else .ok (if rem then left.tmod right else left.tdiv right)
+
 def nativeWide (op : Op) (left right : Int) : Except Fault Int :=
   match op with
   | .rightShift => if right < 0 ∨ 32 ≤ right then .error .invalidShift
                    else .ok (nativeRightShift left (shiftScale right))
-  | _ => referenceWide op left right
+  | .add => .ok (left + right)
+  | .subtract => .ok (left - right)
+  | .multiply => .ok (left * right)
+  | .divide => nativeDivide left right false
+  | .remainder => nativeDivide left right true
+  | .leftShift => if right < 0 ∨ 32 ≤ right then .error .invalidShift
+                  else .ok (left * shiftScale right)
 
 private theorem scale_positive (count : Int) : 0 < shiftScale count := by
   exact Int.ofNat_lt.mpr (Nat.pow_pos (by decide))
@@ -60,7 +72,7 @@ private theorem scale_positive (count : Int) : 0 < shiftScale count := by
 theorem native_formula_exact (op : Op) (left right : Int) :
     nativeWide op left right = referenceWide op left right := by
   cases op <;> try rfl
-  simp only [nativeWide, referenceWide, right_shift_value _ _ (scale_positive _)]
+  all_goals simp [nativeWide, nativeDivide, referenceWide, right_shift_value _ _ (scale_positive _)]
 
 private theorem abs_from_bounds {value : Int} {bound : Nat}
     (lo : -(bound : Int) ≤ value) (hi : value ≤ bound) : value.natAbs ≤ bound := by

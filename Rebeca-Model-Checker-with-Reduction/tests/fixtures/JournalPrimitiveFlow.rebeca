@@ -1,0 +1,16 @@
+reactiveclass Counter(4) {
+    statevars { int[2] cells; }
+    Counter() { self.pick(); }
+    msgsrv pick() {
+        int i = ?(0, 1, 2);
+        cells[i] = 127 + i;
+        byte b = (byte)cells[i];
+        if (i == 0 || (b < 0 && 12 / i > 0)) {
+            self.check(b);
+        }
+    }
+    msgsrv check(byte b) {
+        assertion(b == 127);
+    }
+}
+main { Counter counter():(); }
