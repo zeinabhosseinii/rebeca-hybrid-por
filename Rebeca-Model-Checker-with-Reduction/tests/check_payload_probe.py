@@ -26,12 +26,13 @@ def probe(root, mode, flags):
     if report["result"] != "audit completed":
         raise ValueError(report)
     logs = (out / "errors.log").read_text().splitlines(keepends=True)
+    (root / (mode + ".scoped")).write_text("".join(logs))
     records = [line for line in logs if line.startswith("PAYLOAD ")]
     if not any(line.startswith("PAYLOAD 0 ") for line in records):
         raise ValueError("no dispatch")
     (root / (mode + ".payload")).write_text("".join(records))
     (root / (mode + ".probe.trace")).write_text("".join(
-        line for line in logs if not line.startswith("PAYLOAD ")))
+        line for line in logs if not line.startswith(("PAYLOAD ", "SCOPE "))))
     def stable(trace):
         return [line for line in trace.read_text().splitlines()
                 if not line.startswith("FTTS_TYPED_ADDRESS ")]
@@ -45,3 +46,4 @@ if __name__ == "__main__":
     probe(root, "full", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
     probe(root, "online", ["-DARIA_JOURNAL_BRANCH_AUDIT", "-DPOR_DIAGNOSTICS",
                            "-DEXPORT_STATE_SPACE"])
+    shutil.copyfile(ROOT / "tests/fixtures/Scopes.lean", root / "Scopes.lean")

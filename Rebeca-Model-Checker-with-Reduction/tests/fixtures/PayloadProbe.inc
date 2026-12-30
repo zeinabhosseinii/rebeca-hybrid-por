@@ -21,6 +21,7 @@ void *operator new[](size_t n) {
     if (!p || !record) {
         std::free(p); std::free(record); throw std::bad_alloc();
     }
+    if (serial == static_cast<size_t>(-1)) std::abort();
     live = new(record) Allocation{p,n,++serial,live};
     return p;
 }
@@ -58,7 +59,13 @@ static void check(AbstractActor *a, bool first) {
 }
 struct Scope {
     AbstractActor *actor;
-    explicit Scope(AbstractActor *a) : actor(a) { check(a,false); }
-    ~Scope() { check(actor,false); }
+    explicit Scope(AbstractActor *a) : actor(a) {
+        std::fprintf(stderr, "SCOPE enter %u\n", static_cast<unsigned>(a->myID));
+        check(a,false);
+    }
+    ~Scope() {
+        check(actor,false);
+        std::fprintf(stderr, "SCOPE exit %u\n", static_cast<unsigned>(actor->myID));
+    }
 };
 }
