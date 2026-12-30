@@ -841,8 +841,7 @@ private structure ClassProgram where
   layout : MailboxLayout
   references : List (String × String)
   setup : List Command
-  constructorParams : List Parameter
-  construct : Command
+  constructors : List (List Parameter × Command)
   handlers : List HandlerRow
 
 private structure InstanceProgram where
@@ -904,8 +903,7 @@ private def width (row : HandlerRow) : Nat :=
   let bits := (sizes.map fun (k,n) => if numericSize k == 0 then n else 0).sum
   raw + (bits + 7) / 8
 
-private def constructorBody (fuel : Nat) (cls : Json) : Option (List Parameter × Command) := do
-  let [row] ← items (← field cls "constructors") | none
+private def constructorBody (fuel : Nat) (row : Json) : Option (List Parameter × Command) := do
   let arity : Nat ← attr row "arity"
   let parameters ← if arity == 0 then some [] else do
     (← items (← field row "parameters")).mapM fun parameter => do
@@ -939,15 +937,16 @@ private def classHeader (cls : Json) : Option (String × Nat) := do
   if annotations == 0 then return (← attr cls "actor", ← attr cls "capacity") else none
 
 private def classProgram (fuel : Nat) (cls : Json) : Option ClassProgram :=
-  match classHeader cls, constructorBody fuel cls, collectState fuel cls,
+  match classHeader cls, (classList cls "constructors").bind (fun cs => cs.mapM (constructorBody fuel)),
+      collectState fuel cls,
       collectHandlers fuel cls, collectReferences cls with
-  | some (name, capacity), some (params, ctor), some setup, some handlers, some references =>
+  | some (name, capacity), some ctors, some setup, some handlers, some references =>
     let targets := handlers.map HandlerRow.target
     if targets.map (fun entry => entry.2.1) != List.range' 1 targets.length ||
         !distinctNames (targets.map Prod.fst) then none else
       some ⟨name, ⟨name, capacity, targets, handlers.foldl (fun n row => max n (width row)) 0,
         handlers.map (fun row => (row.target.2.1, row.priority))⟩,
-        references, setup, params, ctor, handlers⟩
+        references, setup, ctors, handlers⟩
   | _, _, _, _, _ => none
 
 private structure InstanceRow where
@@ -1113,20 +1112,50 @@ private def saveActorFields (id : Nat) (machine : Machine) : Eval (List ActorSta
 
 -- Each actor starts from the world left by its predecessors. A failure
 -- terminates only its own initialization path.
+-- Do not infer overload precedence from declaration order. The value
+-- representation erases numeric widths, so multiple matches must fail closed.
+def selectUnique {α β : Type} (tryBind : α → Option β) (cs : List α) : Option (β × α) :=
+  match cs.filterMap (fun c => (tryBind c).map (fun b => (b,c))) with
+  | [hit] => some hit
+  | _ => none
+
+theorem selectUnique_exact {α β : Type} (tryBind : α → Option β) (cs : List α) (hit : β × α) :
+    selectUnique tryBind cs = some hit ↔
+      cs.filterMap (fun c => (tryBind c).map (fun b => (b,c))) = [hit] := by
+  unfold selectUnique
+  cases cs.filterMap (fun c => (tryBind c).map (fun b => (b,c))) with
+  | nil => simp
+  | cons a xs => cases xs <;> simp
+
+theorem selected_binding {α β : Type} {tryBind : α → Option β} {cs : List α} {b : β} {c : α}
+    (h : selectUnique tryBind cs = some (b,c)) : c ∈ cs ∧ tryBind c = some b := by
+  have mem : (b,c) ∈ cs.filterMap (fun x => (tryBind x).map (fun y => (y,x))) := by
+    rw [(selectUnique_exact _ _ _).mp h]
+    simp
+  obtain ⟨x,hx,eq⟩ := List.mem_filterMap.mp mem
+  cases e : tryBind x with
+  | none => simp [e] at eq
+  | some y =>
+    simp [e] at eq
+    obtain ⟨rfl,rfl⟩ := eq
+    exact ⟨hx,e⟩
+
+#print axioms selected_binding
+
 private def initializeActor (fuel : Nat) (layouts : List MailboxLayout)
     (actor : InstanceProgram) (id : Nat) (world : List ActorState) :
     List (Eval (List ActorState)) :=
   let c : Context := ⟨id, actor.known, layouts, false⟩
   let prepared := sequenceCommands actor.actorClass.setup c ⟨actorReferences c, world⟩
-  let params : Eval Store := do
+  let params : Eval (Store × (List Parameter × Command)) := do
     let arguments ← requireValue (actor.arguments.mapM (expr fuel))
     let values ← arguments.mapM (fun arg => arg [])
-    requireValue (bind actor.actorClass.constructorParams values)
+    requireValue (selectUnique (fun ctor => bind ctor.1 values) actor.actorClass.constructors)
   branchBind prepared fun m =>
     match params with
     | .error e => [.error e]
-    | .ok fields =>
-      (actor.actorClass.construct c { m with vars := fields ++ m.vars }).map
+    | .ok (fields, _, construct) =>
+      (construct c { m with vars := fields ++ m.vars }).map
         (fun result => result >>= saveActorFields id)
 
 private def initialSteps (fuel : Nat) (actors : List InstanceProgram) :=
