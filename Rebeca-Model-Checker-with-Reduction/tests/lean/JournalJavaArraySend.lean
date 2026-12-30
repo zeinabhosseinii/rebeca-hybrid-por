@@ -469,7 +469,7 @@ private def expr : Nat → Json → Option Expr
           let (_, value) ← read vars key
           let .array xs := value | .error none
           let n ← checkedIndex xs i
-          (requireValue xs[n]?).map Atom.value
+          (requireValue (ops.load xs n)).map Atom.value
       | _ => none
 
 private abbrev Parameter := String × Shape
@@ -630,9 +630,9 @@ private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : 
         let .array element _ := ty | .error none
         let .array xs := old | .error none
         let n ← checkedIndex xs i
-        let v ← change (← requireValue xs[n]?).value m.vars
+        let v ← change (← requireValue (ops.load xs n)).value m.vars
         let stored ← requireValue (element.store v >>= Value.atom)
-        return write key (.array (xs.set n stored)) m
+        return write key (.array (ops.put xs n stored)) m
     | _ => none
 
 private def addDeclarations (c : Context) (rows : List (Variable × Shape × Expr)) (machine : Machine) :
@@ -653,7 +653,7 @@ private def bind : List Parameter → List Value → Option Store
 private def enqueue (receiver : Variable) (name : String) (arguments : List Expr) : Single := fun c m => do
   let values ← arguments.mapM (fun arg => arg m.vars)
   let (_, .actor destination) ← read m.vars receiver | .error none
-  let actor ← requireValue m.world[destination]?
+  let actor ← requireValue (ops.load m.world destination)
   let layout ← requireValue c.layouts[destination]?
   let (_, tag, params) ← requireValue (layout.targets.find? (fun row => row.1 == name))
   let bound ← requireValue (bind params values)
@@ -662,7 +662,7 @@ private def enqueue (receiver : Variable) (name : String) (arguments : List Expr
     let encoded ← requireValue (encodeFields c.layouts bound)
     let entry : Message := ⟨tag, priority, c.actor, bound.map (fun field => field.2.2), encoded⟩
     let queue ← requireValue (insertMessage layout.payloadWidth entry actor.queue)
-    return { m with world := m.world.set destination { actor with queue := queue } }
+    return { m with world := ops.put m.world destination { actor with queue := queue } }
   else .error (some .queueOverflow)
 
 private def call (fuel : Nat) (receiver : Variable) (node : Json) : Option Single := do
@@ -1105,11 +1105,11 @@ private def layoutFor (actors : List InstanceProgram) : List MailboxLayout :=
   actors.map (fun a => a.actorClass.layout)
 
 private def saveActorFields (id : Nat) (machine : Machine) : Eval (List ActorState) :=
-  match machine.world[id]? with
+  match ops.load machine.world id with
   | none => .error none
   | some current =>
     let fields := machine.vars.filter (fun row => row.1.scope == "state-variable")
-    .ok (machine.world.set id { current with fields := fields })
+    .ok (ops.put machine.world id { current with fields := fields })
 
 -- Each actor starts from the world left by its predecessors. A failure
 -- terminates only its own initialization path.
@@ -1213,10 +1213,10 @@ private theorem sender_lookup (message : Message) (vars : Store) :
 private def dispatch (p : Program) (world : World) (id slot : Nat)
     (message : Message) : Eval (List (Eval World)) := do
   let actor ← requireValue p.actors[id]?
-  let state ← requireValue world[id]?
+  let state ← requireValue (ops.load world id)
   let handler ← requireValue (actor.actorClass.handlers.find? (fun row => row.target.2.1 == message.tag))
   let params ← requireValue (bind handler.target.2.2 message.args)
-  let remaining := world.set id { state with queue := state.queue.eraseIdx slot }
+  let remaining := ops.put world id { state with queue := ops.dequeue state.queue slot }
   let context : Context := ⟨id, actor.known, layoutFor p.actors, true⟩
   let results := handler.body context ⟨handlerStore message (params ++ state.fields ++ actorReferences context), remaining⟩
   return results.map (fun result => result >>= saveActorFields id)

@@ -175,3 +175,28 @@ been verified by this theorem. The implementations still share control,
 storage and message encoding logic. PrimitiveFlow exercises successful
 delivery, signed byte narrowing, short-circuit division, invalid indexing,
 an assertion violation and a quiescent state.
+
+## Array operations and native queue promotion
+
+Build JournalQueueMemory and run the paired capture in a fresh directory.
+
+```sh
+python3 tests/check_queue_memory.py /tmp/queue-memory
+lean /tmp/queue-memory/QueueMemory.lean
+lean /tmp/queue-memory/Replay.lean
+```
+
+The two preprocessed changeOrder definitions are checked against the
+descending loop and all five expanded swaps. The recognized loop is modeled
+by descending through the prefix and swapping on return. For every in-range
+index and every projection of the frame, column_exact identifies the new
+head and all remaining entries. The AST interpreter uses this operation
+for consumption and Lean Array indexing and updates for actor and element
+access. primitives_exact transfers these operations to the reference list
+model, including out-of-range behavior of the total Lean helpers. Actual
+native access requires the index guards to run before dereferencing.
+
+The checker assumes valid nonaliasing columns and live payload pointers.
+It does not verify C++ allocation, pointer lifetimes, the preprocessor,
+or extraction of the Java compiler's AST. Text recognition and the
+per-execution evidence do not imply acceptance of every native trace.

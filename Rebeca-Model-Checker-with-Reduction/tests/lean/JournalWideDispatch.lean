@@ -54,9 +54,10 @@ def runtime (f : Op → Op) : AriaJournalPrimitives.Ops :=
     { AriaJournalScalarGuards.native with
       binary := fun op => AriaJournalScalarGuards.native.binary (f op) } }
 
-def checked (header : String) : Option AriaJournalPrimitives.Ops := do
-  let f ← extract header
-  if valid f then some (runtime f) else none
+def checked (header : String) : Option AriaJournalPrimitives.Ops :=
+  match extract header with
+  | none => none
+  | some f => if valid f then some (runtime f) else none
 
 theorem extracted_exact (ok : checked header = some ops) :
     ops = AriaJournalPrimitives.reference := by
