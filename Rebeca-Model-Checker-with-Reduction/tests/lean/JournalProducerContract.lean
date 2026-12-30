@@ -20,9 +20,8 @@ def Contract (ast exhaustive online : String) (observe : Nat → Nat)
     reconstruct widths true ready (edgesOf states reference) (trace online) =
       some (journal,raw) ∧
     journal.rows = rows ∧
-    decode journal.names (trace online) = some raw ∧
     expectedActorBindings ast = some base.bindings ∧
-    checkFrames states ready base.emitted = true ∧
+    covers states base = true ∧
     raw.Perm (requiredAttempts (edgesOf states reference) (seenOf raw) rows) ∧
     AriaJournalFaultAwareAudit.checkProposal 0 states reference (edgesOf states reference)
       observe (AriaJournalTranscriptProducer.proposal states (edgesOf states reference)
@@ -48,6 +47,7 @@ theorem exact_contract :
       · simp at rest
       rename_i perm
       simp at perm
+      obtain ⟨perm,covered⟩ := perm
       simp only [pure_bind, binds] at rest
       obtain ⟨⟨journal,recorded⟩,o,result,a,last⟩ := rest
       try dsimp only at last
@@ -62,13 +62,13 @@ theorem exact_contract :
         rw [m] at built
         cases built
         exact ⟨guards.1.1,guards.1.2,guards.2,states,ready,ref,widths,base,edges,journal,
-          m,w,b,perm,o,rfl,decoded,bound,frames,List.perm_iff_count.mpr counts,policy⟩
+          m,w,b,perm,o,rfl,bound,covered,List.perm_iff_count.mpr counts,policy⟩
       · contradiction
     · contradiction
   · rintro ⟨syntaxOK,fc,oc,states,ready,ref,widths,base,edges,journal,m,w,b,perm,o,rfl,
-        decoded,bound,frames,attempts,policy⟩
-    have accepted := accept_replay decoded bound m frames attempts policy
-    simp [syntaxOK, fc, oc, verify, m, w, b, perm, o, accepted]
+        bound,covered,attempts,policy⟩
+    have accepted := accept_replay (reconstructed o).1 bound m (covered_frames b covered) attempts policy
+    simp [syntaxOK, fc, oc, verify, m, w, b, perm, covered, o, accepted]
 #print axioms exact_contract
 
 /-- If the producer establishes the contract, every captured full transition has
@@ -86,11 +86,11 @@ theorem captured_exact (h : Contract ast exhaustive online observe raw rows) :
           (.live 0) (.observed reason) ↔
         AriaCond.Path (AriaPorSafety.Erase (step raw)) (live 0) (fault reason)) := by
   obtain ⟨_,_,_,_,ss,rr,exp,built,errors,_⟩ := scoped_sound (exact_contract.mpr h)
-  obtain ⟨_,_,_,states,ready,ref,widths,base,edges,_,m,w,b,perm,_,_,_,_,frames,_⟩ := h
+  obtain ⟨_,_,_,states,ready,ref,widths,base,edges,_,m,w,b,perm,_,_,_,frames,_⟩ := h
   rw [(cpp_model_exact _ _).1, m] at built
   cases built
   exact ⟨ss,rr,exp,widths,base,edges,m,w,b,fun e => perm.count_eq e,
-    fun _ hs i => checked_occurrence_exact frames hs i,errors⟩
+    fun _ hs i => checked_occurrence_exact (covered_frames b frames) hs i,errors⟩
 
 #print axioms captured_exact
 end AriaProducerContract

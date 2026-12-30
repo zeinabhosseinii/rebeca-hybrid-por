@@ -173,8 +173,8 @@ def scan (online : Bool) (ready : Nat → List Frame) (full : List Edge)
     recordCommit ready full t s name ks targets
   | _ => some t
 
-def reconstruct (widths : Nat → Nat → List Nat) (online : Bool) (ready : Nat → List Frame) (full : List Edge)
-    (text : String) : Option (Trace × List Edge) := do
+private def readTrace (widths : Nat → Nat → List Nat) (online : Bool) (ready : Nat → List Frame) (full : List Edge)
+    (text : String) : Option Trace := do
   let lines := text.splitOn "\n"
   let mut actors : List (String × String) := []
   for (x,y) in lines.zip lines.tail do
@@ -183,14 +183,55 @@ def reconstruct (widths : Nat → Nat → List Nat) (online : Bool) (ready : Nat
       guard (s == u && k == j && ((actors.lookup name).getD a == a))
       actors := (name,a)::actors
     | _,_ => pure ()
-  let t ← lines.foldlM (scan online ready full) ({actors,widths} : Trace)
-  guard (t.ids.length == t.sources.length)
-  for (_,id) in t.ids do
-    guard (decide (((t.frames.reverse.filter fun p => p.1 == id).map Prod.snd) = ready id))
-  return (t, ← decode t.names text)
+  lines.foldlM (scan online ready full) ({actors,widths} : Trace)
 
 def Trace.emitted (t : Trace) (id : Nat) :=
   (t.frames.reverse.filter fun p => p.1 == id).map Prod.snd
+
+def reconstruct (widths : Nat → Nat → List Nat) (online : Bool) (ready : Nat → List Frame)
+    (full : List Edge) (text : String) : Option (Trace × List Edge) := do
+  let t ← readTrace widths online ready full text
+  guard (t.ids.length == t.sources.length)
+  guard (t.ids.all fun entry => decide (t.emitted entry.2 = ready entry.2))
+  return (t, ← decode t.names text)
+
+theorem reconstructed (ok : reconstruct widths online ready full text = some (t,edges)) :
+    decode t.names text = some edges ∧ t.ids.length = t.sources.length ∧
+    ∀ entry ∈ t.ids, t.emitted entry.2 = ready entry.2 := by
+  cases h : readTrace widths online ready full text with
+  | none => simp [reconstruct,h] at ok
+  | some r =>
+    cases d : decode r.names text with
+    | none => simp [reconstruct,h,d,guard] at ok
+    | some es =>
+      simp [reconstruct,h,d,guard] at ok
+      split at ok
+      · split at ok
+        · simp at ok
+          obtain ⟨rfl,rfl⟩ := ok
+          simp_all
+          assumption
+        · contradiction
+      · contradiction
+
+#print axioms reconstructed
+
+/-- Even a drained mailbox must have a native state ID. Equality of two
+    empty frame lists by itself cannot distinguish a missing state. -/
+def covers (states : List Nat) (base : Trace) : Bool :=
+  states.all (fun id => (base.ids.map Prod.snd).contains id)
+
+theorem covered_frames (ok : reconstruct widths online ready full text = some (base,edges))
+    (allIds : covers states base = true) :
+    checkFrames states ready base.emitted = true := by
+  apply List.all_eq_true.mpr
+  intro s hs
+  have member := List.all_eq_true.mp allIds s hs
+  simp only [List.contains_iff, List.mem_map] at member
+  obtain ⟨entry,listed,rfl⟩ := member
+  exact decide_eq_true ((reconstructed ok).2.2 entry listed).symm
+
+#print axioms covered_frames
 
 def seenOf (raw : List Edge) := (raw.flatMap fun e => [e.1,e.2.2]).eraseDups
 
@@ -200,7 +241,7 @@ def verify (ast exhaustive online : String) (fuel : Nat) (observe : Nat → Nat)
   let full := edgesOf states reference
   let widths ← branchWidths ast fuel
   let (base,allEdges) ← reconstruct widths false ready full exhaustive
-  if !decide (allEdges.Perm full) then return ← (none : Option (List Edge × List Row))
+  if !(decide (allEdges.Perm full) && covers states base) then return ← (none : Option (List Edge × List Row))
   let (t,raw) ← reconstruct widths true ready full online
   let accepted ← auditLog t.names online ast base.bindings fuel states base.emitted full
     observe (seenOf raw) t.rows

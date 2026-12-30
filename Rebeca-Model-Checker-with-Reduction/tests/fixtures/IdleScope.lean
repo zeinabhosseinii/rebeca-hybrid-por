@@ -23,4 +23,13 @@ def onlyDeadlock := initial_deadlock_exact (show verifyScoped ast full online (f
   exact (Option.some_get accepted).symm)
 example : (verifyScoped ast (full.replace "FTTS_AUDIT QUIESCENT 1_0" "") online (fun _ => 0)).isSome = false := by native_decide
 example : (verifyScoped ast full (online.replace "FTTS_AUDIT COMPLETE" "") (fun _ => 0)).isSome = false := by native_decide
+-- Empty ready queues alone cannot certify that the native state was listed.
+def absent : AriaNativeReplay.Trace := { widths := fun _ _ => [] }
+example : AriaJournalReadyFrames.checkFrames [0] (fun _ => []) absent.emitted = true := by
+  native_decide
+example : AriaNativeReplay.covers [0] absent = false := by native_decide
+example : AriaNativeReplay.covers [0,1] { absent with ids := [("1_0",0),("2_0",0)] } =
+    false := by native_decide
+example : AriaNativeReplay.covers [0,1] { absent with ids := [("2_0",1),("1_0",0)] } =
+    true := by native_decide
 end IdleScope
