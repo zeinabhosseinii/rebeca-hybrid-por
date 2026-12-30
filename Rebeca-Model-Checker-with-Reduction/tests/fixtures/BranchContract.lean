@@ -1,4 +1,4 @@
-import JournalPathCoverage
+import JournalWorklistReplay
 
 namespace BranchContract
 open AriaScopes AriaProducerContract AriaFaultAuditCertificate
@@ -12,6 +12,12 @@ theorem produced : Contract ast full online (fun _ => 0) result.1 result.2 :=
   exact_contract.mp (Option.some_get accepted).symm
 def guarantee := captured_exact produced
 def coveredPaths := AriaPathCoverage.scoped_paths (exact_contract.mpr produced)
+def visits := AriaWorklist.checkOrder ast full
+theorem orderOK : visits.isSome = true := by native_decide
+def worklist := AriaWorklist.checked_run (exact_contract.mpr produced) (show
+    AriaWorklist.checkOrder ast full = some (visits.get orderOK) from (Option.some_get orderOK).symm)
+#eval visits
+
 example : result.1.length = 7 := by native_decide
 example : (result.1.any fun e => e.2.2 == fault .assertion) = true := by native_decide
 
