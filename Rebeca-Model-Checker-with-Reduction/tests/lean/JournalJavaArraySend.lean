@@ -849,6 +849,7 @@ private structure InstanceProgram where
   known : List (String × Nat)
   priority : Int
   arguments : List Json
+  actualTypes : Option (List Kind)
 
 private structure Program where
   actors : List InstanceProgram
@@ -955,6 +956,7 @@ private structure InstanceRow where
   bindings : List String
   priority : Int
   arguments : List Json
+  actualTypes : Option (List Kind)
 
 private def bindingTerm (node : Json) : Option String := do
   let [.str "term", .str target, _, _, indices, suffix] ← items node | none
@@ -969,8 +971,22 @@ private def instanceRow (row : Json) (readArguments : Bool := true) : Option Ins
   let refs ← terms.mapM bindingTerm
   let args ← if !readArguments || arguments == 0 then some [] else
     field row "argumentTerms" >>= items
-  if readArguments && args.length != arguments then none else
-    return ⟨name, className, refs, rank, args⟩
+  guard (!readArguments || args.length == arguments)
+  let mut actualTypes := none
+  if readArguments then
+    if let some raw := field row "argumentTypes" then
+      let types ← items raw
+      guard (types.length == args.length)
+      for (t, arg) in types.zip args do
+        match ← items arg with
+        | [.str "literal", declared, _] | [.str "cast", declared, _] =>
+          guard (t == declared)
+        | _ => pure ()
+      let kinds ← types.mapM fun t => do
+        let .scalar k ← shape t | none
+        return k
+      actualTypes := some kinds
+  return ⟨name, className, refs, rank, args, actualTypes⟩
 
 private def bindKnown (rows : List (InstanceRow × Nat)) :
     List (String × String) → List String → Option (List (String × Nat))
@@ -1043,7 +1059,7 @@ private def instantiate (classes : List ClassProgram) (rows : List (InstanceRow 
     (row : InstanceRow) : Option InstanceProgram :=
   match classes.find? (fun entry => entry.name == row.className) with
   | none => none
-  | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known, row.priority, row.arguments⟩)
+  | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known, row.priority, row.arguments, row.actualTypes⟩)
 
 private def nativeBindingTable (directory : List (InstanceRow × Nat))
     (rows : List InstanceRow) (start : Nat := 0) : Option (List (List Nat)) :=
@@ -1110,6 +1126,27 @@ private def saveActorFields (id : Nat) (machine : Machine) : Eval (List ActorSta
     let fields := machine.vars.filter (fun row => row.1.scope == "state-variable")
     .ok (ops.put machine.world id { current with fields := fields })
 
+-- Constructor overload eligibility uses the original expression type,
+-- before the evaluator erases byte and short to Value.word.
+private def acceptsKind : Kind → Shape → Bool
+  | .byte, .scalar .short | .byte, .scalar .word | .short, .scalar .word => true
+  | k, ty => shapeEqual (.scalar k) ty
+
+private def acceptsArgs : List Kind → List Parameter → Bool
+  | [], [] => true
+  | k::ks, (_,ty)::ps => acceptsKind k ty && acceptsArgs ks ps
+  | _, _ => false
+
+private theorem acceptsArgs_exact (ks : List Kind) (ps : List Parameter) :
+    acceptsArgs ks ps = true ↔
+      ks.length = ps.length ∧ ∀ pair ∈ ks.zip ps, acceptsKind pair.1 pair.2.2 = true := by
+  induction ks generalizing ps with
+  | nil => cases ps <;> simp [acceptsArgs]
+  | cons k ks ih =>
+    cases ps with
+    | nil => simp [acceptsArgs]
+    | cons p ps => cases p; simp [acceptsArgs, ih, and_left_comm]
+
 -- Each actor starts from the world left by its predecessors. A failure
 -- terminates only its own initialization path.
 -- Do not infer overload precedence from declaration order. The value
@@ -1150,7 +1187,10 @@ private def initializeActor (fuel : Nat) (layouts : List MailboxLayout)
   let params : Eval (Store × (List Parameter × Command)) := do
     let arguments ← requireValue (actor.arguments.mapM (expr fuel))
     let values ← arguments.mapM (fun arg => arg [])
-    requireValue (selectUnique (fun ctor => bind ctor.1 values) actor.actorClass.constructors)
+    let constructors := match actor.actualTypes with
+      | none => actor.actorClass.constructors
+      | some ks => actor.actorClass.constructors.filter (fun ctor => acceptsArgs ks ctor.1)
+    requireValue (selectUnique (fun ctor => bind ctor.1 values) constructors)
   branchBind prepared fun m =>
     match params with
     | .error e => [.error e]

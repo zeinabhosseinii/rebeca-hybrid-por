@@ -1,0 +1,7 @@
+reactiveclass Counter(2) {
+    statevars { int value; }
+    Counter(short start) { value = 0; self.check(); }
+    Counter(int start) { value = start; self.check(); }
+    msgsrv check() { assertion(value == 70000); }
+}
+main { Counter first():(70000); }

@@ -445,6 +445,12 @@ public final class HandlerAstAudit {
             row.addProperty("bindings", instance.getBindings().size());
             row.addProperty("arguments", instance.getArguments().size());
             row.add("argumentTerms", syntaxList(instance.getArguments()));
+            var argumentTypes = new JsonArray();
+            for (var actual : instance.getArguments()) {
+                require(actual.getType() != null, "missing constructor argument type");
+                argumentTypes.add(projectType(actual.getType()));
+            }
+            row.add("argumentTypes", argumentTypes);
             instances.add(row);
         }
         var result = new JsonObject();
