@@ -1,0 +1,13 @@
+reactiveclass Counter(2) {
+    statevars { int n; }
+    Counter() { n = 0; self.tick(); }
+    msgsrv tick() {
+        if (n < 16777216) {
+            n = n + 1;
+            self.tick();
+        } else {
+            assertion(false);
+        }
+    }
+}
+main { Counter counter():(); }

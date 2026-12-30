@@ -164,6 +164,9 @@ void TimedModelChecker::doModelChecking(string userSelectedPropertyName, string 
             #endif
 	    	
     #ifdef ARIA_JOURNAL_FRAGMENT
+    } catch (HeapOverflowException &e) {
+        exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
+            HEAP_OVERFLOW, e.getMessage(), null);
     } catch (JournalBoundaryException &e) {
         exportModelCheckingResult(userSelectedPropertyName, userSelectedPropertyType,
             JOURNAL_BOUNDARY_MISMATCH, e.getMessage(), null);

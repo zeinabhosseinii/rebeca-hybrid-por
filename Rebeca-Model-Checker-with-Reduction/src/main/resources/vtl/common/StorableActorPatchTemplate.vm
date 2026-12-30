@@ -130,7 +130,7 @@
 		// Check next slot (linear probing) for collision handling
 		stateNum = (stateNum < (1 << hashmapSize)-1)? stateNum+1 : 0; // may wrap arond
 		if (stateNum == h) {
-	        throw Exception("Hash table of reactive class is full.");
+	        throw HeapOverflowException("Local state table full. Search incomplete. Increase the hash table size or reduce the model.");
 		}
 		goto next;	// collision
 	}
