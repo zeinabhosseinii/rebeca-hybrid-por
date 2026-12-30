@@ -200,3 +200,20 @@ The checker assumes valid nonaliasing columns and live payload pointers.
 It does not verify C++ allocation, pointer lifetimes, the preprocessor,
 or extraction of the Java compiler's AST. Text recognition and the
 per-execution evidence do not imply acceptance of every native trace.
+
+## Payload allocation lifetime
+
+Build JournalPayloadLifetime before running QueueMemory.lean. A pointer
+is represented by an allocation identity and a byte offset within one
+actor's payload buffers. The allocation loop models successful, fresh
+allocations. During permits adjacent swaps and queue promotions. Each
+prefix preserves a permutation of the original allocation IDs. Every
+in-bounds live byte has an address, and equal addresses imply equal
+slot and byte indices. Zero-width and released storage cannot be read
+through the modeled accessor.
+
+The theorem does not establish that the native program only performs
+these operations. Liveness is an explicit input, not a proof of native
+allocation success or destruction. AbstractActor's empty destructor is
+not evidence of memory reclamation. The result covers neither allocator
+reuse across epochs nor Java AST extraction.

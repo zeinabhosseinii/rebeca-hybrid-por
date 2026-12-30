@@ -1,4 +1,4 @@
-import JournalQueueMemory
+import JournalPayloadLifetime
 open AriaQueueMemory
 namespace QueueMemoryTest
 def full := include_str "full.queue.cpp"
@@ -13,4 +13,16 @@ theorem nativeColumns {α β : Type} (xs : List α) (column : α → β) (h : i 
       some (column xs[i] :: (xs.eraseIdx i).map column) := by
   simpa only [AriaJournalPrimitives.primitives_exact, AriaJournalPrimitives.reference] using
     column_exact xs column onlineOK h
+end QueueMemoryTest
+
+namespace QueueMemoryTest
+open AriaPayloadLifetime
+theorem liveAfterPromotion (h : i < n) (bound : off < width) :
+    ∃ id < n, address true width (AriaJournalPrimitives.promote (allocate n) i) 0 off =
+      some (id,off) := by
+  have fits : i < (allocate n).length := by simpa [allocation_exact]
+  have step : execute online (allocate n) i =
+      some (AriaJournalPrimitives.promote (allocate n) i) := by
+    simp [execute, onlineOK, fits]
+  exact (selected_live (starts_owned n) onlineOK fits step).2 0 off (by omega) bound
 end QueueMemoryTest
