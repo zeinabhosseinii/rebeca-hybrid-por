@@ -731,7 +731,7 @@ void TimedModelChecker::auditExpansion(TIME_TYPE clock, int highestPriority) {
             const char* digits = "0123456789abcdef";
             if (rebec->maxParamLength == 0) cerr << '-';
             for (int b = 0; b < rebec->maxParamLength; ++b) {
-                unsigned char value = rebec->paramQueue[slot][b];
+                unsigned char value = rebec->auditPayloadByte(slot, b);
                 cerr << digits[value >> 4] << digits[value & 15];
             }
             cerr << endl;
@@ -891,7 +891,7 @@ void TimedModelChecker::doTimedModelChecking(string userSelectedPropertyName, st
                     const char* digits = "0123456789abcdef";
                     if (actor->maxParamLength == 0) cerr << '-';
                     for (int b = 0; b < actor->maxParamLength; ++b) {
-                        unsigned char value = actor->paramQueue[slot][b];
+                        unsigned char value = actor->auditPayloadByte(slot, b);
                         cerr << digits[value >> 4] << digits[value & 15];
                     }
                     cerr << endl;
@@ -1293,7 +1293,7 @@ long TimedModelChecker::executeRebec(int rebecId) {
     string payload;
     const char* digits = "0123456789abcdef";
     for (int b = 0; b < rebecs[rebecId]->maxParamLength; ++b) {
-        unsigned char value = rebecs[rebecId]->paramQueue[0][b];
+        unsigned char value = rebecs[rebecId]->auditPayloadByte(0, b);
         payload += digits[value >> 4];
         payload += digits[value & 15];
     }

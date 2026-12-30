@@ -850,6 +850,7 @@ private structure InstanceProgram where
   priority : Int
   arguments : List Json
   actualTypes : Option (List Kind)
+  mainVars : Store
 
 private structure Program where
   actors : List InstanceProgram
@@ -906,11 +907,7 @@ private def width (row : HandlerRow) : Nat :=
 
 private def constructorBody (fuel : Nat) (row : Json) : Option (List Parameter × Command) := do
   let arity : Nat ← attr row "arity"
-  let parameters ← if arity == 0 then some [] else do
-    (← items (← field row "parameters")).mapM fun parameter => do
-      let [.str "parameter", .str name, typeNode] ← items parameter | none
-      let .scalar ty ← shape typeNode | none
-      return (name, .scalar ty)
+  let parameters ← if arity == 0 then some [] else handlerParameters row
   if parameters.length != arity then none else
     return (parameters, ← stmt "local-variable" fuel (← field row "body"))
 
@@ -983,8 +980,9 @@ private def instanceRow (row : Json) (readArguments : Bool := true) : Option Ins
           guard (t == declared)
         | _ => pure ()
       let kinds ← types.mapM fun t => do
-        let .scalar k ← shape t | none
-        return k
+        if let some (.scalar k) := shape t then return k
+        let [.str "type", .str name] ← items t | none
+        return Kind.ref name
       actualTypes := some kinds
   return ⟨name, className, refs, rank, args, actualTypes⟩
 
@@ -1055,11 +1053,39 @@ private theorem native_known_ids_exact (rows : List (InstanceRow × Nat))
           unfold nativeKnownIds at suffix ⊢
           simp [List.mapM_cons, head, suffix]
 
+private def mainStore (rows : List (InstanceRow × Nat)) : Store :=
+  rows.map fun (r,id) => (⟨"local-variable",r.name⟩,.scalar (.ref r.className),.actor id)
+
+private theorem main_read_of_typed {rows : List (InstanceRow × Nat)}
+    {target expected : String} {entry : InstanceRow × Nat}
+    (unique : ∀ a ∈ rows, ∀ b ∈ rows, a.1.name = b.1.name → a = b)
+    (typed : rows.find? (fun row => row.1.name == target && row.1.className == expected) =
+      some entry) :
+    read (mainStore rows) ⟨"local-variable", target⟩ =
+      .ok (.scalar (.ref expected), .actor entry.2) := by
+  have found := native_find_of_typed unique typed
+  have test := List.find?_some typed
+  simp only [Bool.and_eq_true, beq_iff_eq] at test
+  unfold read mainStore
+  rw [List.find?_map]
+  have pred : ((fun row : Variable × Shape × Value =>
+        row.1 == (⟨"local-variable",target⟩ : Variable)) ∘
+      (fun r : InstanceRow × Nat =>
+        ((⟨"local-variable",r.1.name⟩ : Variable), Shape.scalar (.ref r.1.className), Value.actor r.2))) =
+      (fun row => row.1.name == target) := by
+    funext row
+    change (true && (row.1.name == target)) = _
+    simp
+  rw [pred, found]
+  simp [requireValue, test.2]
+
+#print axioms main_read_of_typed
+
 private def instantiate (classes : List ClassProgram) (rows : List (InstanceRow × Nat))
     (row : InstanceRow) : Option InstanceProgram :=
   match classes.find? (fun entry => entry.name == row.className) with
   | none => none
-  | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known, row.priority, row.arguments, row.actualTypes⟩)
+  | some cls => (bindKnown rows cls.references row.bindings).map (fun known => ⟨cls, known, row.priority, row.arguments, row.actualTypes, mainStore rows⟩)
 
 private def nativeBindingTable (directory : List (InstanceRow × Nat))
     (rows : List InstanceRow) (start : Nat := 0) : Option (List (List Nat)) :=
@@ -1186,11 +1212,14 @@ private def initializeActor (fuel : Nat) (layouts : List MailboxLayout)
   let prepared := sequenceCommands actor.actorClass.setup c ⟨actorReferences c, world⟩
   let params : Eval (Store × (List Parameter × Command)) := do
     let arguments ← requireValue (actor.arguments.mapM (expr fuel))
-    let values ← arguments.mapM (fun arg => arg [])
+    let values ← arguments.mapM (fun arg => arg actor.mainVars)
     let constructors := match actor.actualTypes with
       | none => actor.actorClass.constructors
       | some ks => actor.actorClass.constructors.filter (fun ctor => acceptsArgs ks ctor.1)
-    requireValue (selectUnique (fun ctor => bind ctor.1 values) constructors)
+    let selected ← requireValue (selectUnique (fun ctor => bind ctor.1 values) constructors)
+    for (_, ty, v) in selected.1 do
+      let _ ← checkedStore c ty v
+    return selected
   branchBind prepared fun m =>
     match params with
     | .error e => [.error e]
@@ -1220,6 +1249,10 @@ private def program (text : String) : Option Program := do
   let classes ← (← items (← field ast "classes")).mapM (classProgram text.length)
   let names := classes.map ClassProgram.name
   for cls in classes do
+    for (parameters, _) in cls.constructors do
+      for (_, ty) in parameters do
+        if let .scalar (.ref name) := ty then
+          if !names.contains name then none
     for handler in cls.handlers do
       for (_, ty) in handler.target.2.2 do
         if let .scalar (.ref name) := ty then

@@ -78,6 +78,7 @@ public:
         ;
     #end
 
+    unsigned char auditPayloadByte(int slot, size_t index) const override;
     int compareMessagePayload(MessageId tag, const byte* left, const byte* right) const override;
 
 	#applyPatch($patches 'AdditionalSignatures' '')

@@ -1,0 +1,9 @@
+reactiveclass Sink(2) {
+    Sink() {}
+    msgsrv check() { assertion(true); }
+}
+reactiveclass Probe(2) {
+    Probe(Sink target) { self.go(target); }
+    msgsrv go(Sink s) { s.check(); }
+}
+main { Sink sink():(); Probe probe():(sink); }

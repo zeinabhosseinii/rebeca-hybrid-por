@@ -1,0 +1,6 @@
+reactiveclass Test(2) {
+    Test() { self.check(); }
+    Test(int[2] values) { self.check(); }
+    msgsrv check() { assertion(true); }
+}
+main { Test t():(); }

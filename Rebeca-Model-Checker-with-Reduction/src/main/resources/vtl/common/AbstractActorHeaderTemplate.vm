@@ -71,6 +71,7 @@ public:
     int *messagePriorities;
     int messageTableSize;
 
+    virtual unsigned char auditPayloadByte(int slot, size_t index) const { return paramQueue[slot][index]; }
     virtual int compareMessagePayload(MessageId tag, const byte* left, const byte* right) const;
 
     static int compareActorReferences(const AbstractActor* left, const AbstractActor* right);

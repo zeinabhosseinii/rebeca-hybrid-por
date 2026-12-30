@@ -60,11 +60,13 @@ def read_actor_bindings(output):
     return rows
 
 
-def audit(jar, source, output, *, actor_bindings=False):
+def audit(jar, source, output, *, actor_bindings=False, raw_pointer_test=False):
     result = generate(jar, source, output, "--aria-fault-audit")
     if result.returncode or not (output / "TimedModelChecker.cpp").is_file():
         raise ValueError(result.stdout)
     flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"]
+    if raw_pointer_test:
+        flags.append("-DARIA_RAW_POINTER_TEST")
     if actor_bindings:
         flags.append("-DARIA_BINDING_AUDIT")
     report = compile_run(output, flags)
@@ -627,7 +629,7 @@ def export_scalar_batch(jar, output):
                                ("JournalLocalAlias", "alias-audit")]:
         refs = ROOT / f"tests/fixtures/{fixture}.rebeca"
         ref_dir = output / directory
-        ref_rows, ref_frames = audit(jar, refs, ref_dir, actor_bindings=True)
+        ref_rows, ref_frames = audit(jar, refs, ref_dir, actor_bindings=True, raw_pointer_test=True)
         export(refs, f"{fixture}.json", "--journal-syntax")
         addresses = re.findall(r"^FTTS_TYPED_ADDRESS (\d+) (0x[0-9a-fA-F]+)$",
                                (ref_dir / "errors.log").read_text(), re.M)

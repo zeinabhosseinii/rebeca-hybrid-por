@@ -454,6 +454,56 @@ long ${reactiveClassName}Actor::methodSelectorAndExecutor() {
 	#end
 #end
 
+// Trace actor references in Lean actorSlot format without modifying the queue.
+unsigned char ${reactiveClassName}Actor::auditPayloadByte(int slot, size_t index) const {
+#[[#ifdef ARIA_RAW_POINTER_TEST]]#
+    return paramQueue[slot][index];
+#[[#endif]]#
+    switch (messageQueue[slot]) {
+#foreach ($method in $reactiveClassDeclaration.getMsgsrvs())
+    #set($hasReference = false)
+    #foreach($param in $method.getFormalParameters())
+        #if($TypesAnalysisUtilities.getInstance().isActorReference($param.getType()))
+            #set($hasReference = true)
+        #end
+    #end
+    #if($hasReference)
+        case $fileGeneratorProperties.getMessageSymbol($method.getName()): {
+            size_t offset = 0;
+
+        #foreach($param in $method.getFormalParameters())
+            #set($paramType = $param.getType())
+            #set($baseType = $TypesAnalysisUtilities.getInstance().getBaseType($paramType))
+            #if($TypesAnalysisUtilities.getInstance().isActorReference($paramType))
+                const size_t end$foreach.count = offset + $TypesAnalysisUtilities.getInstance().getTypeSizeLabel($paramType);
+                for (; offset < end$foreach.count; offset += REACTIVE_CLASS_SIZE) {
+                    if (index < offset || index >= offset + REACTIVE_CLASS_SIZE) continue;
+                    $TypesAnalysisUtilities.getInstance().getCPPTypeName($baseType) ref;
+                    if (sizeof(ref) != REACTIVE_CLASS_SIZE) throw "actor slot width";
+                    memcpy(&ref, paramQueue[slot] + offset, sizeof(ref));
+                    if (!ref) return 0;
+                    const size_t pos = index - offset;
+                    if (pos == 0) return 1;
+                    if (pos > 4) return 0;
+                    return (static_cast<unsigned long long>(ref->myID) >> (8 * (4 - pos))) & 255;
+                }
+            #elseif($baseType != $typeSystem.BOOLEAN_TYPE)
+                offset += $TypesAnalysisUtilities.getInstance().getTypeSizeLabel($paramType);
+            #end
+        #end
+            return paramQueue[slot][index];
+        }
+    #end
+#end
+        default:
+        #if($parentName)
+            return ${parentName}::auditPayloadByte(slot, index);
+        #else
+            return AbstractActor::auditPayloadByte(slot, index);
+        #end
+    }
+}
+
 // Compare payloads as if each reference were encoded by its logical actor ID.
 int ${reactiveClassName}Actor::compareMessagePayload(MessageId tag, const byte* left, const byte* right) const {
     switch (tag) {
