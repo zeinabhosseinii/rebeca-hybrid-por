@@ -1,0 +1,11 @@
+reactiveclass Peer(3) {
+    Peer() {}
+    msgsrv ping() { assertion(false); }
+}
+reactiveclass Router(3) {
+    knownrebecs { Peer peer; }
+    statevars { Peer saved; }
+    Router() { saved = peer; self.go(); }
+    msgsrv go() { saved.ping(); }
+}
+main { Peer target():(); Router router(target):(); }

@@ -14,6 +14,7 @@ private inductive Atom where
   | flag (b : Bool)
 
 private inductive Value where
+  | nullActor
   | actor (id : Nat)
   | word (n : Int32)
   | flag (b : Bool)
@@ -26,7 +27,7 @@ private def Atom.value : Atom → Value
 private def Value.atom : Value → Option Atom
   | .word n => some (.word n)
   | .flag b => some (.flag b)
-  | .array _ | .actor _ => none
+  | .array _ | .actor _ | .nullActor => none
 
 private inductive Kind where
   | word | short | byte | flag | ref (cls : String)
@@ -41,6 +42,7 @@ private def atomEqual : Atom → Atom → Bool
   | _, _ => false
 
 private def valueEqual : Value → Value → Bool
+  | .nullActor, .nullActor => true
   | .actor a, .actor b => a == b
   | .word a, .word b => a == b
   | .flag a, .flag b => a == b
@@ -69,6 +71,7 @@ variable [ops : AriaJournalPrimitives.Ops]
 omit ops
 
 private def Kind.store : Kind → Value → Option Value
+  | .ref _, .nullActor => some .nullActor
   | .ref _, .actor id => some (.actor id)
   | .flag, .flag b => some (.flag b)
   | .word, .word n => some (.word n)
@@ -77,6 +80,7 @@ private def Kind.store : Kind → Value → Option Value
   | _, _ => none
 
 private def Shape.default : Shape → Value
+  | .scalar (.ref _) => .nullActor
   | .scalar kind => kind.default.value
   | .array kind length => .array (List.replicate length kind.default)
 
@@ -218,6 +222,8 @@ theorem allocated_actor_comparisons {table : List Nat} (fresh : FreshActorTable 
 
 private def equalValue (left right : Value) : Eval Bool :=
   match left, right with
+  | .nullActor, .nullActor => .ok true
+  | .nullActor, .actor _ | .actor _, .nullActor => .ok false
   | .actor a, .actor b => .ok (a == b)
   | .word a, .word b => .ok (a == b)
   | .flag a, .flag b => .ok (a == b)
@@ -411,12 +417,12 @@ def sameActorOperand (target : String) (operand : Json) : Bool := Id.run do
 private def identityCast (actor : Bool) (x : Eval Value) : Eval Value := do
   let value ← x
   match actor, value with
-  | true, .actor _ | false, .flag _ => return value
+  | true, .actor _ | true, .nullActor | false, .flag _ => return value
   | _, _ => .error none
 
 private theorem identityCast_exact (actor : Bool) (x : Eval Value)
     (typed : ∀ v, x = .ok v → match actor, v with
-      | true, .actor _ | false, .flag _ => True
+      | true, .actor _ | true, .nullActor | false, .flag _ => True
       | _, _ => False) : identityCast actor x = x := by
   cases x with
   | error => rfl
@@ -557,6 +563,9 @@ private def encodeFields (layouts : List MailboxLayout) (fields : Store) : Optio
   let mut bits := []
   for (_, ty, value) in fields do
     if let .scalar (.ref cls) := ty then
+      if let .nullActor := value then
+        raw := raw ++ List.replicate 8 0
+        continue
       let .actor id := value | none
       let target ← layouts[id]?
       if target.className != cls || id ≥ 4294967296 then none
@@ -609,6 +618,7 @@ private def write (key : Variable) (value : Value) (machine : Machine) : Machine
 
 private def checkedStore (c : Context) (ty : Shape) (v : Value) : Eval Value := do
   if let .scalar (.ref cls) := ty then
+    if let .nullActor := v then return .nullActor
     let .actor id := v | .error none
     let layout ← requireValue c.layouts[id]?
     if layout.className != cls then .error none
@@ -651,8 +661,11 @@ private def bind : List Parameter → List Value → Option Store
   | _, _ => none
 
 private def enqueue (receiver : Variable) (name : String) (arguments : List Expr) : Single := fun c m => do
+  -- The generated lambda checks the receiver before evaluating argument zero.
+  let (_, targetValue) ← read m.vars receiver
+  if let .nullActor := targetValue then .error (some .assertion)
+  let .actor destination := targetValue | .error none
   let values ← arguments.mapM (fun arg => arg m.vars)
-  let (_, .actor destination) ← read m.vars receiver | .error none
   let actor ← requireValue (ops.load m.world destination)
   let layout ← requireValue c.layouts[destination]?
   let (_, tag, params) ← requireValue (layout.targets.find? (fun row => row.1 == name))
@@ -664,6 +677,25 @@ private def enqueue (receiver : Variable) (name : String) (arguments : List Expr
     let queue ← requireValue (insertMessage layout.payloadWidth entry actor.queue)
     return { m with world := ops.put m.world destination { actor with queue := queue } }
   else .error (some .queueOverflow)
+
+include ops in
+private theorem null_receiver_first (receiver : Variable) (name : String)
+    (arguments : List Expr) (c : Context) (m : Machine) (ty : Shape)
+    (null : read m.vars receiver = .ok (ty, .nullActor)) :
+    enqueue receiver name arguments c m = .error (some .assertion) := by
+  unfold enqueue
+  rw [null]
+  rfl
+
+private theorem null_distinct (id : Nat) :
+    valueEqual .nullActor (.actor id) = false ∧
+    equalValue .nullActor (.actor id) = .ok false ∧
+    List.replicate 8 0 ≠ actorSlot id := by
+  refine ⟨rfl,rfl,?_⟩
+  simp [actorSlot, List.replicate_succ]
+
+#print axioms null_receiver_first
+#print axioms null_distinct
 
 private def call (fuel : Nat) (receiver : Variable) (node : Json) : Option Single := do
   let [.str "term", .str name, .str scope, _, indices, suffix] ← items node | none
@@ -801,7 +833,7 @@ private def stmt (scope : String) : Nat → Json → Option Command
       let ty ← match shape typeNode with
         | some ty => some ty
         | none => do
-          if scope != "local-variable" then none
+          if scope != "local-variable" && scope != "state-variable" then none
           let [.str "type", .str cls] ← items typeNode | none
           some (Shape.scalar (.ref cls))
       let code ← rows.toList.mapM fun row => do
@@ -824,7 +856,7 @@ private def stmt (scope : String) : Nat → Json → Option Command
       let [.str "term", .str name, .str receiverScope, _, index, suffix] ← items receiver | none
       if items index == some [] && items suffix == some [.str "absent"] &&
           ((name == "self" && receiverScope == "reserved-word") ||
-           ["known-rebec", "method-param-variable", "local-variable"].contains receiverScope) then
+           ["known-rebec", "method-param-variable", "local-variable", "state-variable"].contains receiverScope) then
         return single (← call fuel ⟨receiverScope, name⟩ message)
       else none
     | _ => return single (← call fuel ⟨"reserved-word", "self"⟩ node)

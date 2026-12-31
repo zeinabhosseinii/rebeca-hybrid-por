@@ -13,19 +13,33 @@ from run_cycle_barriers import ROOT
 
 def main(project, models):
     tests = ROOT / "tests"
-    for module in ("JournalAutomaticFrames", "JournalFrameIndependence"):
+    for module in ("JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend"):
         mirror = (project / "AriaProofs" / f"{module}.lean").read_text()
         if mirror.replace("import AriaProofs.", "import ") != (tests / "lean" / f"{module}.lean").read_text():
             raise ValueError(f"Stale Lean mirror for {module}")
     subprocess.run(["lake", "build", "AriaProofs.JournalAutomaticFrames"], cwd=project, check=True)
     choice = tests / "fixtures/JournalChoiceCommit.rebeca"
-    for model in models or [tests / "fixtures/JournalPair.rebeca", choice]:
+    stored = tests / "fixtures/JournalStoredActor.rebeca"
+    null = tests / "fixtures/JournalNullReceiver.rebeca"
+    pair = tests / "fixtures/JournalStoredActorPair.rebeca"
+    for model in models or [tests / "fixtures/JournalPair.rebeca", choice, stored, null, pair]:
         print(model, flush=True)
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "run"
             capture(model, out)
             subprocess.run([sys.executable, tests / "check_payload_probe.py", out], check=True)
+            if model.samefile(stored) or model.samefile(null):
+                for mode in ("full", "online"):
+                    attempts = [line.split()[7:] for line in (out / (mode + ".scoped")).read_text().splitlines()
+                                if line.startswith("FTTS_AUDIT ATTEMPT ")]
+                    expected = [["fault", "assertion"]]
+                    if model.samefile(stored):
+                        expected.insert(0, ["advance", "2_0"])
+                    if attempts != expected:
+                        raise ValueError(f"{mode}: wrong receiver or fault order: {attempts}")
             fixtures = ["AutomaticFrames", "GeneratedAudit"]
+            if any(model.samefile(f) for f in (stored, null, pair)):
+                fixtures.append("StoredReceiverFault")
             if model.samefile(choice):
                 fixtures.append("AutomaticFramesNegative")
             for name in fixtures:
