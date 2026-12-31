@@ -36,13 +36,18 @@ def extract(directory):
     text = subprocess.check_output(
         ["javap", "-p", "-c", "-classpath", str(directory), "HandlerAstAudit"], text=True)
     check_projection(text)
-    marker = "private static com.google.gson.JsonArray syntaxList("
+    for name in ("syntaxList", "node"):
+        save_method(text, directory, name)
+
+
+def save_method(text, directory, name):
+    marker = f"private static com.google.gson.JsonArray {name}("
     if text.count(marker) != 1:
-        raise ValueError("ambiguous syntaxList")
+        raise ValueError(f"ambiguous {name}")
     body = text.split(marker)[1].split("\n\n", 1)[0].split("Code:\n", 1)[1]
     # Keep resolved descriptors, offsets, targets and argument counts.
     lines = [" ".join(re.sub(r"#\d+", "#", line).split()) for line in body.splitlines()]
-    (directory / "syntaxList.jvm").write_text("\n".join(lines) + "\n")
+    (directory / f"{name}.jvm").write_text("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

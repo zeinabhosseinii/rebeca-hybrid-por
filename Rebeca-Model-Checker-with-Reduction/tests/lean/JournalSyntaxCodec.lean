@@ -39,26 +39,38 @@ def fields : Layer → List Json
       | none => .arr #[.str "absent"]
       | some xs => .arr #[.str "args",.arr xs.toArray]]
 
-def parse : List Json → Option Layer
-  | [.str "absent"] => some .absent
-  | [.str "block",.arr xs] => some (.block xs.toList)
-  | [.str "if",c,t,e] => some (.branch c t e)
-  | [.str "while",c,b] => some (.loop c b)
-  | [.str "declare",ty,.arr ds] => some (.declare ty ds.toList)
-  | [.str "local",.str n,i] => some (.localVar n i)
-  | [.str "binary",.str op,l,r] => some (.binary op l r)
-  | [.str "unary",.str op,x] => some (.unary op x)
-  | [.str "postfix",.str op,x] => some (.postfix op x)
-  | [.str "cast",ty,x] => some (.cast ty x)
-  | [.str "choice",.arr xs] => some (.choice xs.toList)
-  | [.str "member",l,r] => some (.member l r)
-  | [.str "literal",ty,.str x] => some (.literal ty x)
+def parseExact : (xs : List Json) → Option {x : Layer // fields x = xs}
+  | [.str "absent"] => some ⟨.absent, by simp [fields]⟩
+  | [.str "block",.arr xs] => some ⟨(.block xs.toList), by simp [fields]⟩
+  | [.str "if",c,t,e] => some ⟨(.branch c t e), by simp [fields]⟩
+  | [.str "while",c,b] => some ⟨(.loop c b), by simp [fields]⟩
+  | [.str "declare",ty,.arr ds] => some ⟨(.declare ty ds.toList), by simp [fields]⟩
+  | [.str "local",.str n,i] => some ⟨(.localVar n i), by simp [fields]⟩
+  | [.str "binary",.str op,l,r] => some ⟨(.binary op l r), by simp [fields]⟩
+  | [.str "unary",.str op,x] => some ⟨(.unary op x), by simp [fields]⟩
+  | [.str "postfix",.str op,x] => some ⟨(.postfix op x), by simp [fields]⟩
+  | [.str "cast",ty,x] => some ⟨(.cast ty x), by simp [fields]⟩
+  | [.str "choice",.arr xs] => some ⟨(.choice xs.toList), by simp [fields]⟩
+  | [.str "member",l,r] => some ⟨(.member l r), by simp [fields]⟩
+  | [.str "literal",ty,.str x] => some ⟨(.literal ty x), by simp [fields]⟩
   | [.str "term",.str n,.str l,ty,.arr is,.arr suffix] =>
-    match suffix.toList with
-    | [.str "absent"] => some (.term n l ty is.toList none)
-    | [.str "args",.arr xs] => some (.term n l ty is.toList (some xs.toList))
+    match h : suffix.toList with
+    | [.str "absent"] => some ⟨(.term n l ty is.toList none), by simp [fields, ← h]⟩
+    | [.str "args",.arr xs] => some ⟨(.term n l ty is.toList (some xs.toList)), by simp [fields, ← h]⟩
     | _ => none
   | _ => none
+
+
+def parse (xs : List Json) : Option Layer := (parseExact xs).map Subtype.val
+
+theorem parse_fields {xs : List Json} {x : Layer} (h : parse xs = some x) : fields x = xs := by
+  unfold parse at h
+  cases hv : parseExact xs with
+  | none => simp_all
+  | some v =>
+    rw [hv] at h
+    cases h
+    exact v.property
 
 def encode (x : Layer) : Json := .arr (fields x).toArray
 def decode : Json → Option Layer
@@ -88,7 +100,7 @@ def audit : Nat → Json → Bool
   | 0, _ => false
   | fuel+1, j => match decode j with
     | none => false
-    | some x => encode x == j && (children x).all (audit fuel)
+    | some x => (children x).all (audit fuel)
 
 #print axioms recover
 end AriaSyntaxCodec
@@ -121,6 +133,46 @@ theorem tree_exact (n : Nat) (j : Json) : Covered n j ↔ reconstructs n j := by
     · rintro ⟨x,_,rfl,sub⟩
       exact .node x (fun c hc => (ih c).mpr (sub c hc))
 
+theorem decode_exact {j : Json} {x : Layer} (h : decode j = some x) : encode x = j := by
+  cases j <;> try contradiction
+  simp [encode, parse_fields h]
+
+-- All node fields round-trip by construction, including types and the
+-- distinction between absent arguments and an empty argument list.
+theorem audit_iff (n : Nat) (j : Json) : audit n j = true ↔ Covered n j := by
+  induction n generalizing j with
+  | zero => simp [audit]; intro h; cases h
+  | succ n ih =>
+    constructor
+    · intro ok
+      cases h : decode j with
+      | none => simp [audit,h] at ok
+      | some x =>
+        simp only [audit,h,List.all_eq_true] at ok
+        rw [← decode_exact h]
+        exact .node x (fun c hc => (ih c).mp (ok c hc))
+    · intro covered
+      cases covered with
+      | node x sub =>
+        simp only [audit,recover,List.all_eq_true]
+        exact fun c hc => (ih c).mpr (sub c hc)
+
+theorem audit_with_budget {j : Json} {n : Nat} (h : Covered n j) :
+    ∀ budget ≥ n, audit budget j = true := by
+  induction h with
+  | @node n x sub ih =>
+    intro budget enough
+    cases budget with
+    | zero => omega
+    | succ k =>
+      simp only [audit,recover,List.all_eq_true]
+      exact fun c hc => ih c hc k (by omega)
+
+#print axioms audit_iff
+#print axioms audit_with_budget
+
+-- A serialized body cannot contain a deeper chain of array nodes
+-- than the number of characters in the input document.
 def auditBodies (text : String) : Except String Nat := do
   let root ← Json.parse text
   let classes ← (← root.getObjVal? "classes").getArr?
@@ -129,7 +181,7 @@ def auditBodies (text : String) : Except String Nat := do
     for key in ["constructors","handlers"] do
       for entry in (← (← cls.getObjVal? key).getArr?) do
         let body ← entry.getObjVal? "body"
-        unless audit 1024 body do throw "unrecognized syntax or depth exhausted"
+        unless audit text.length body do throw "unrecognized syntax or depth exhausted"
         count := count + 1
   return count
 
