@@ -14,11 +14,11 @@ from run_cycle_barriers import ROOT
 def main(project, models):
     tests = ROOT / "tests"
     for module in ("JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
-                   "JournalSyntaxCodec", "JournalNodeVM", "JournalSyntaxVM"):
+                   "JournalProjection", "JournalSyntaxCodec", "JournalNodeVM", "JournalSyntaxVM"):
         mirror = (project / "AriaProofs" / f"{module}.lean").read_text()
         if mirror.replace("import AriaProofs.", "import ") != (tests / "lean" / f"{module}.lean").read_text():
             raise ValueError(f"Stale Lean mirror for {module}")
-    subprocess.run(["lake", "build", "AriaProofs.JournalAutomaticFrames",
+    subprocess.run(["lake", "build", "AriaProofs.JournalProjection",
                     "AriaProofs.JournalNodeVM", "AriaProofs.JournalSyntaxVM"], cwd=project, check=True)
     choice = tests / "fixtures/JournalChoiceCommit.rebeca"
     stored = tests / "fixtures/JournalStoredActor.rebeca"
@@ -39,7 +39,7 @@ def main(project, models):
                         expected.insert(0, ["advance", "2_0"])
                     if attempts != expected:
                         raise ValueError(f"{mode}: wrong receiver or fault order: {attempts}")
-            fixtures = ["SyntaxVM", "NodeVM", "AutomaticFrames", "GeneratedAudit"]
+            fixtures = ["SyntaxVM", "NodeVM", "Projection", "GeneratedAudit"]
             if any(model.samefile(f) for f in (stored, null, pair)):
                 fixtures.append("StoredReceiverFault")
             if model.samefile(choice):

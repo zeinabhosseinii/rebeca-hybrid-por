@@ -36,7 +36,7 @@ def extract(directory):
     text = subprocess.check_output(
         ["javap", "-p", "-c", "-classpath", str(directory), "HandlerAstAudit"], text=True)
     check_projection(text)
-    for name in ("syntaxList", "node"):
+    for name in ("syntaxList", "node", "projectSyntax", "projectType"):
         save_method(text, directory, name)
 
 

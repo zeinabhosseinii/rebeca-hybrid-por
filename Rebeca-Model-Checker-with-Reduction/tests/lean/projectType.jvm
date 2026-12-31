@@ -1,0 +1,56 @@
+0: aload_0
+1: ifnonnull 15
+4: ldc_w # // String absent
+7: iconst_0
+8: anewarray # // class com/google/gson/JsonElement
+11: invokestatic # // Method node:(Ljava/lang/String;[Lcom/google/gson/JsonElement;)Lcom/google/gson/JsonArray;
+14: areturn
+15: aload_0
+16: instanceof # // class org/rebecalang/compiler/modelcompiler/corerebeca/objectmodel/ArrayType
+19: ifeq 87
+22: aload_0
+23: checkcast # // class org/rebecalang/compiler/modelcompiler/corerebeca/objectmodel/ArrayType
+26: astore_1
+27: new # // class com/google/gson/JsonArray
+30: dup
+31: invokespecial # // Method com/google/gson/JsonArray."<init>":()V
+34: astore_2
+35: aload_1
+36: invokevirtual # // Method org/rebecalang/compiler/modelcompiler/corerebeca/objectmodel/ArrayType.getDimensions:()Ljava/util/List;
+39: aload_2
+40: dup
+41: invokestatic # // Method java/util/Objects.requireNonNull:(Ljava/lang/Object;)Ljava/lang/Object;
+44: pop
+45: invokedynamic #, 0 // InvokeDynamic #:accept:(Lcom/google/gson/JsonArray;)Ljava/util/function/Consumer;
+50: invokeinterface #, 2 // InterfaceMethod java/util/List.forEach:(Ljava/util/function/Consumer;)V
+55: ldc_w # // String array
+58: iconst_2
+59: anewarray # // class com/google/gson/JsonElement
+62: dup
+63: iconst_0
+64: new # // class com/google/gson/JsonPrimitive
+67: dup
+68: aload_1
+69: invokevirtual # // Method org/rebecalang/compiler/modelcompiler/corerebeca/objectmodel/ArrayType.getOrdinaryPrimitiveType:()Lorg/rebecalang/compiler/modelcompiler/corerebeca/objectmodel/OrdinaryPrimitiveType;
+72: invokevirtual # // Method org/rebecalang/compiler/modelcompiler/corerebeca/objectmodel/OrdinaryPrimitiveType.getTypeName:()Ljava/lang/String;
+75: invokespecial # // Method com/google/gson/JsonPrimitive."<init>":(Ljava/lang/String;)V
+78: aastore
+79: dup
+80: iconst_1
+81: aload_2
+82: aastore
+83: invokestatic # // Method node:(Ljava/lang/String;[Lcom/google/gson/JsonElement;)Lcom/google/gson/JsonArray;
+86: areturn
+87: ldc_w # // String type
+90: iconst_1
+91: anewarray # // class com/google/gson/JsonElement
+94: dup
+95: iconst_0
+96: new # // class com/google/gson/JsonPrimitive
+99: dup
+100: aload_0
+101: invokevirtual # // Method org/rebecalang/compiler/modelcompiler/corerebeca/objectmodel/Type.getTypeName:()Ljava/lang/String;
+104: invokespecial # // Method com/google/gson/JsonPrimitive."<init>":(Ljava/lang/String;)V
+107: aastore
+108: invokestatic # // Method node:(Ljava/lang/String;[Lcom/google/gson/JsonElement;)Lcom/google/gson/JsonArray;
+111: areturn

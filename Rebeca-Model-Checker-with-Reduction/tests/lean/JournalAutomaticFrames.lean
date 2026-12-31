@@ -69,8 +69,8 @@ structure Capture where
   graphs : Graphs
 
 -- Require both logs, including all occurrences of nondeterministic edges.
-def read (ast exhaustive online : String) : Option Capture := do
-  guard (AriaSyntaxCodec.auditBodies ast).toOption.isSome
+def readWith (inspectBodies : String → Except String Nat) (ast exhaustive online : String) : Option Capture := do
+  guard (inspectBodies ast).toOption.isSome
   guard (AriaScopes.check false exhaustive && AriaScopes.check true online)
   let n := rowBudget (trace exhaustive)
   let (states,ready,ref) ← model ast n
@@ -81,6 +81,8 @@ def read (ast exhaustive online : String) : Option Capture := do
   guard (expectedActorBindings ast == some base.bindings)
   let (journal,raw) ← reconstruct widths true ready full (trace online)
   return ⟨states,ref,emitted,⟨full,raw,journal.rows⟩⟩
+
+def read := readWith AriaSyntaxCodec.auditBodies
 
 -- The only all-full audit here is the identity policy on the reference.
 -- The reduced graph is justified separately by the synthesized frames.

@@ -173,7 +173,7 @@ theorem audit_with_budget {j : Json} {n : Nat} (h : Covered n j) :
 
 -- A serialized body cannot contain a deeper chain of array nodes
 -- than the number of characters in the input document.
-def auditBodies (text : String) : Except String Nat := do
+def auditBodiesWith (visit : Nat → Json → Bool) (text : String) : Except String Nat := do
   let root ← Json.parse text
   let classes ← (← root.getObjVal? "classes").getArr?
   let mut count := 0
@@ -181,9 +181,11 @@ def auditBodies (text : String) : Except String Nat := do
     for key in ["constructors","handlers"] do
       for entry in (← (← cls.getObjVal? key).getArr?) do
         let body ← entry.getObjVal? "body"
-        unless audit text.length body do throw "unrecognized syntax or depth exhausted"
+        unless visit text.length body do throw "unrecognized syntax or depth exhausted"
         count := count + 1
   return count
+
+def auditBodies := auditBodiesWith audit
 
 #print axioms tree_exact
 end AriaSyntaxCodec
