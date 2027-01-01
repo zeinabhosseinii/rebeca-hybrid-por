@@ -7,13 +7,14 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from check_initializer_bytecode import extract as extract_initializer
 from check_native_replay import capture
 from run_cycle_barriers import ROOT
 
 
 def main(project, models):
     tests = ROOT / "tests"
-    for module in ("JournalReport", "JournalCommitRank", "JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
+    for module in ("JournalInitializer", "JournalReport", "JournalCommitRank", "JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
                    "JournalProjection", "JournalTypeVM", "JournalLocalEvidence", "JournalSyntaxCodec", "JournalNodeVM", "JournalSyntaxVM"):
         mirror = (project / "AriaProofs" / f"{module}.lean").read_text()
         if mirror.replace("import AriaProofs.", "import ") != (tests / "lean" / f"{module}.lean").read_text():
@@ -31,8 +32,9 @@ def main(project, models):
     cast_fault = tests / "fixtures/JournalCastSendFault.rebeca"
     cast_commit = tests / "fixtures/JournalCastCommit.rebeca"
     scoped = tests / "fixtures/JournalScopedChoice.rebeca"
+    outer = tests / "fixtures/JournalOuterInitializer.rebeca"
     for model in models or [tests / "fixtures/JournalPair.rebeca", choice, stored, null, pair,
-                            effects, sender, cast, cast_fault, cast_commit, scoped]:
+                            effects, sender, cast, cast_fault, cast_commit, scoped, outer]:
         print(model, flush=True)
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "run"
@@ -67,7 +69,13 @@ def main(project, models):
                 fixtures.append("CastReceiverFault")
             if model.samefile(cast_commit):
                 fixtures.append("CastCommit")
-            if model.samefile(scoped):
+            if model.samefile(outer):
+                extract_initializer(ROOT / "target/rmc-2.14.jar", out)
+                for mode in ("full", "online"):
+                    subprocess.run(["clang++", "-std=c++11", "-Werror=uninitialized",
+                                    "-fsyntax-only", "ProbeActor.cpp"], cwd=out / mode, check=True)
+                fixtures.append("OuterInitializer")
+            if model.samefile(scoped) or model.samefile(outer):
                 fixtures.append("ScopedChoice")
             if model.samefile(choice):
                 fixtures.append("AutomaticFramesNegative")

@@ -42,14 +42,36 @@ public class FieldDeclarationStatementTranslator extends AbstractStatementTransl
 			FormalParameterDeclaration formalParameterDeclaration = new FormalParameterDeclaration();
 			formalParameterDeclaration.setType(fieldDeclaration.getType());
 			formalParameterDeclaration.setName(vd.getVariableName());
-			retValue += tab + resolveFormalParameterDeclarationStatement(formalParameterDeclaration);
-			if (vd.getVariableInitializer() != null)
-				retValue += " = " + resolveVariableInitializer(vd.getVariableInitializer());
-			else if (properties != null && properties.isJournalFragment())
-				retValue += "{}";
+			String declaration = resolveFormalParameterDeclarationStatement(formalParameterDeclaration);
+			retValue += tab;
+			if (vd.getVariableInitializer() != null) {
+				String value = resolveVariableInitializer(vd.getVariableInitializer());
+				if (properties != null && properties.isJournalFragment()) {
+					retValue += journalInitializer(TypesAnalysisUtilities.getCPPTypeName(fieldDeclaration.getType()),
+							vd.getVariableName(), value, tab);
+				} else {
+					retValue += declaration + " = " + value;
+				}
+			} else {
+				retValue += declaration;
+				if (properties != null && properties.isJournalFragment())
+					retValue += "{}";
+			}
 			retValue += ";" + NEW_LINE;
 		}
 		return retValue;
+	}
+
+	// A C++ name is already in scope in its own initializer. Rebeca reads
+	// the previous binding. Stage a possible capture before declaring the
+	// new name. A prefix match is harmless and keeps the expression single-use.
+	private static String journalInitializer(String type, String name, String value, String tab) {
+		String ref = "_ref_" + name;
+		if (!value.contains(ref))
+			return type + " " + ref + " = " + value;
+		String saved = "ariaInit_" + name;
+		return type + " " + saved + " = " + value + ";" + NEW_LINE
+				+ tab + type + " " + ref + " = " + saved;
 	}
 
 	public String resolveFormalParameterDeclarationStatement(FormalParameterDeclaration formalParameterDeclaration) {

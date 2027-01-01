@@ -1,0 +1,26 @@
+reactiveclass Probe(3) {
+    Probe() { self.check(); }
+    msgsrv check() {
+        int x = ?(7, 9);
+        int[2] values;
+        values[0] = x;
+        Probe target = self;
+        {
+            int x = x + 1;
+            int[2] values = values;
+            Probe target = target;
+            assertion(x == values[0] + 1);
+            assertion(target == self);
+            values[0] = 0;
+            { int x = x + 1; assertion(x >= 9); }
+            assertion(x == 8);
+        }
+        assertion(x == 7);
+        assertion(values[0] == 7);
+    }
+}
+reactiveclass Peer(2) {
+    Peer() { self.tick(); }
+    msgsrv tick() {}
+}
+main { Peer peer():(); Probe probe():(); }

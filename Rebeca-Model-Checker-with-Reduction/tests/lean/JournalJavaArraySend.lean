@@ -1,3 +1,4 @@
+import JournalInitializer
 import JournalPrimitives
 import JournalOrderedHandler
 import JournalJavaDispatch
@@ -901,6 +902,79 @@ private theorem selectCommands_exact (cmds : List Single) (c : Context) (m : Mac
     out ∈ selectCommands cmds c m ↔ ∃ cmd ∈ cmds, cmd c m = out := by
   exact List.mem_map
 
+-- A temporary lives in the generated namespace. The source continuation
+-- sees only the user binding. Resolve the initializer in the incoming
+-- store and copy the already converted value (including array contents).
+private def stagedLocal (name : String) (ty : Shape) (rhs : Expr) : Single := fun c m => do
+  let raw ← rhs m.vars
+  let saved ← checkedStore c ty raw
+  let tmp : Variable := ⟨"generated", AriaInitializer.saved name⟩
+  let tempStore := (tmp, ty, saved) :: m.vars
+  let (_, value) ← read tempStore tmp
+  return {m with vars := (⟨"local-variable",name⟩,ty,value) :: m.vars}
+
+include ops in
+private theorem staged_exact (name : String) (ty : Shape) (rhs : Expr)
+    (c : Context) (m : Machine) :
+    stagedLocal name ty rhs c m =
+      addDeclarations c [(⟨"local-variable",name⟩,ty,rhs)] m := by
+  have lookup (v : Value) :
+      let tmp : Variable := ⟨"generated", AriaInitializer.saved name⟩
+      read ((tmp,ty,v)::m.vars) tmp = .ok (ty,v) := by
+    let tmp : Variable := ⟨"generated", AriaInitializer.saved name⟩
+    have same : (tmp == tmp) = true := by
+      change (("generated" == "generated") && (AriaInitializer.saved name == AriaInitializer.saved name)) = true
+      simp
+    change read ((tmp,ty,v)::m.vars) tmp = _
+    simp [read,List.find?_cons,same,requireValue]
+  unfold stagedLocal addDeclarations
+  simp only [List.foldlM_cons, List.foldlM_nil,lookup]
+  cases rhs m.vars with
+  | error => rfl
+  | ok v =>
+    simp only [bne_self_eq_false, Bool.false_and, Bool.false_eq_true, if_false, Except.bind, Bind.bind]
+    cases checkedStore c ty v <;> rfl
+
+-- Supply the type spelling, initializer and indentation at each declaration.
+-- This pass checks the emitter's result. It does not validate the expression
+-- renderer or the C++ compiler. Both paths share the decoded RHS semantics.
+abbrev Rendering := String → Json → String × String × String
+private abbrev Declare := String → String → Json → Shape → Expr → Single
+
+private def direct : Declare := fun scope name _ ty rhs c m =>
+  addDeclarations c [(⟨scope,name⟩, ty, rhs)] m
+
+private def lowered (code : String) (render : Rendering) : Declare :=
+  fun scope name init ty rhs c m =>
+    if scope = "local-variable" ∧ (items init != some [.str "absent"]) = true then
+      let (cppType,value,tab) := render name init
+      if AriaInitializer.run code cppType name value tab =
+          some (AriaInitializer.emit cppType name value tab) then
+        if AriaInitializer.collision name value then stagedLocal name ty rhs c m
+        else direct scope name init ty rhs c m
+      else .error none
+    else direct scope name init ty rhs c m
+
+include ops in
+private theorem lower_exact {code : String} (pin : code = AriaInitializer.listing AriaInitializer.method)
+    (render : Rendering) : lowered code render = direct := by
+  funext scope name init ty rhs c m
+  unfold lowered
+  split
+  · rename_i h
+    obtain ⟨rfl,_⟩ := h
+    cases render name init with
+    | mk tp rest =>
+      cases rest with
+      | mk text indent =>
+        simp only [AriaInitializer.translation pin, ↓reduceIte]
+        split
+        · exact staged_exact name ty rhs c m
+        · rfl
+  · rfl
+
+#print axioms lower_exact
+
 private def withBlockScope (command : Command) : Command := fun c before =>
   (command c before).map fun result => result.map fun after =>
     { after with vars := leave before.vars.length after.vars }
@@ -947,18 +1021,18 @@ private theorem discard_exact (value : Expr) (c : Context) (m : Machine) :
   unfold discard
   cases value m.vars <;> rfl
 
-private def stmt (scope : String) : Nat → Json → Option Command
+private def stmt (declare : Declare) (scope : String) : Nat → Json → Option Command
   | 0, _ => none
   | fuel + 1, node => do
     match ← items node with
     | [.str "block", .arr body] =>
-      let code ← body.toList.mapM (stmt scope fuel)
+      let code ← body.toList.mapM (stmt declare scope fuel)
       return withBlockScope (sequenceCommands code)
     | [.str "absent"] => return fun _ machine => [.ok machine]
     | [.str "while", condition, body] =>
-      countedCommand fuel condition (← stmt scope fuel body)
+      countedCommand fuel condition (← stmt declare scope fuel body)
     | [.str "if", condition, yes, no] =>
-      return chooseBranch (← expr fuel condition) (← stmt scope fuel yes) (← stmt scope fuel no)
+      return chooseBranch (← expr fuel condition) (← stmt declare scope fuel yes) (← stmt declare scope fuel no)
     | [.str "declare", typeNode, .arr rows] =>
       let ty ← match shape typeNode with
         | some ty => some ty
@@ -970,8 +1044,7 @@ private def stmt (scope : String) : Nat → Json → Option Command
         let [.str "local", .str name, init] ← items row | none
         let values ← if items init == some [.str "absent"] then
           some [fun _ => .ok ty.default] else alternatives fuel init
-        return selectCommands (values.map fun value => fun c m =>
-          addDeclarations c [(⟨scope, name⟩, ty, value)] m)
+        return selectCommands (values.map (declare scope name init ty))
       return sequenceCommands code
     | [.str "binary", .str "=", target, rhs] =>
       let values ← alternatives fuel rhs
@@ -1052,10 +1125,10 @@ private def handlerTarget (node : Json) : Option Target := do
   let tag : Nat ← attr node "id"
   return (name, tag, ← handlerParameters node)
 
-private def handlerRow (fuel : Nat) (node : Json) : Option HandlerRow := do
+private def handlerRow (declare : Declare) (fuel : Nat) (node : Json) : Option HandlerRow := do
   let target ← handlerTarget node
   let bodyNode ← field node "body"
-  let command ← stmt "local-variable" fuel bodyNode
+  let command ← stmt declare "local-variable" fuel bodyNode
   let (rank, global) ← priority node true
   return ⟨target, rank, global, command⟩
 
@@ -1065,11 +1138,11 @@ private def width (row : HandlerRow) : Nat :=
   let bits := (sizes.map fun (k,n) => if numericSize k == 0 then n else 0).sum
   raw + (bits + 7) / 8
 
-private def constructorBody (fuel : Nat) (row : Json) : Option (List Parameter × Command) := do
+private def constructorBody (declare : Declare) (fuel : Nat) (row : Json) : Option (List Parameter × Command) := do
   let arity : Nat ← attr row "arity"
   let parameters ← if arity == 0 then some [] else handlerParameters row
   if parameters.length != arity then none else
-    return (parameters, ← stmt "local-variable" fuel (← field row "body"))
+    return (parameters, ← stmt declare "local-variable" fuel (← field row "body"))
 
 private def referenceDeclaration (row : Json) : Option (String × String) := do
   let [.str "reference", .str member, .str clsName] ← items row | none
@@ -1081,11 +1154,11 @@ private def distinctNames (names : List String) : Bool :=
 private def classList (cls : Json) (key : String) : Option (List Json) :=
   field cls key >>= items
 
-private def collectHandlers (fuel : Nat) (cls : Json) : Option (List HandlerRow) :=
-  (classList cls "handlers").bind (fun methods => methods.mapM (handlerRow fuel))
+private def collectHandlers (declare : Declare) (fuel : Nat) (cls : Json) : Option (List HandlerRow) :=
+  (classList cls "handlers").bind (fun methods => methods.mapM (handlerRow declare fuel))
 
-private def collectState (fuel : Nat) (cls : Json) : Option (List Command) :=
-  (classList cls "state").bind (fun fields => fields.mapM (stmt "state-variable" fuel))
+private def collectState (declare : Declare) (fuel : Nat) (cls : Json) : Option (List Command) :=
+  (classList cls "state").bind (fun fields => fields.mapM (stmt declare "state-variable" fuel))
 
 private def collectReferences (cls : Json) : Option (List (String × String)) :=
   (classList cls "known").bind (fun declarations => declarations.mapM referenceDeclaration)
@@ -1094,10 +1167,10 @@ private def classHeader (cls : Json) : Option (String × Nat) := do
   let annotations : Nat ← attr cls "annotations"
   if annotations == 0 then return (← attr cls "actor", ← attr cls "capacity") else none
 
-private def classProgram (fuel : Nat) (cls : Json) : Option ClassProgram :=
-  match classHeader cls, (classList cls "constructors").bind (fun cs => cs.mapM (constructorBody fuel)),
-      collectState fuel cls,
-      collectHandlers fuel cls, collectReferences cls with
+private def classProgram (declare : Declare) (fuel : Nat) (cls : Json) : Option ClassProgram :=
+  match classHeader cls, (classList cls "constructors").bind (fun cs => cs.mapM (constructorBody declare fuel)),
+      collectState declare fuel cls,
+      collectHandlers declare fuel cls, collectReferences cls with
   | some (name, capacity), some ctors, some setup, some handlers, some references =>
     let targets := handlers.map HandlerRow.target
     if targets.map (fun entry => entry.2.1) != List.range' 1 targets.length ||
@@ -1404,9 +1477,9 @@ private theorem initial_worlds_exact (fuel : Nat) (actors : List InstanceProgram
   all_branches_exact _ _ _
 
 /-- The interpreter schedules untimed messages and rejects worklist exhaustion. -/
-private def program (text : String) : Option Program := do
+private def programUsing (declare : Declare) (text : String) : Option Program := do
   let ast ← (Json.parse text).toOption
-  let classes ← (← items (← field ast "classes")).mapM (classProgram text.length)
+  let classes ← (← items (← field ast "classes")).mapM (classProgram declare text.length)
   let names := classes.map ClassProgram.name
   for cls in classes do
     for (parameters, _) in cls.constructors do
@@ -1422,6 +1495,8 @@ private def program (text : String) : Option Program := do
       !distinctNames (classes.map ClassProgram.name) then none else
     let actors ← rows.mapM (instantiate classes rows.zipIdx)
     return ⟨actors, initializeWorld text.length actors, classes.any (fun cls => cls.handlers.any HandlerRow.globalPriority)⟩
+
+private def program := programUsing direct
 
 /-- Execute the template's name-based binding loop on serialized main instances. -/
 def generatedActorBindings (exported : String) : Option (List (List Nat)) := do
@@ -1655,8 +1730,8 @@ private theorem seed_exact (branches : List (Eval World)) (worlds final : List W
         exact congrArg (List.cons none) (ih _ es h)
 
 /-- Branch boundaries come from dispatch, independently of native logs. -/
-def widthsWith (exported : String) (fuel : Nat) : Option (Nat → Nat → List Nat) := do
-  let p ← program exported
+private def widthsFrom (compile : String → Option Program) (exported : String) (fuel : Nat) : Option (Nat → Nat → List Nat) := do
+  let p ← compile exported
   let rows ← match p.initial with
     | [] | [.error none] => none
     | [.error (some _)] => some []
@@ -1669,9 +1744,9 @@ def widthsWith (exported : String) (fuel : Nat) : Option (Nat → Nat → List N
       some ([] :: result.rows.map AuditRow.widths)
   return fun id act => (((rows[id]?).getD []).filter fun pair => pair.1 == act).map Prod.snd
 
-def modelWith (exported : String) (fuel : Nat) :
+private def modelFrom (compile : String → Option Program) (exported : String) (fuel : Nat) :
     Option (List Nat × (Nat → List Frame) × Expansion Nat) := do
-  let p ← program exported
+  let p ← compile exported
   match p.initial with
   | [] | [.error none] => none
   | [.error (some reason)] =>
@@ -1690,6 +1765,16 @@ def modelWith (exported : String) (fuel : Nat) :
     return (List.range expansion.length, fun s => frames[s]?.getD [],
       fun s => expansion[s]?.getD [])
 
+def modelWith := modelFrom program
+def widthsWith := widthsFrom program
+
+-- Both functions use the complete recursive statement interpreter. A
+-- malformed initializer listing leads to a failed evaluation at the site.
+def stagedModel (code : String) (render : Rendering) :=
+  modelFrom (programUsing (lowered code render))
+def stagedWidths (code : String) (render : Rendering) :=
+  widthsFrom (programUsing (lowered code render))
+
 end Implementations
 
 local instance referenceOps : AriaJournalPrimitives.Ops := AriaJournalPrimitives.reference
@@ -1701,8 +1786,8 @@ def branchWidths := @widthsWith AriaJournalPrimitives.reference
     ordered result list at every input machine under primitive substitution.
     This statement is about the AST semantics, not the native compiler. -/
 theorem handler_primitives_exact (fuel : Nat) (node : Json) (c : Context) (m : Machine) :
-    (@handlerRow AriaJournalPrimitives.cpp fuel node).map (fun h => h.body c m) =
-    (@handlerRow AriaJournalPrimitives.reference fuel node).map (fun h => h.body c m) := by
+    (@handlerRow AriaJournalPrimitives.cpp (@direct AriaJournalPrimitives.cpp) fuel node).map (fun h => h.body c m) =
+    (@handlerRow AriaJournalPrimitives.reference (@direct AriaJournalPrimitives.reference) fuel node).map (fun h => h.body c m) := by
   rw [AriaJournalPrimitives.primitives_exact]
 
 theorem cpp_model_exact (exported : String) (fuel : Nat) :
@@ -1711,6 +1796,18 @@ theorem cpp_model_exact (exported : String) (fuel : Nat) :
   rw [AriaJournalPrimitives.primitives_exact]
   exact ⟨rfl,rfl⟩
 
+-- Equality includes constructor branches, dispatch order, faults and
+-- ordered branch boundaries, for every fuel, even on failed decodes.
+theorem staged_program_exact {code : String}
+    (pin : code = AriaInitializer.listing AriaInitializer.method) (render : Rendering) :
+    @stagedModel AriaJournalPrimitives.cpp code render = model ∧
+    @stagedWidths AriaJournalPrimitives.cpp code render = branchWidths := by
+  rw [AriaJournalPrimitives.primitives_exact]
+  unfold stagedModel stagedWidths
+  rw [lower_exact pin]
+  exact ⟨rfl,rfl⟩
+
+#print axioms staged_program_exact
 #print axioms handler_primitives_exact
 #print axioms cpp_model_exact
 
@@ -1775,7 +1872,7 @@ theorem unsupported_execution_rejects_native_run
     (unsupported : executionSupported exported = false) :
     checkNativeRun exported bindings fuel states emitted full online observe seen rows = false := by
   cases parsed : program exported with
-  | none => simp [checkNativeRun, checkOnline, model, modelWith, parsed]
+  | none => simp [checkNativeRun, checkOnline, model, modelWith, modelFrom, parsed]
   | some _ => simp [executionSupported, parsed] at unsupported
 
 theorem checked_native_run_preserves_faults
@@ -2137,7 +2234,7 @@ private theorem seed_bounds (bs : List (Eval World)) (ws : List World)
 theorem model_closed
     (built : model exported fuel = some (states, frames, reference)) :
     0 ∈ states ∧ ∀ e ∈ edgesOf states reference, e.2.2 ∈ auditVertices states := by
-  unfold model modelWith at built
+  unfold model modelWith modelFrom at built
   cases parsed : program exported with
   | none => simp [parsed] at built
   | some p =>

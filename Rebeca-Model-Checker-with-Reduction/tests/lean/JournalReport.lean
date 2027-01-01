@@ -468,6 +468,29 @@ theorem Witness.reorder (w : Witness m ast base online) (hr : r ∈ w.capture.gr
       observe r.source = observe u ∧ Omitted w.capture.graphs.full r.chosen u xs t :=
   AriaReport.reorder w.parsed w.visited w.published w.acyclic w.data hr path pick late
 
+-- The initializer pass uses the same ready messages, ordered expansion
+-- and branch boundaries as both decoded traces. It reuses the checked
+-- decision and observation evidence for that very expansion.
+theorem Witness.staged (w : Witness m ast base online) {code : String}
+    (pin : code = AriaInitializer.listing AriaInitializer.method) (render : Rendering) :
+    ∃ ready widths,
+      @stagedModel AriaJournalPrimitives.cpp code render ast (rowBudget (trace base)) =
+        some (w.capture.states,ready,w.capture.ref) ∧
+      @stagedWidths AriaJournalPrimitives.cpp code render ast (rowBudget (trace base)) =
+        some widths ∧
+      w.capture.emitted.Perm (edgesOf w.capture.states w.capture.ref) ∧
+      (∀ row ∈ w.capture.graphs.rows,
+        CommitValid w.capture.graphs.full w.capture.graphs.raw (fun _ => 0)
+          w.capture.graphs.rank row) ∧
+      ∀ reason : Failure,
+        Path (Erase (graph w.capture.ref)) (.live 0) (.observed reason) ↔
+        Path (Erase (step w.capture.graphs.raw)) 0 (fault reason) := by
+  obtain ⟨modelEq,widthEq⟩ := staged_program_exact pin render
+  rw [modelEq,widthEq]
+  obtain ⟨ready,widths,_,_,built,branches,_⟩ := native_rows w.parsed
+  exact ⟨ready,widths,built,branches,w.guarantee.2.2⟩
+
+#print axioms Witness.staged
 #print axioms audit_exact
 #print axioms Witness.guarantee
 #print axioms Witness.reorder

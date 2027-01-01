@@ -2131,3 +2131,39 @@ python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs \
   tests/fixtures/JournalScopedChoice.rebeca tests/fixtures/JournalChoiceCommit.rebeca
 python3 tests/check_deep_projection.py ~/Desktop/ARIA-Lean-Proofs
 ```
+
+### Local names in journal initializers
+
+In a nested block, `int x = x + 1;` reads the enclosing binding in the
+reference interpreter. In the old output the C++ declaration introduced
+`_ref_x` before reading the RHS. The journal emitter now stages a possibly
+captured initializer once in a typed temporary, then copies the value.
+This also works for a fixed array and an actor pointer. A prefix match can
+cause a redundant copy. Source locals and temporaries have disjoint prefixes.
+
+* `JournalInitializer.lean` interprets the normalized JDK 17 instructions
+  of `journalInitializer`. The translation and capture lemmas quantify over
+  all input strings. The regression extracts the listing from the executable
+  jar and checks both concat recipes and branch destinations.
+* `JournalJavaArraySend.lean` passes the declaration semantics through the
+  recursive statement decoder, constructors, dispatch and graph expansion.
+  `staged_program_exact` proves equality of the two Lean functions for
+  arbitrary renderings, including the order of nondeterministic outcomes.
+  The RHS evaluator and storage conversion are shared by the two semantics.
+* `JournalReport.lean` uses this equality in `Witness.staged` for an audited
+  pair of traces. `OuterInitializer.lean` checks the emitted token sequence
+  in both actor sources and instantiates the theorem on those reports.
+  The test also checks detection of an altered listing and a damaged copy.
+
+The trusted boundary includes the javap normalization, string operations,
+the association of initializer text with its source expression, and the
+native semantics of typed copies. The text check covers the fixture.
+The general theorem does not certify arbitrary RHS generation or require
+the report reader to succeed for every admitted program.
+
+Run from the checker directory after building the executable jar with JDK 17.
+
+```sh
+python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs \
+  tests/fixtures/JournalOuterInitializer.rebeca
+```
