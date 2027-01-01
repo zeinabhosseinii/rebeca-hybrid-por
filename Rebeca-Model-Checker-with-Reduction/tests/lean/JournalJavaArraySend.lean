@@ -430,6 +430,31 @@ private theorem identityCast_exact (actor : Bool) (x : Eval Value)
     have h := typed v rfl
     cases actor <;> cases v <;> first | rfl | contradiction
 
+-- In the fragment concrete classes have no inheritance. A successful
+-- inner cast already establishes the class of any non-null result.
+private def classCast (target actual : String) : Value → Eval Value
+  | .actor id => .ok (if actual == target then .actor id else .nullActor)
+  | .nullActor => .ok .nullActor
+  | _ => .error none
+
+private theorem classCast_exact (target actual : String) (id : Nat) :
+    classCast target actual (.actor id) =
+      .ok (if actual = target then .actor id else .nullActor) := by
+  simp [classCast]
+
+private def actorCastExpr (target : String) (operand : Json) (child : Expr) : Option Expr := do
+  match ← items operand with
+  | [.str "term", .str "sender", .str "reserved-word", _, _, _] =>
+    return fun vars => do
+      let value ← child vars
+      let (.scalar (.ref actual), _) ← read vars ⟨"reserved-word","sender"⟩ | .error none
+      classCast target actual value
+  | [.str "cast", ty, _] =>
+    let [.str "type", .str actual] ← items ty | none
+    guard (kind actual).isNone
+    return fun vars => child vars >>= classCast target actual
+  | _ => none
+
 private def expr : Nat → Json → Option Expr
   | 0, _ => none
   | fuel + 1, node => do
@@ -450,13 +475,14 @@ private def expr : Nat → Json → Option Expr
       let child ← expr fuel operand
       let [.str "type", .str name] ← items typeNode | none
       if sameActorOperand name operand then return fun vars => identityCast true (child vars)
-      let target ← kind name
-      match target with
-      | .flag => return fun vars => identityCast false (child vars)
-      | .ref _ => none
-      | .word | .short | .byte =>
-        return fun vars => ((child vars >>= word).map
-          (integralCast ops.number target)).map Value.word
+      if (kind name).isNone then actorCastExpr name operand child else do
+        let target ← kind name
+        match target with
+        | .flag => return fun vars => identityCast false (child vars)
+        | .ref _ => none
+        | .word | .short | .byte =>
+          return fun vars => ((child vars >>= word).map
+            (integralCast ops.number target)).map Value.word
     | [.str "unary", .str op, value] =>
       let child ← expr fuel value
       if op == "!" then return fun vars => (child vars >>= flag).map (fun b => .flag (!b))
@@ -817,6 +843,17 @@ private def countedCommand (fuel : Nat) (condition : Json) (body : Command) :
 theorem counted_budget_step (limit start : Int) (enabled : start < limit) :
     (limit - start).toNat = (limit - (start + 1)).toNat + 1 := by omega
 
+-- Evaluating an unused expression may still raise an observable fault.
+private def discard (value : Expr) : Single := fun _ m =>
+  (value m.vars).map (fun _ => m)
+
+private theorem discard_exact (value : Expr) (c : Context) (m : Machine) :
+    discard value c m = match value m.vars with
+      | .ok _ => .ok m
+      | .error e => .error e := by
+  unfold discard
+  cases value m.vars <;> rfl
+
 private def stmt (scope : String) : Nat → Json → Option Command
   | 0, _ => none
   | fuel + 1, node => do
@@ -851,7 +888,7 @@ private def stmt (scope : String) : Nat → Json → Option Command
         let update := if op == "++" then AriaNativeCheckedIntOps.Op.add else .subtract
         return single (← assignment fuel target (fun current _ =>
           (word current >>= fun n => arithmetic update n 1).map .word))
-      else none
+      else return single (discard (← expr (fuel+1) node))
     | [.str "member", receiver, message] =>
       let [.str "term", .str name, .str receiverScope, _, index, suffix] ← items receiver | none
       if items index == some [] && items suffix == some [.str "absent"] &&
@@ -859,7 +896,9 @@ private def stmt (scope : String) : Nat → Json → Option Command
            ["known-rebec", "method-param-variable", "local-variable", "state-variable"].contains receiverScope) then
         return single (← call fuel ⟨receiverScope, name⟩ message)
       else none
-    | _ => return single (← call fuel ⟨"reserved-word", "self"⟩ node)
+    | _ =>
+      if let some cmd := call fuel ⟨"reserved-word", "self"⟩ node then return single cmd
+      return single (discard (← expr (fuel+1) node))
 termination_by structural fuel _ => fuel
 
 private structure HandlerRow where
@@ -1337,12 +1376,12 @@ private def frame (actor width : Nat) (message : Message) : Option Frame := do
   return ⟨⟨0, actor, message.tag, 0, 2147483647⟩, message.sender, bytes.map UInt8.ofNat⟩
 
 -- Only a dispatched message supplies sender. It is not a persistent field.
-private def handlerStore (message : Message) (vars : Store) : Store :=
-  (⟨"reserved-word", "sender"⟩, .scalar .word, .actor message.sender) :: vars
+private def handlerStore (senderClass : String) (message : Message) (vars : Store) : Store :=
+  (⟨"reserved-word", "sender"⟩, .scalar (.ref senderClass), .actor message.sender) :: vars
 
-private theorem sender_lookup (message : Message) (vars : Store) :
-    read (handlerStore message vars) ⟨"reserved-word", "sender"⟩ =
-      .ok (.scalar .word, .actor message.sender) := by rfl
+private theorem sender_lookup (senderClass : String) (message : Message) (vars : Store) :
+    read (handlerStore senderClass message vars) ⟨"reserved-word", "sender"⟩ =
+      .ok (.scalar (.ref senderClass), .actor message.sender) := by rfl
 
 private def dispatch (p : Program) (world : World) (id slot : Nat)
     (message : Message) : Eval (List (Eval World)) := do
@@ -1352,7 +1391,8 @@ private def dispatch (p : Program) (world : World) (id slot : Nat)
   let params ← requireValue (bind handler.target.2.2 message.args)
   let remaining := ops.put world id { state with queue := ops.dequeue state.queue slot }
   let context : Context := ⟨id, actor.known, layoutFor p.actors, true⟩
-  let results := handler.body context ⟨handlerStore message (params ++ state.fields ++ actorReferences context), remaining⟩
+  let sender ← requireValue context.layouts[message.sender]?
+  let results := handler.body context ⟨handlerStore sender.className message (params ++ state.fields ++ actorReferences context), remaining⟩
   return results.map (fun result => result >>= saveActorFields id)
 
 private structure Search where

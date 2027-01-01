@@ -1,0 +1,10 @@
+reactiveclass A(2) {
+    A() { self.go(); }
+    msgsrv go() {
+        assertion(((A) ((A) self)) == self);
+        assertion(((A) sender) == self);
+        int x = 2147483647;
+        x + 1;
+    }
+}
+main { A a():(); }

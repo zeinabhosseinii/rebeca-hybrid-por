@@ -1,0 +1,17 @@
+reactiveclass Receiver(2) {
+    Receiver() {}
+    msgsrv check() {
+        Receiver empty; Source missing;
+        assertion(((Receiver) sender) == empty);
+        assertion(((Source) sender) != missing);
+    }
+}
+reactiveclass Source(2) {
+    knownrebecs { Receiver receiver; }
+    Source() { self.start(); }
+    msgsrv start() { receiver.check(); }
+}
+main {
+    Receiver receiver():();
+    Source source(receiver):();
+}

@@ -24,12 +24,26 @@ def main(project, models):
     stored = tests / "fixtures/JournalStoredActor.rebeca"
     null = tests / "fixtures/JournalNullReceiver.rebeca"
     pair = tests / "fixtures/JournalStoredActorPair.rebeca"
-    for model in models or [tests / "fixtures/JournalPair.rebeca", choice, stored, null, pair]:
+    effects = tests / "fixtures/JournalExpressionEffects.rebeca"
+    sender = tests / "fixtures/JournalSenderClass.rebeca"
+    for model in models or [tests / "fixtures/JournalPair.rebeca", choice, stored, null, pair,
+                            effects, sender]:
         print(model, flush=True)
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "run"
             capture(model, out)
             subprocess.run([sys.executable, tests / "check_payload_probe.py", out], check=True)
+            if model.samefile(effects) or model.samefile(sender):
+                for mode in ("full", "online"):
+                    lines = (out / (mode + ".scoped")).read_text().splitlines()
+                    attempts = [line.split()[7:] for line in lines
+                                if line.startswith("FTTS_AUDIT ATTEMPT ")]
+                    if model.samefile(effects):
+                        if attempts != [["fault", "numericOverflow"]]:
+                            raise ValueError(f"{mode}: expected discarded-expression overflow: {attempts}")
+                    elif (len(attempts) != 2 or any(a[:1] != ["advance"] for a in attempts)
+                          or not any(line.startswith("FTTS_AUDIT QUIESCENT ") for line in lines)):
+                        raise ValueError(f"{mode}: unexpected sender cast outcome: {attempts}")
             if model.samefile(stored) or model.samefile(null):
                 for mode in ("full", "online"):
                     attempts = [line.split()[7:] for line in (out / (mode + ".scoped")).read_text().splitlines()
@@ -40,6 +54,8 @@ def main(project, models):
                     if attempts != expected:
                         raise ValueError(f"{mode}: wrong receiver or fault order: {attempts}")
             fixtures = ["SyntaxVM", "NodeVM", "Projection", "GeneratedAudit"]
+            if model.samefile(effects):
+                fixtures.append("ExpressionFault")
             if any(model.samefile(f) for f in (stored, null, pair)):
                 fixtures.append("StoredReceiverFault")
             if model.samefile(choice):
