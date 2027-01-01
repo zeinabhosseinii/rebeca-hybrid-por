@@ -2008,3 +2008,44 @@ with short-circuit semantics and models checked integer arithmetic and
 scalar comparisons. The unequal-priority fixture now places an invalid
 array index on the right of a true disjunction. The audited normal edge
 for payload 7 verifies it is skipped; payload 9 still reaches assertion.
+
+## Local evidence and limits of journal audit reports
+
+`JournalLocalEvidence.lean` builds a dependent certificate for a captured
+AST and two native traces. `AriaLocalEvidence.evidence` derives the global
+edge permutations and fault-aware obligations from per-source comparisons,
+the synthesized frame conditions and rank descent. The comparisons include
+every occurrence of a repeated transition. `certify` also checks row delimiters
+and each published slot against the grouped commitment. `certified_sound`
+applies `reference_sound` to the result. A rejected capture yields no claim.
+The fixtures use a constant observation on live states and distinguish
+terminal fault categories.
+
+This is a conditional correctness theorem. It does not establish that every
+Java extraction or native execution produces a passing capture. In particular,
+`--journal-fragment` checks source restrictions and cannot guarantee enough
+state IDs for an entire run.
+
+The generation-only fixture `tests/fixtures/JournalIdCapacity.rebeca.in`
+stores 64 independent binary choices. The Lean model of the loop enumerates
+each bit vector once. `AriaIdCapacity.replay_exceeds_ids` proves that no list
+of distinct positive signed 64-bit IDs can represent all those outcomes.
+The argument is about the modeled loop and the size of the ID space.
+Matching the compiled program to that loop still requires a refinement proof.
+Do not execute the 64-cell graph. Replace all three 64s with 4 in a temporary
+copy for a small replay with 16 distinct post-choice states.
+
+Journal audit builds use decimal transition and attempt counters. State IDs
+remain bounded by C++ `long`. Exhaustion must terminate the audit without a
+completion record. The Lean increment proof assumes successful allocation.
+From the RMC directory, with JDK 17, Clang and Lean 4.19 on PATH, run
+
+```sh
+mvn -Pexecutable package
+python3 tests/check_audit_counters.py
+python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs
+```
+
+The counter test seeds temporary generated sources near the boundaries.
+The normal audit runs use unmodified generated sources. The Lean project
+must contain the mirrored modules, including `AriaProofs.JournalLocalEvidence`.

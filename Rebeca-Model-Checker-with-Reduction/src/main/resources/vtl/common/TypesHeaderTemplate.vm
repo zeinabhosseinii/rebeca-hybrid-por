@@ -32,6 +32,40 @@ inline bool& ariaRecordingExpansion() {
  
 using namespace std;
 
+// An audit can enumerate more branches than machine integers can count,
+// even when every branch reaches the same state. Keep decimal digits so
+// printing a counter never converts through a fixed-width signed integer.
+#[[#if defined(ARIA_JOURNAL_FRAGMENT) && defined(ARIA_FTTS_FAULT_AUDIT)]]#
+class AriaAuditCounter {
+    std::string digits;
+public:
+    AriaAuditCounter(std::uint64_t n = 0) : digits(std::to_string(n)) {}
+    AriaAuditCounter& operator++() {
+        for (std::size_t i = digits.size(); i > 0; --i) {
+            char& digit = digits[i - 1];
+            if (digit != '9') {
+                ++digit;
+                return *this;
+            }
+            digit = '0';
+        }
+        digits.insert(0, 1, '1');
+        return *this;
+    }
+    friend std::ostream& operator<<(std::ostream& out, const AriaAuditCounter& n) {
+        return out << n.digits;
+    }
+};
+using AriaTransitionCount = AriaAuditCounter;
+using AriaAttemptIndex = AriaAuditCounter;
+using AriaStateCount = long; // matches TimedBFSState::stateID
+#[[#else]]#
+using AriaTransitionCount = int;
+using AriaAttemptIndex = std::size_t;
+using AriaStateCount = int;
+#[[#endif]]#
+
+
 
 #ifndef null
 \#define null 0

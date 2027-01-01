@@ -42,9 +42,9 @@ protected:
 	int hashmapSize;
 	//Analysis of Timed Rebeca are based on BFS traversal which requires an open border queue
     QUEUE_TYPE openBorderQueue;
-	int numberOfTimedBundles;
-	int numberOfTransitions;
-	int numberOfStates;
+	AriaStateCount numberOfTimedBundles;
+	AriaTransitionCount numberOfTransitions;
+	AriaStateCount numberOfStates;
 	
 	ostream &analysisOutputStream;
 

@@ -740,7 +740,7 @@ void TimedModelChecker::auditExpansion(TIME_TYPE clock, int highestPriority) {
             cerr << "FTTS_AUDIT FRAME " << source << ' ' << actor << ' ' << slot << ' ';
             writeFrameColumns(slot);
             bool more;
-            size_t attempt = 0;
+            AriaAttemptIndex attempt = 0;
             do {
                 ariaAuditHasMoreChoices() = false;
                 changeOrder(actor, slot);
@@ -761,7 +761,8 @@ void TimedModelChecker::auditExpansion(TIME_TYPE clock, int highestPriority) {
                 }
                 if (fault) more = more || ariaAuditHasMoreChoices();
                 cerr << "FTTS_AUDIT ATTEMPT " << source << ' ' << actor << ' '
-                     << slot << ' ' << attempt++ << ' ' << more << ' ';
+                     << slot << ' ' << attempt << ' ' << more << ' ';
+                ++attempt;
                 if (fault) {
                     cerr << "fault " << fault << endl;
                 } else {

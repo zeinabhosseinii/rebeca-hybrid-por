@@ -71,7 +71,7 @@ void AbstractTimedRebecaAnalyzer::marshalRebecs(TimedRebecStateIndexType* node, 
 OpenBorderNode AbstractTimedRebecaAnalyzer::storeRecentlyCreatedState (byte &result,
 	TIME_TYPE &shift, TimedBFSState* parent, int parentBundleIndex, int executedRebecIndex) {
 
-    numberOfTransitions++;
+    ++numberOfTransitions;
 
 	TimedBFSState temp;
     RebecsShiftTime rebecsLocalShift;
@@ -170,6 +170,10 @@ OpenBorderNode AbstractTimedRebecaAnalyzer::storeRecentlyCreatedState (byte &res
 		        analysisOutputStream << "New time bundle is attached." << endl;
 		    #endif
 			shift = 0;
+#[[#if defined(ARIA_JOURNAL_FRAGMENT) && defined(ARIA_FTTS_FAULT_AUDIT)]]#
+			if (numberOfStates == std::numeric_limits<AriaStateCount>::max())
+			    throw JournalBoundaryException("audit state ID capacity exhausted");
+#[[#endif]]#
 			numberOfStates++;
             numberOfTimedBundles++;
             node.state->shiftTimes.push_back(rebecsLocalShift);
@@ -182,6 +186,10 @@ OpenBorderNode AbstractTimedRebecaAnalyzer::storeRecentlyCreatedState (byte &res
 	    #endif
         shift = 0;
         node.state = bfsStorage->put(temp, parent, executedRebecIndex, rebecsLocalShift);
+#[[#if defined(ARIA_JOURNAL_FRAGMENT) && defined(ARIA_FTTS_FAULT_AUDIT)]]#
+        if (numberOfStates == std::numeric_limits<AriaStateCount>::max())
+            throw JournalBoundaryException("audit state ID capacity exhausted");
+#[[#endif]]#
         numberOfStates++;
         node.state->stateID = numberOfStates;
         node.state->parents.front().timeBundleIndex = parentBundleIndex;

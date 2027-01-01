@@ -1,0 +1,20 @@
+reactiveclass Store(2) {
+    statevars { int[64] bits; }
+    Store() { self.choose(); }
+    msgsrv choose() {
+        int i = 0;
+        while (i < 64) {
+            bits[i] = ?(0, 1);
+            i++;
+        }
+        self.check();
+    }
+    msgsrv check() {
+        int i = 0;
+        while (i < 64) {
+            assertion(bits[i] == 0);
+            i++;
+        }
+    }
+}
+main { Store store():(); }
