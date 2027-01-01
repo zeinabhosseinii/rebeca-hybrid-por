@@ -1,0 +1,40 @@
+reactiveclass Source(3) {
+    knownrebecs { Sink sink; }
+    Source() { self.run(); }
+    msgsrv run() {
+        int[3] values;
+        values[0] = 128;
+        values[1] = -32769;
+        values[2] = ?(65535, 0);
+        int[3] same = (int[3])values;
+        byte[3] small = (byte[3])same;
+        short[3] middle = (short[3])values;
+        int[3] wide = small;
+        short[3] widened;
+        widened = small;
+        boolean[3] bits;
+        bits[1] = true;
+        boolean[3] flags = (boolean[3])bits;
+        bits[1] = false;
+        assertion(flags[1] && !flags[2]);
+        assertion(wide[0] == -128 && widened[1] == -1);
+        assertion(middle[1] == 32767);
+        sink.receive(small, middle, (int[3])(byte[3])values, flags);
+        small[0] = 0;
+        values[0] = 0;
+        assertion(same[0] == 128);
+    }
+}
+reactiveclass Sink(3) {
+    Sink() {}
+    msgsrv receive(int[3] a, short[3] b, int[3] c, boolean[3] flags) {
+        assertion(a[0] == -128 && b[1] == 32767 && flags[1]);
+        assertion(a[2] == c[2]);
+        assertion(c[2] == -1);
+    }
+}
+reactiveclass Peer(2) {
+    Peer() { self.tick(); }
+    msgsrv tick() {}
+}
+main { Peer peer():(); Sink sink():(); Source source(sink):(); }

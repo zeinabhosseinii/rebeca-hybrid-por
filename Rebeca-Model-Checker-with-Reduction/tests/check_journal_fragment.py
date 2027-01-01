@@ -104,6 +104,43 @@ main {{ Probe probe():(); }}
         print(name, result["result"], flush=True)
 
 
+def check_array_casts(jar, output):
+    # One normal run covers all nine numeric pairs and boolean identity.
+    # The distinct second element also catches a loop reading only slot zero.
+    src = output / "ArrayConversion.rebeca"
+    lines = []
+    for source, value in (("int", 65535), ("short", 128), ("byte", -128)):
+        lines.append(f"{source}[2] v{source}; v{source}[1] = ({source})({value});")
+        for target, bits in (("int", 32), ("short", 16), ("byte", 8)):
+            var = f"as{source}{target}"
+            half = 1 << (bits - 1)
+            expected = (value + half) % (2 * half) - half
+            lines.extend([f"{target}[2] {var} = ({target}[2])v{source};",
+                          f"assertion({var}[0] == 0 && {var}[1] == {expected});"])
+    src.write_text("""
+reactiveclass Probe(2) {
+    Probe() { self.run(); }
+    msgsrv run() {
+        boolean[2] flags;
+        flags[0] = true;
+        boolean[2] copy = (boolean[2])flags;
+        flags[0] = false;
+        assertion(copy[0] && !copy[1]);
+        """ + "\n        ".join(lines) + """
+    }
+}
+main { Probe probe():(); }
+""")
+    directory = output / src.stem
+    generation = generate(jar, src, directory, "--aria")
+    if generation.returncode or not (directory / "ProbeActor.cpp").is_file():
+        raise ValueError(generation.stdout)
+    result = compile_run(directory, ["-fsanitize=undefined", "-fno-sanitize-recover=all"])
+    if result["result"] != "deadlock":
+        raise ValueError(("array conversion failed", result))
+    print("All ten same-size array conversions preserved element order and signed values", flush=True)
+
+
 def check_signed_cast_guards(jar, output):
     source = output / "SignedCastGuards.rebeca"
     source.write_text("""
@@ -726,6 +763,7 @@ def main():
     check_indexed_arithmetic(jar, output)
     check_expression_fault_order(jar, output)
     check_signed_cast_guards(jar, output)
+    check_array_casts(jar, output)
     check_json_cannot_hide_index_dependency(jar, output)
     check_native_time_boundary(jar, output)
     check_implicit_self_send(jar, output)

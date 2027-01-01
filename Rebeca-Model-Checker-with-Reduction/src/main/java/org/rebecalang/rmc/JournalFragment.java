@@ -3,6 +3,7 @@ package org.rebecalang.rmc;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -20,11 +21,11 @@ final class JournalFragment {
     private static final Set<String> BINARY = Set.of(
             "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||");
 
-    private final Set<String> actors;
+    private final Map<String, ReactiveClassDeclaration> actors;
 
     private JournalFragment(RebecaModel model) {
         actors = model.getRebecaCode().getReactiveClassDeclaration().stream()
-                .map(ReactiveClassDeclaration::getName).collect(Collectors.toUnmodifiableSet());
+                .collect(Collectors.toUnmodifiableMap(ReactiveClassDeclaration::getName, actor -> actor));
     }
 
     static void validateAndNormalize(RebecaModel model, AbstractTypeSystem types) {
@@ -70,7 +71,7 @@ final class JournalFragment {
     }
 
     private boolean actorType(Type type) {
-        return type != null && !(type instanceof ArrayType) && actors.contains(type.getTypeName());
+        return type != null && !(type instanceof ArrayType) && actors.containsKey(type.getTypeName());
     }
 
     private static void annotations(List<Annotation> annotations, Set<String> allowed) {
@@ -107,7 +108,9 @@ final class JournalFragment {
             if (initializer == null) continue;
             require(initializer.getClass() == OrdinaryVariableInitializer.class,
                     "unsupported variable initializer");
-            valueOrChoice(((OrdinaryVariableInitializer) initializer).getValue());
+            var ordinary = (OrdinaryVariableInitializer) initializer;
+            valueOrChoice(ordinary.getValue());
+            ordinary.setValue(arrayConversion(field.getType(), ordinary.getValue()));
         }
     }
 
@@ -129,7 +132,7 @@ final class JournalFragment {
             expression(loop.getCondition());
             loop.setStatement(statement(loop.getStatement(), selfType));
         } else if (node instanceof Expression expression) {
-            effect(expression);
+            effect(expression, selfType);
             if (expression instanceof TermPrimary term && term.getParentSuffixPrimary() != null
                     && CoreRebecaLabelUtility.MSGSRV.equals(term.getLabel()))
                 return explicitSelfSend(term, selfType);
@@ -219,11 +222,29 @@ final class JournalFragment {
         return send;
     }
 
-    private void effect(Expression node) {
+    // Rebeca permits widening an entire fixed-size numeric array. std::array
+    // has no such conversion. Normalize the implicit conversion at its typed
+    // boundary so explicit and implicit casts use the same implementation.
+    private static Expression arrayConversion(Type target, Expression value) {
+        if (!(target instanceof ArrayType to)
+                || !(TypesAnalysisUtilities.expressionValueType(value) instanceof ArrayType from)
+                || to.getOrdinaryPrimitiveType().getTypeName().equals(from.getOrdinaryPrimitiveType().getTypeName()))
+            return value;
+        var cast = new CastExpression();
+        cast.setType(target);
+        cast.setExpression(value);
+        cast.setLineNumber(value.getLineNumber());
+        cast.setCharacter(value.getCharacter());
+        return cast;
+    }
+
+    private void effect(Expression node, Type selfType) {
         if (node.getClass() == BinaryExpression.class && "=".equals(((BinaryExpression) node).getOperator())) {
             var assignment = (BinaryExpression) node;
             expression(assignment.getLeft());
             valueOrChoice(assignment.getRight());
+            assignment.setRight(arrayConversion(TypesAnalysisUtilities.expressionValueType(
+                    assignment.getLeft()), assignment.getRight()));
         } else if (node.getClass() == PlusSubExpression.class) {
             var update = (PlusSubExpression) node;
             validateUpdate(update.getValue(), update.getOperator());
@@ -237,10 +258,10 @@ final class JournalFragment {
                     && CoreRebecaLabelUtility.MSGSRV.equals(((TermPrimary) member.getRight()).getLabel()),
                     "only message sends may use actor member access");
             expression(member.getLeft());
-            call((TermPrimary) member.getRight());
+            call((TermPrimary) member.getRight(), member.getLeft().getType());
         } else if (node.getClass() == TermPrimary.class
                 && ((TermPrimary) node).getParentSuffixPrimary() != null) {
-            call((TermPrimary) node);
+            call((TermPrimary) node, selfType);
         } else {
             expression(node);
         }
@@ -253,7 +274,7 @@ final class JournalFragment {
         expression(operand);
     }
 
-    private void call(TermPrimary term) {
+    private void call(TermPrimary term, Type receiver) {
         var suffix = term.getParentSuffixPrimary();
         require(suffix != null && PropertyObservationMetadata.untimed(suffix), "timed message " + term.getName());
         require(CoreRebecaLabelUtility.MSGSRV.equals(term.getLabel())
@@ -261,7 +282,18 @@ final class JournalFragment {
                     && CoreRebecaLabelUtility.BUILT_IN_METHOD.equals(term.getLabel())),
                 "unsupported call " + term.getName());
         require(term.getIndices().isEmpty(), "indexed call");
-        suffix.getArguments().forEach(this::expression);
+        var args = suffix.getArguments();
+        args.forEach(this::expression);
+        if (args.stream().noneMatch(a -> TypesAnalysisUtilities.expressionValueType(a) instanceof ArrayType))
+            return;
+        var actor = actors.get(receiver.getTypeName());
+        require(actor != null, "unresolved array send receiver");
+        var target = actor.getMsgsrvs().stream().filter(m -> m.getName().equals(term.getName()))
+                .findFirst().orElse(null);
+        require(target != null && target.getFormalParameters().size() == args.size(),
+                "unresolved array send signature");
+        for (int i = 0; i < args.size(); i++)
+            args.set(i, arrayConversion(target.getFormalParameters().get(i).getType(), args.get(i)));
     }
 
     private void valueOrChoice(Expression node) {

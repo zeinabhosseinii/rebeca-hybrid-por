@@ -1,6 +1,7 @@
 package org.rebecalang.rmc.corerebeca.translator;
 
 import org.rebecalang.compiler.modelcompiler.corerebeca.CoreRebecaTypeSystem;
+import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.ArrayType;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.CastExpression;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Statement;
 import org.rebecalang.compiler.modelcompiler.corerebeca.objectmodel.Type;
@@ -27,6 +28,12 @@ public class CastExpressionTranslator extends AbstractStatementTranslator {
 		CastExpression cExpression = (CastExpression) statement;
 		Type source = cExpression.getExpression().getType();
 		Type target = cExpression.getType();
+		if (target instanceof ArrayType array
+				&& statementTranslatorContainer.getFileGenerationProperties().isJournalFragment()) {
+			String element = TypesAnalysisUtilities.getCPPTypeName(array.getOrdinaryPrimitiveType());
+			return tab + "ariaJournalArrayCast<" + element + ", " + array.getDimensions().get(0) + ">("
+					+ statementTranslatorContainer.translate(cExpression.getExpression(), "") + ")";
+		}
 		if (source == CoreRebecaTypeSystem.FLOAT_TYPE || source == CoreRebecaTypeSystem.DOUBLE_TYPE) {
 			if (target == CoreRebecaTypeSystem.INT_TYPE)
 				return checkedFloatingCast(cExpression, tab, "Int");

@@ -358,6 +358,207 @@ theorem order_produced {ast : String} {fuel : Nat}
   obtain ⟨xs,h,pops,_⟩ := worklist_total built same (recordedOrder order)
   exact Option.some.inj (h.symm.trans picks) ▸ pops
 
+-- Split the actual edge stream once, by the arity of each visited row.
+-- Only a discovered, unexpanded ID may be popped. Edge order within a
+-- row is immaterial, but multiplicities and terminal failures are exact.
+def scanRows (ref : Expansion Nat) :
+    List Nat → List Nat → List Nat → List Edge → Bool
+  | [], _, _, es => es.isEmpty
+  | s::rest, done, pending, es =>
+    let n := (row ref s).length
+    let block := es.take n
+    pending.contains s && decide (block.Perm (row ref s)) &&
+      scanRows ref rest (s::done) (push done pending s block) (es.drop n)
+
+private theorem pops_congr {other : Nat → List Edge} (h : Pops emit done pending order)
+    (eq : ∀ s ∈ order, emit s = other s) : Pops other done pending order := by
+  induction h with
+  | stop => exact .stop
+  | @pop _ s _ _ pick _ ih =>
+    apply Pops.pop pick
+    rw [← eq s (by simp)]
+    exact ih fun t ht => eq t (by simp [ht])
+
+private theorem scanned {es : List Edge} (closed : Closed states ref)
+    (safe : Safe states done pending)
+    (ok : scanRows ref order done pending es = true) :
+    order.Nodup ∧ (∀ s ∈ order, s ∈ states ∧ s ∉ done) ∧
+    ∃ out, es = order.flatMap out ∧ Rows order ref out ∧ Pops out done pending order := by
+  induction order generalizing done pending es with
+  | nil =>
+    simp [scanRows] at ok
+    exact ⟨.nil,by simp,fun _ => [],by simp [ok],by simp [Rows],.stop⟩
+  | cons s rest ih =>
+    simp only [scanRows,Bool.and_eq_true,List.contains_iff,decide_eq_true_eq] at ok
+    obtain ⟨⟨pick,same⟩,later⟩ := ok
+    let block := es.take (row ref s).length
+    have hs := safe s pick
+    have next : Safe states (s::done) (push done pending s block) := by
+      intro t ht
+      obtain ⟨old,fresh⟩ := (push_exact (emit := fun _ => block) same).mp ht
+      refine ⟨?_,fresh⟩
+      rcases old with prior | ⟨a,h⟩
+      · exact (safe t prior).1
+      · exact closed s hs.1 a t h
+    obtain ⟨nd,used,out,eq,rows,pops⟩ := ih next later
+    let more := fun t => if t = s then block else out t
+    have unchanged : ∀ t ∈ rest, out t = more t := by
+      intro t ht
+      have ne : t ≠ s := fun e => (used t ht).2 (by simp [e])
+      simp [more,ne]
+    refine ⟨List.nodup_cons.mpr ⟨fun h => (used s h).2 (by simp),nd⟩,?_,more,?_,?_,?_⟩
+    · intro t ht
+      rcases List.mem_cons.mp ht with rfl | mem
+      · exact hs
+      · exact ⟨(used t mem).1,fun h => (used t mem).2 (by simp [h])⟩
+    · have head : more s = block := if_pos rfl
+      rw [List.flatMap_cons,head,← show rest.flatMap out = rest.flatMap more from
+        congrArg List.flatten (List.map_congr_left unchanged),← eq]
+      exact (List.take_append_drop _ _).symm
+    · intro t ht
+      rcases List.mem_cons.mp ht with rfl | mem
+      · simpa [more,block] using same
+      · rw [← unchanged t mem]
+        exact rows t mem
+    · apply Pops.pop pick
+      rw [show more s = block from if_pos rfl]
+      exact pops_congr pops unchanged
+
+-- Producer to checker, for every prefix. In particular a valid short
+-- prefix passes this part, so stream_exact also needs its length bound.
+theorem scan_complete (pops : Pops emit done pending order)
+    (same : Rows order ref emit) :
+    scanRows ref order done pending (order.flatMap emit) = true := by
+  induction pops with
+  | stop => rfl
+  | @pop pending s done rest pick _ ih =>
+    have eq := same s (by simp)
+    have next := ih (fun t ht => same t (by simp [ht]))
+    simp only [scanRows,List.flatMap_cons,← eq.length_eq,List.take_left,List.drop_left,
+      List.contains_iff.mpr pick,decide_eq_true eq,Bool.true_and,next]
+
+theorem scan_iff (closed : Closed states ref) (safe : Safe states done pending) :
+    scanRows ref order done pending es = true ↔
+      ∃ out, es = order.flatMap out ∧ Rows order ref out ∧ Pops out done pending order := by
+  constructor
+  · exact fun ok => (scanned closed safe ok).2.2
+  · rintro ⟨out,rfl,rows,pops⟩
+    exact scan_complete pops rows
+
+-- No assumption of a successful scan or an accepted report. All
+-- scheduler choices in drive are covered, including priority ties.
+theorem produced_scan {ast : String} {fuel : Nat}
+    (built : model ast fuel = some (states,ready,ref))
+    (same : Rows states ref emit) (sched : Schedule) :
+    ∃ xs, drive sched emit states.length [] [0] = some xs ∧
+      scanRows ref xs [] [0] (xs.flatMap emit) = true ∧
+      ∀ events, Run id (step (xs.flatMap emit)) (live 0) events ↔
+        Run encode (graph ref) (.live 0) events := by
+  obtain ⟨xs,h,pops,_,paths⟩ := worklist_total built same sched
+  obtain ⟨start,closed⟩ := finite built
+  have used := (unique_pops closed same (by simpa [Safe]) pops).2
+  exact ⟨xs,h,scan_complete pops (fun s hs => same s (used s hs).1),paths⟩
+
+#print axioms scan_iff
+#print axioms produced_scan
+
+private theorem drive_pops (whole : List Nat)
+    (closed : Closed states ref) (same : Rows states ref emit)
+    (safe : Safe states done pending) (pops : Pops emit done pending order)
+    (all : ∀ s ∈ states, s ∈ done ∨ s ∈ order)
+    (tail : whole.drop done.length = order) :
+    drive (recordedOrder whole) emit order.length done (AriaWorklist.reorder order pending) =
+      some order := by
+  induction order generalizing done pending with
+  | nil =>
+    cases pending with
+    | nil => rfl
+    | cons s q =>
+      have h := safe s (by simp)
+      exact (h.2 ((all s h.1).resolve_right (by simp))).elim
+  | cons s rest ih =>
+    cases pops
+    rename_i pick pops
+    let front := s :: pending.erase s
+    have perm : front.Perm pending := (List.perm_cons_erase pick).symm
+    have safe' : Safe states done front := fun t ht => safe t (perm.mem_iff.mp ht)
+    have later := safe_push closed same safe' (show s ∈ front by simp [front])
+    have trail : Pops emit (s::done) (push done front s (emit s)) rest := by
+      apply pops_ext pops
+      intro t
+      simp only [push,mem_unique,List.mem_filter,List.mem_append,perm.mem_iff]
+    have suffix : whole.drop (s::done).length = rest := by
+      rw [List.length_cons,← List.drop_drop,tail]
+      rfl
+    have next := ih later trail (by
+      intro t ht
+      have h := all t ht
+      simp only [List.mem_cons] at h ⊢
+      exact h.elim (fun a => .inl (.inr a)) (fun b => b.elim (fun e => .inl (.inl e)) .inr)) suffix
+    rw [AriaWorklist.reorder,if_pos pick,List.length_cons,drive]
+    simp only [recordedOrder,suffix]
+    exact congrArg (Option.map (s :: ·)) next
+
+private theorem registry {entries : List (String × Nat)} {keys : List String}
+    (ok : keys.mapM (fun key => entries.lookup key) = some order) :
+    order ⊆ entries.map Prod.snd := by
+  induction keys generalizing order with
+  | nil => simp at ok; simp [ok]
+  | cons k ks ih =>
+    rw [List.mapM_cons] at ok
+    cases a : entries.lookup k with
+    | none => simp [a] at ok
+    | some n =>
+      cases b : ks.mapM (fun key => entries.lookup key) with
+      | none => simp [a,b] at ok
+      | some rest =>
+        simp [a,b] at ok
+        subst order
+        intro y hy
+        rcases List.mem_cons.mp hy with rfl | h
+        · obtain ⟨l,r,eq,_⟩ := List.lookup_eq_some_iff.mp a
+          simp [eq]
+        · exact ih b h
+
+theorem stream_exact {ast : String} {fuel : Nat} {native : Trace} {es : List Edge}
+    (built : model ast fuel = some (states,ready,ref))
+    (names : visitOrder native = some order)
+    (enough : states.length ≤ order.length)
+    (ok : scanRows ref order [] [0] es = true) :
+    covers states native = true ∧
+    es = order.flatMap (localEdges es) ∧ Rows states ref (localEdges es) ∧
+    drive (recordedOrder order) (localEdges es) states.length [] [0] = some order := by
+  obtain ⟨start,closed⟩ := finite built
+  have safe : Safe states [] [0] := by simpa [Safe]
+  obtain ⟨nd,used,out,eq,rows,pops⟩ := scanned closed safe ok
+  have inc : order ⊆ states := fun t h => (used t h).1
+  have perm := inventory nd inc enough
+  have same : Rows states ref out := fun t h => rows t (perm.mem_iff.mpr h)
+  have get : ∀ t ∈ order, out t = localEdges es t := by
+    intro t ht
+    rw [eq,local_row same inc nd,if_pos ht]
+  have real : Rows states ref (localEdges es) := by
+    intro t h
+    rw [← get t (perm.mem_iff.mpr h)]
+    exact same t h
+  refine ⟨?_,eq.trans (congrArg List.flatten (List.map_congr_left get)),real,?_⟩
+  · apply List.all_eq_true.mpr
+    intro t ht
+    apply List.contains_iff.mpr
+    exact registry (entries := native.ids) (keys := native.sources.reverse) names
+      (perm.mem_iff.mpr ht)
+  · have run := drive_pops order closed real safe (pops_congr pops get)
+      (fun t ht => .inr (perm.mem_iff.mpr ht)) (by simp)
+    rw [perm.length_eq] at run
+    cases order with
+    | nil => exact (List.not_mem_nil (perm.mem_iff.mpr start)).elim
+    | cons s rest =>
+      have root : s = 0 := by cases pops; exact List.mem_singleton.mp (by assumption)
+      subst s
+      exact run
+
+#print axioms stream_exact
+
 -- Native boundaries below are explicit. The parameters do not include
 -- a successful call to audit, checkOrder, readProjected or certify.
 structure Inputs (ast base online : String) where

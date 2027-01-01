@@ -15,7 +15,8 @@ def base := include_str "full.scoped"
 def online := include_str "online.scoped"
 def budget := rowBudget (trace base)
 def ref := (model ast budget).get (by native_decide)
-def widths := (branchWidths ast budget).get (by native_decide)
+theorem built : model ast budget = some ref := (Option.some_get _).symm
+def widths := (branchWidths ast budget).get (widths_total built)
 def graphEdges := edgesOf ref.1 ref.2.2
 def full := (reconstruct widths false ref.2.1 graphEdges (trace base)).get (by native_decide)
 def reduced := (reconstruct widths true ref.2.1 graphEdges (trace online)).get (by native_decide)
@@ -25,29 +26,29 @@ def x : Inputs ast base online :=
 
 set_option synthInstance.maxSize 4096 in
 theorem run : LocalRun methods x := by
-  have grouped : visits.flatMap (localEdges full.2) = full.2 := by native_decide
+  have names : visitOrder full.1 = some visits := (Option.some_get _).symm
+  obtain ⟨registered,grouped,rows,picks⟩ := stream_exact
+    (states := ref.1) (ready := ref.2.1) (ref := ref.2.2) (es := full.2)
+    built names (by native_decide) (by native_decide)
   constructor
   · native_decide
   · native_decide
   · exact scope_exact.mp (by native_decide)
   · exact scope_exact.mp (by native_decide)
-  · change model ast budget = some ref
-    exact (Option.some_get _).symm
+  · exact built
   · change branchWidths ast budget = some widths
     exact (Option.some_get _).symm
   · change reconstruct widths false ref.2.1 graphEdges (trace base) =
       some (full.1,visits.flatMap (localEdges full.2))
-    rw [grouped]
+    rw [← grouped]
     exact (Option.some_get _).symm
   · change reconstruct widths true ref.2.1 graphEdges (trace online) = some reduced
     exact (Option.some_get _).symm
+  · exact registered
   · native_decide
-  · native_decide
-  · change visitOrder full.1 = some visits
-    exact (Option.some_get _).symm
-  · unfold Rows
-    native_decide
-  · native_decide
+  · exact names
+  · exact rows
+  · exact picks
   · exact AriaPublication.envelope_exact.mp (by native_decide)
   · exact AriaPublication.envelope_exact.mp (by native_decide)
   · native_decide

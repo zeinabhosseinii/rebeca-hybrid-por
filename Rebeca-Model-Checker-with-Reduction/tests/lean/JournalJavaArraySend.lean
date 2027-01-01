@@ -88,7 +88,9 @@ private def Shape.default : Shape → Value
 private def Shape.store : Shape → Value → Option Value
   | .scalar kind, v => kind.store v
   | .array kind n, .array xs =>
-    if xs.length == n then (xs.mapM (fun x => kind.store x.value >>= Value.atom)).map Value.array else none
+    if xs.length == n then
+      (ops.copy kind.default (fun x => kind.store x.value >>= Value.atom) xs).map Value.array
+    else none
   | _, _ => none
 
 @[noinline] private def items (node : Json) : Option (List Json) := node.getArr?.toOption.map Array.toList
@@ -474,6 +476,12 @@ private def expr : Nat → Json → Option Expr
       else none
     | [.str "cast", typeNode, operand] =>
       let child ← expr fuel operand
+      -- Evaluate a fixed-size cast once. Shape.store checks the extent,
+      -- copies all elements and performs the declared signed conversion.
+      if let some (.array base n) := shape typeNode then
+        return fun vars => do
+          let source ← child vars
+          requireValue ((Shape.array base n).store source)
       let [.str "type", .str name] ← items typeNode | none
       if sameActorOperand name operand then return fun vars => identityCast true (child vars)
       if (kind name).isNone then actorCastExpr name operand child else do
@@ -1781,6 +1789,41 @@ local instance referenceOps : AriaJournalPrimitives.Ops := AriaJournalPrimitives
 
 def model := @modelWith AriaJournalPrimitives.reference
 def branchWidths := @widthsWith AriaJournalPrimitives.reference
+
+
+-- The two projections traverse the same program, initialization and
+-- exploration, including the virtual root and constructor failures.
+theorem widths_total {ast : String} {fuel : Nat} {result}
+    (built : model ast fuel = some result) :
+    (branchWidths ast fuel).isSome = true := by
+  unfold model modelWith modelFrom at built
+  unfold branchWidths widthsWith widthsFrom
+  cases parsed : program ast with
+  | none => simp [parsed] at built
+  | some p =>
+    simp only [parsed, Bind.bind, Option.bind] at built ⊢
+    split at built
+    · contradiction
+    · contradiction
+    · rename_i reason h
+      simp [h]
+    · rename_i init h
+      cases done : explore p fuel ⟨[init], [], []⟩ with
+      | none => simp [done] at built
+      | some result => simp [h, done]
+    · rename_i first second third fourth
+      cases seeded : seedWorlds p.initial [] with
+      | none => simp [seeded] at built
+      | some pair =>
+        obtain ⟨seeds, edges⟩ := pair
+        cases done : explore p fuel ⟨seeds, [], []⟩ with
+        | none => simp [seeded, done] at built
+        | some result =>
+          split
+          all_goals first | contradiction | simp_all [seeded,done]
+          all_goals subst_vars; simp [done]
+
+#print axioms widths_total
 
 /-- All decoded handlers, including unreachable ones, retain the exact
     ordered result list at every input machine under primitive substitution.

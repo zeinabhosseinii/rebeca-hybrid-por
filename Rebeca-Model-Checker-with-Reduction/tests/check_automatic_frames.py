@@ -18,7 +18,7 @@ def main(project, models):
         "JournalQueueProducer", "JournalInitializer", "JournalReport", "JournalCommitRank",
         "JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
         "JournalProjection", "JournalTypeVM", "JournalLocalEvidence", "JournalSyntaxCodec",
-        "JournalNodeVM", "JournalSyntaxVM",
+        "JournalNodeVM", "JournalSyntaxVM", "JournalPrimitives",
     ):
         mirror = (project / "AriaProofs" / f"{module}.lean").read_text()
         if mirror.replace("import AriaProofs.", "import ") != (tests / "lean" / f"{module}.lean").read_text():
@@ -38,8 +38,9 @@ def main(project, models):
     scoped = tests / "fixtures/JournalScopedChoice.rebeca"
     outer = tests / "fixtures/JournalOuterInitializer.rebeca"
     queue = tests / "fixtures/JournalQueueProducer.rebeca"
+    arrays = tests / "fixtures/JournalArrayCasts.rebeca"
     for model in models or [tests / "fixtures/JournalPair.rebeca", choice, stored, null, pair,
-                            effects, sender, cast, cast_fault, cast_commit, scoped, outer, queue]:
+                            effects, sender, cast, cast_fault, cast_commit, scoped, outer, queue, arrays]:
         print(model, flush=True)
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "run"
@@ -66,6 +67,8 @@ def main(project, models):
                     if attempts != expected:
                         raise ValueError(f"{mode}: wrong receiver or fault order: {attempts}")
             fixtures = ["SyntaxVM", "NodeVM", "Projection", "QueueProducer", "GeneratedAudit"]
+            if model.samefile(arrays):
+                fixtures.append("ArrayCasts")
             if model.samefile(queue):
                 fixtures.append("QueueFaults")
             if model.samefile(effects):

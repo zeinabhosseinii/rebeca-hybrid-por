@@ -49,4 +49,20 @@ example : drive (recordedOrder [0,2,1,3]) (AriaWorklist.localEdges capture.emitt
     4 [] [0] = some [0,2,1,3] := by native_decide
 example : drive (recordedOrder [0,1,2,3]) (AriaWorklist.localEdges capture.emitted)
     3 [] [0] = none := by native_decide
+
+-- Rearrange complete blocks, keeping each edge from the native run.
+-- The second order is legal. The third pops state 3 before discovery.
+def replayBlocks (ids : List Nat) :=
+  scanRows capture.ref ids [] [0] (ids.flatMap (AriaWorklist.localEdges capture.emitted))
+
+example : scanRows capture.ref [0,1,2,3] [] [0] capture.emitted = true := by native_decide
+example : replayBlocks [0,2,1,3] = true := by native_decide
+example : replayBlocks [0,3,1,2] = false := by native_decide
+example : replayBlocks [0,1,1,2,3] = false := by native_decide
+example : scanRows capture.ref [0,1,2,3] [] [0] (capture.emitted.eraseIdx 2) = false :=
+  by native_decide
+example : scanRows capture.ref [0,1,2,3] [] [0] (capture.emitted.dropLast) = false :=
+  by native_decide
+example : scanRows capture.ref [0,1,2,3] [] [0] (capture.emitted ++ [(6,0,15)]) = false :=
+  by native_decide
 end QueueFaults

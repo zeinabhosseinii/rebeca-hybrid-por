@@ -9,6 +9,8 @@
 
 #if($fileGeneratorProperties.isJournalFragment())
 \#define ARIA_JOURNAL_FRAGMENT
+\#include <array>
+\#include <type_traits>
 #end
 
 #ifdef ARIA_JOURNAL_BRANCH_AUDIT
@@ -228,6 +230,21 @@ inline Target ariaJournalNarrow(int value) {
     const std::int64_t remainder = static_cast<std::int64_t>(value) % modulus;
     const std::int64_t bits = remainder < 0 ? remainder + modulus : remainder;
     return static_cast<Target>(bits < half ? bits : bits - modulus);
+}
+
+
+// N is fixed by the target AST and must also match the source. The source
+// is evaluated once. Conversion never aliases or modifies the original.
+template <typename Target, std::size_t N, typename Source>
+inline std::array<Target, N> ariaJournalArrayCast(const std::array<Source, N>& input) {
+    static_assert(std::is_same<Target, bool>::value == std::is_same<Source, bool>::value,
+                  "Rebeca arrays cannot mix boolean and numeric elements");
+    std::array<Target, N> result{};
+    for (std::size_t i = 0; i < N; ++i) {
+        result[i] = std::is_same<Target, int>::value || std::is_same<Target, bool>::value
+            ? static_cast<Target>(input[i]) : ariaJournalNarrow<Target>(input[i]);
+    }
+    return result;
 }
 #endif
 

@@ -2208,3 +2208,53 @@ The mutation tests remove one record at a time and check rejection.
 python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs \
   tests/fixtures/JournalQueueProducer.rebeca
 ```
+
+### From decoded native rows to LocalRun
+
+`JournalQueueProducer.scanRows` consumes the decoded baseline in visit
+order. At each pop it checks pending membership and splits off exactly
+the reference arity. The block must be a permutation of the reference
+row. Only live targets enter the queue. An extra edge at the end fails.
+
+* `scan_iff` characterizes the check for any safe starting queue and
+  closed reference graph. A prefix can pass, so a separate lower bound
+  on the number of visits is essential.
+* `produced_scan` proves acceptance of the row scan and equality of
+  finite event paths for the modeled worklist with arbitrary scheduling,
+  assuming successful reference construction and correct local rows.
+* `stream_exact` uses the visit count bound, decoded visit names and
+  the scan to derive ID coverage, grouping, row permutations and exact
+  replay of the scheduled pops. The generic `QueueProducer.lean` proof
+  uses these conclusions to construct `LocalRun` and obtain `accepted`.
+* `JournalJavaArraySend.widths_total` derives the existence of branch
+  widths directly from model construction, including multiple initial
+  alternatives and a constructor fault.
+
+The native boundary still includes Java projection, the relation of
+generated C++ to each reference row, report publication and the validity
+of online decisions. Neither a passing fixture nor the existence of a
+valid worklist proves these facts for every native execution.
+
+### Fixed-size array conversions
+
+The previous generator accepted `int[2] b = (int[2])a;` but emitted an
+invalid C-style cast on a C++ std::array. Journal generation now uses
+the same element-wise copy for explicit casts and implicit widening in
+local initializers, assignments and sends. The source is evaluated once.
+`JournalPrimitives.array_copy_exact` proves equality to a left-to-right
+checked map for every length. The primitive substitution theorem carries
+this result through the handler and model interpreters.
+
+`JournalArrayCasts.rebeca` exercises signed boundaries, boolean snapshots,
+nested conversions, nondeterministic input and an independent peer.
+Its normal counters in audit mode are 8 states / 11 transitions (full)
+and 5 / 5 (online). Counting fault and deadlock records and omitting the
+initial insertion gives 13 and 6 audit edges. The test checks the helper,
+argument tokens, a real partial decision, and rejection after deleting
+either the assertion or the deadlock. The separate normal-mode test
+`check_array_casts` runs all ten allowed element-type pairs under UBSan.
+
+```sh
+python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs \
+  tests/fixtures/JournalArrayCasts.rebeca tests/fixtures/JournalQueueProducer.rebeca
+```
