@@ -1,0 +1,18 @@
+reactiveclass Receiver(3) {
+    Receiver() {}
+    msgsrv request(int divisor) {
+        // sender is a Source. Receiver validation must precede division.
+        ((Receiver) sender).reply(1 / divisor);
+    }
+    msgsrv reply(int x) { assertion(false); }
+}
+reactiveclass Source(4) {
+    knownrebecs { Receiver peer; }
+    Source() { self.start(); self.tick(1); self.tick(2); }
+    msgsrv start() { peer.request(0); }
+    msgsrv tick(int x) {}
+}
+main {
+    Receiver peer():();
+    Source source(peer):();
+}

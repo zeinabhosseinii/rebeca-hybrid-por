@@ -13,27 +13,31 @@ from run_cycle_barriers import ROOT
 
 def main(project, models):
     tests = ROOT / "tests"
-    for module in ("JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
+    for module in ("JournalCommitRank", "JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
                    "JournalProjection", "JournalTypeVM", "JournalLocalEvidence", "JournalSyntaxCodec", "JournalNodeVM", "JournalSyntaxVM"):
         mirror = (project / "AriaProofs" / f"{module}.lean").read_text()
         if mirror.replace("import AriaProofs.", "import ") != (tests / "lean" / f"{module}.lean").read_text():
             raise ValueError(f"Stale Lean mirror for {module}")
-    subprocess.run(["lake", "build", "AriaProofs.JournalLocalEvidence",
-                    "AriaProofs.JournalNodeVM", "AriaProofs.JournalSyntaxVM"], cwd=project, check=True)
+    subprocess.run(["lake", "build", "AriaProofs.JournalCommitRank",
+                    "AriaProofs.JournalNodeVM", "AriaProofs.JournalSyntaxVM",
+                    "AriaProofs.JournalWorklistReplay", "AriaProofs.ScalarCppText"], cwd=project, check=True)
     choice = tests / "fixtures/JournalChoiceCommit.rebeca"
     stored = tests / "fixtures/JournalStoredActor.rebeca"
     null = tests / "fixtures/JournalNullReceiver.rebeca"
     pair = tests / "fixtures/JournalStoredActorPair.rebeca"
     effects = tests / "fixtures/JournalExpressionEffects.rebeca"
     sender = tests / "fixtures/JournalSenderClass.rebeca"
+    cast = tests / "fixtures/JournalCastSend.rebeca"
+    cast_fault = tests / "fixtures/JournalCastSendFault.rebeca"
+    cast_commit = tests / "fixtures/JournalCastCommit.rebeca"
     for model in models or [tests / "fixtures/JournalPair.rebeca", choice, stored, null, pair,
-                            effects, sender]:
+                            effects, sender, cast, cast_fault, cast_commit]:
         print(model, flush=True)
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "run"
             capture(model, out)
             subprocess.run([sys.executable, tests / "check_payload_probe.py", out], check=True)
-            if model.samefile(effects) or model.samefile(sender):
+            if model.samefile(effects) or model.samefile(sender) or model.samefile(cast):
                 for mode in ("full", "online"):
                     lines = (out / (mode + ".scoped")).read_text().splitlines()
                     attempts = [line.split()[7:] for line in lines
@@ -44,26 +48,31 @@ def main(project, models):
                     elif (len(attempts) != 2 or any(a[:1] != ["advance"] for a in attempts)
                           or not any(line.startswith("FTTS_AUDIT QUIESCENT ") for line in lines)):
                         raise ValueError(f"{mode}: unexpected sender cast outcome: {attempts}")
-            if model.samefile(stored) or model.samefile(null):
+            if model.samefile(stored) or model.samefile(null) or model.samefile(cast_fault):
                 for mode in ("full", "online"):
                     attempts = [line.split()[7:] for line in (out / (mode + ".scoped")).read_text().splitlines()
                                 if line.startswith("FTTS_AUDIT ATTEMPT ")]
                     expected = [["fault", "assertion"]]
-                    if model.samefile(stored):
+                    if model.samefile(stored) or model.samefile(cast_fault):
                         expected.insert(0, ["advance", "2_0"])
                     if attempts != expected:
                         raise ValueError(f"{mode}: wrong receiver or fault order: {attempts}")
             fixtures = ["SyntaxVM", "NodeVM", "Projection", "GeneratedAudit"]
             if model.samefile(effects):
                 fixtures.append("ExpressionFault")
-            if any(model.samefile(f) for f in (stored, null, pair)):
+            if any(model.samefile(f) for f in (stored, null, pair, cast_fault, cast_commit)):
                 fixtures.append("StoredReceiverFault")
+            if model.samefile(cast_fault) or model.samefile(cast_commit):
+                fixtures.append("CastReceiverFault")
+            if model.samefile(cast_commit):
+                fixtures.append("CastCommit")
             if model.samefile(choice):
                 fixtures.append("AutomaticFramesNegative")
             for name in fixtures:
                 src = (tests / "fixtures" / f"{name}.lean").read_text()
                 test = out / f"{name}.lean"
-                test.write_text(src.replace("import Journal", "import AriaProofs.Journal"))
+                test.write_text(src.replace("import Journal", "import AriaProofs.Journal")
+                                .replace("import ScalarCppText", "import AriaProofs.ScalarCppText"))
                 subprocess.run(["lake", "env", "lean", test], cwd=project, check=True)
 
 

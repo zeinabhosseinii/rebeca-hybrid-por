@@ -686,9 +686,9 @@ private def bind : List Parameter → List Value → Option Store
     return (⟨"method-param-variable", name⟩, ty, ← ty.store v) :: (← bind rest values)
   | _, _ => none
 
-private def enqueue (receiver : Variable) (name : String) (arguments : List Expr) : Single := fun c m => do
+private def enqueue (receiver : Expr) (name : String) (arguments : List Expr) : Single := fun c m => do
   -- The generated lambda checks the receiver before evaluating argument zero.
-  let (_, targetValue) ← read m.vars receiver
+  let targetValue ← receiver m.vars
   if let .nullActor := targetValue then .error (some .assertion)
   let .actor destination := targetValue | .error none
   let values ← arguments.mapM (fun arg => arg m.vars)
@@ -705,13 +705,66 @@ private def enqueue (receiver : Variable) (name : String) (arguments : List Expr
   else .error (some .queueOverflow)
 
 include ops in
-private theorem null_receiver_first (receiver : Variable) (name : String)
-    (arguments : List Expr) (c : Context) (m : Machine) (ty : Shape)
-    (null : read m.vars receiver = .ok (ty, .nullActor)) :
+private theorem null_receiver_first (receiver : Expr) (name : String)
+    (arguments : List Expr) (c : Context) (m : Machine)
+    (null : receiver m.vars = .ok .nullActor) :
     enqueue receiver name arguments c m = .error (some .assertion) := by
   unfold enqueue
   rw [null]
   rfl
+
+include ops in
+private theorem receiver_fault_first (receiver : Expr) (name : String)
+    (arguments : List Expr) (c : Context) (m : Machine)
+    (fault : receiver m.vars = .error e) :
+    enqueue receiver name arguments c m = .error e := by
+  unfold enqueue
+  rw [fault]
+  rfl
+
+-- After the receiver is evaluated the argument and queue logic depends
+-- only on the resulting reference. This also covers nested actor casts.
+include ops in
+private theorem resolved_receiver (id : Nat) (receiver : Expr) (name : String)
+    (arguments : List Expr) (c : Context) (m : Machine)
+    (resolved : receiver m.vars = .ok (.actor id)) :
+    enqueue receiver name arguments c m =
+      enqueue (fun _ => .ok (.actor id)) name arguments c m := by
+  unfold enqueue
+  rw [resolved]
+
+#print axioms receiver_fault_first
+#print axioms resolved_receiver
+
+-- For a cast of sender the runtime class determines both the destination
+-- and whether any argument can be evaluated. No restriction on the payload.
+include ops in
+private theorem cast_sender_send (target actual : String) (sender : Nat)
+    (ty : Json) (name : String) (args : List Expr) (c : Context) (m : Machine)
+    (binding : read m.vars ⟨"reserved-word","sender"⟩ = .ok (.scalar (.ref actual),.actor sender)) :
+    (actorCastExpr target (.arr #[.str "term",.str "sender",.str "reserved-word",ty,
+       .arr #[],.arr #[.str "absent"]]) (fun vs => (read vs ⟨"reserved-word","sender"⟩).map Prod.snd)).map
+      (fun recv => enqueue recv name args c m) =
+    some (if actual = target then enqueue (fun _ => .ok (.actor sender)) name args c m
+          else .error (some .assertion)) := by
+  let recv : Expr := fun vs => do
+    let value ← (read vs ⟨"reserved-word","sender"⟩).map Prod.snd
+    let (.scalar (.ref cls), _) ← read vs ⟨"reserved-word","sender"⟩ | .error none
+    classCast target cls value
+  change some (enqueue recv name args c m) = _
+  have h : recv m.vars = .ok (if actual = target then .actor sender else .nullActor) := by
+    unfold recv
+    rw [binding]
+    exact classCast_exact target actual sender
+  split
+  · rename_i eq
+    rw [if_pos eq] at h
+    rw [resolved_receiver sender _ _ _ _ _ h]
+  · rename_i ne
+    rw [if_neg ne] at h
+    rw [null_receiver_first _ _ _ _ _ h]
+
+#print axioms cast_sender_send
 
 private theorem null_distinct (id : Nat) :
     valueEqual .nullActor (.actor id) = false ∧
@@ -723,13 +776,15 @@ private theorem null_distinct (id : Nat) :
 #print axioms null_receiver_first
 #print axioms null_distinct
 
-private def call (fuel : Nat) (receiver : Variable) (node : Json) : Option Single := do
+private def call (fuel : Nat) (receiver : Option Expr) (node : Json) : Option Single := do
   let [.str "term", .str name, .str scope, _, indices, suffix] ← items node | none
   let [] ← items indices | none
   let [.str "args", .arr args] ← items suffix | none
   let arguments ← args.toList.mapM (expr fuel)
-  if scope == "message-server" then return enqueue receiver name arguments
-  else if receiver == ⟨"reserved-word", "self"⟩ && scope == "built-in-method" && name == "assertion" then
+  if scope == "message-server" then
+    let target := receiver.getD (fun vars => (read vars ⟨"reserved-word", "self"⟩).map Prod.snd)
+    return enqueue target name arguments
+  else if receiver.isNone && scope == "built-in-method" && name == "assertion" then
     let [guardValue] := arguments | none
     return fun _ m => do
       ops.assertOk (← guardValue m.vars >>= flag)
@@ -890,14 +945,10 @@ private def stmt (scope : String) : Nat → Json → Option Command
           (word current >>= fun n => arithmetic update n 1).map .word))
       else return single (discard (← expr (fuel+1) node))
     | [.str "member", receiver, message] =>
-      let [.str "term", .str name, .str receiverScope, _, index, suffix] ← items receiver | none
-      if items index == some [] && items suffix == some [.str "absent"] &&
-          ((name == "self" && receiverScope == "reserved-word") ||
-           ["known-rebec", "method-param-variable", "local-variable", "state-variable"].contains receiverScope) then
-        return single (← call fuel ⟨receiverScope, name⟩ message)
-      else none
+      let target ← expr fuel receiver
+      return single (← call fuel (some target) message)
     | _ =>
-      if let some cmd := call fuel ⟨"reserved-word", "self"⟩ node then return single cmd
+      if let some cmd := call fuel none node then return single cmd
       return single (discard (← expr (fuel+1) node))
 termination_by structural fuel _ => fuel
 

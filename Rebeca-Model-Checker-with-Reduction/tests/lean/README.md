@@ -2049,3 +2049,40 @@ python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs
 The counter test seeds temporary generated sources near the boundaries.
 The normal audit runs use unmodified generated sources. The Lean project
 must contain the mirrored modules, including `AriaProofs.JournalLocalEvidence`.
+
+## Deriving the rank check from the partial graph
+
+`JournalCommitRank.lean` connects the stack traversal in
+`JournalCycleProducer` to the actual `commitRank` table. For any list of
+commit rows, `replay_exact` proves that replay succeeds exactly when the
+recorded partial graph is acyclic. Each scan needs at most one initial pop
+plus one pop per earlier arc, including duplicate targets. For listed
+vertices, `scan_decreases` derives strict descent of the computed rank.
+A full expansion has no outgoing partial arcs.
+
+`Projection.lean` uses `scans_certify` to derive acceptance from projection,
+publication, replay and local comparisons. `scans_preserve` connects the
+result to commit validity and fault preservation. The comparisons still
+check the full transitions, the selected occurrences, frame independence,
+observations and target alignment. This proves a property of the recorded
+graph. Even with adequate memory and state IDs, proving that arbitrary native
+runs satisfy those comparisons and emit complete records remains open.
+
+The replay interpreter evaluates a send receiver before any arguments.
+`JournalCastSend` exercises a successful sender cast. `JournalCastSendFault`
+uses a failed cast with a division by zero in the first argument.
+`CastReceiverFault.lean` checks the C++ lambda tokens in both builds and
+rejects changing the fault in both reports. `JournalCastCommit` adds two
+independent messages. `CastCommit.lean` checks three reduction decisions,
+a two-step assertion path in the full graph and a four-step path to the same
+fault after reduction. The audit records 16 versus 13 attempts, including
+faults. Both executions visit eight live states.
+
+Run the receiver tests with the executable jar and the synchronized Lean
+project, including `AriaProofs.JournalCommitRank` and `AriaProofs.ScalarCppText`.
+
+```sh
+python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs \
+  tests/fixtures/JournalCastSend.rebeca tests/fixtures/JournalCastSendFault.rebeca \
+  tests/fixtures/JournalCastCommit.rebeca
+```

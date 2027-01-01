@@ -1,0 +1,6 @@
+reactiveclass A(3) {
+    A() { self.start(); }
+    msgsrv start() { ((A) sender).check(1); }
+    msgsrv check(int x) { assertion(x == 1); }
+}
+main { A a():(); }
