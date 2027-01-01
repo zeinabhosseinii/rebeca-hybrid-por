@@ -638,9 +638,48 @@ private def actorReferences (c : Context) : Store :=
 
 private abbrev Single := Context → Machine → Eval Machine
 
+-- The store is a stack. A declaration in a nested C++ block may hide
+-- another local with the same AST label, even with a different type.
+private def assignFirst (key : Variable) (value : Value) : Store → Store
+  | [] => []
+  | row :: rest =>
+    if row.1 == key then (row.1, row.2.1, value) :: rest
+    else row :: assignFirst key value rest
+
 private def write (key : Variable) (value : Value) (machine : Machine) : Machine :=
-  { machine with vars := machine.vars.map fun row =>
-      if row.1 == key then (key, row.2.1, value) else row }
+  { machine with vars := assignFirst key value machine.vars }
+
+private theorem assign_size (key : Variable) (v : Value) (xs : Store) :
+    (assignFirst key v xs).length = xs.length := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp only [assignFirst]; split <;> simp [ih]
+
+private def leave (depth : Nat) (xs : Store) := xs.drop (xs.length - depth)
+
+-- A write anywhere below new bindings survives the end of the block.
+private theorem outer_write (key : Variable) (v : Value) (locals outer : Store)
+    (free : ∀ x ∈ locals, (x.1 == key) = false) :
+    leave outer.length (assignFirst key v (locals ++ outer)) = assignFirst key v outer := by
+  have eq : assignFirst key v (locals ++ outer) = locals ++ assignFirst key v outer := by
+    induction locals with
+    | nil => rfl
+    | cons x xs ih =>
+      simp only [List.cons_append,assignFirst,free x (by simp),Bool.false_eq_true,if_false]
+      rw [ih (fun y hy => free y (by simp [hy]))]
+  rw [eq]
+  simp [leave,assign_size]
+
+private theorem shadow_write (key : Variable) (ty : Shape) (old v : Value) (outer : Store) :
+    leave outer.length (assignFirst key v ((key,ty,old)::outer)) = outer := by
+  have same : (key == key) = true := by
+    cases key with
+    | mk s n => change ((s == s) && (n == n)) = true; simp
+  have depth : outer.length + 1 - outer.length = 1 := by omega
+  simp [assignFirst,same,leave,depth]
+
+#print axioms outer_write
+#print axioms shadow_write
 
 private def checkedStore (c : Context) (ty : Shape) (v : Value) : Eval Value := do
   if let .scalar (.ref cls) := ty then
@@ -674,7 +713,7 @@ private def assignment (fuel : Nat) (target : Json) (change : Value → Expr) : 
 private def addDeclarations (c : Context) (rows : List (Variable × Shape × Expr)) (machine : Machine) :
     Eval Machine :=
   rows.foldlM (fun m (key, ty, initValue) => do
-    if m.vars.any (fun row => row.1 == key) then .error none
+    if key.scope != "local-variable" && m.vars.any (fun row => row.1 == key) then .error none
     else
       let v ← initValue m.vars
       let stored ← checkedStore c ty v
@@ -864,8 +903,7 @@ private theorem selectCommands_exact (cmds : List Single) (c : Context) (m : Mac
 
 private def withBlockScope (command : Command) : Command := fun c before =>
   (command c before).map fun result => result.map fun after =>
-    { after with vars := after.vars.filter (fun row =>
-      row.1.scope != "local-variable" || before.vars.any (fun old => old.1 == row.1)) }
+    { after with vars := leave before.vars.length after.vars }
 
 private def chooseBranch (condition : Expr) (yes no : Command) : Command := fun c machine =>
   match condition machine.vars >>= flag with

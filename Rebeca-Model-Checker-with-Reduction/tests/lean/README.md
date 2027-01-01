@@ -2086,3 +2086,48 @@ python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs \
   tests/fixtures/JournalCastSend.rebeca tests/fixtures/JournalCastSendFault.rebeca \
   tests/fixtures/JournalCastCommit.rebeca
 ```
+
+## Worklist coverage and reordering on native reports
+
+Use `AriaReport.audit methods ast full online` in `JournalReport.lean`. The
+inputs are the projected method listings, the exported model and the two
+scoped audit logs. A successful result contains a `Witness`. The proof of
+`Witness.guarantee` derives all of the following facts.
+
+* The reported visit order covers exactly the reachable live reference states.
+  The full edge list matches the reference up to permutation, with duplicates.
+* Every recorded partial decision satisfies `CommitValid`. The observation
+  treats live states uniformly and distinguishes all nine failure categories.
+* Each failure is reachable in the reference exactly when it is reachable
+  in the recorded online graph. No missing online edges are filled in.
+
+`region_exact` proves both directions of the bounded omitted closure for
+arbitrary finite edge lists. The table checks compare dispatch outcomes at
+each state and the result of moving an omitted edge across a selected branch.
+`silent` derives invisibility from successful trial targets and preservation
+of the outcome of the last omitted edge. `Witness.reorder` moves a later
+chosen step to the front, keeping the entire omitted action sequence,
+the observations and the exact final state. Both paths use actual edges,
+without stationary fault loops. This is the directional independence
+condition needed for the reduction. It does not imply unrestricted pairwise
+commutativity or invisibility for arbitrary state predicates.
+
+The theorem concerns decoded reports. Its scope depends on projection,
+worklist replay, publication, acyclicity and local transition checks.
+An unconditional generator proof still requires a refinement from Java
+compilation and native execution to those facts for every admitted model.
+Adequate resources and ID capacity alone do not supply that refinement.
+
+The regression uses a shadowed local with two nondeterministic values.
+Leaving the block restores the outer binding and preserves the assignment
+to a different outer variable. The two branches produce an assertion and
+a drained queue, respectively. The generated full and online runs have
+4 and 3 live states, 5 and 3 native transitions, and 7 and 4 audit edges
+including terminal failures. The test rejects a missing fault, an invalid
+trial target, a missing commit and a broken commutation square.
+
+```sh
+python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs \
+  tests/fixtures/JournalScopedChoice.rebeca tests/fixtures/JournalChoiceCommit.rebeca
+python3 tests/check_deep_projection.py ~/Desktop/ARIA-Lean-Proofs
+```

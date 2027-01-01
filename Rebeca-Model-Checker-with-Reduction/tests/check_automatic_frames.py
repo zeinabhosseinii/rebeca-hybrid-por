@@ -13,12 +13,12 @@ from run_cycle_barriers import ROOT
 
 def main(project, models):
     tests = ROOT / "tests"
-    for module in ("JournalCommitRank", "JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
+    for module in ("JournalReport", "JournalCommitRank", "JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
                    "JournalProjection", "JournalTypeVM", "JournalLocalEvidence", "JournalSyntaxCodec", "JournalNodeVM", "JournalSyntaxVM"):
         mirror = (project / "AriaProofs" / f"{module}.lean").read_text()
         if mirror.replace("import AriaProofs.", "import ") != (tests / "lean" / f"{module}.lean").read_text():
             raise ValueError(f"Stale Lean mirror for {module}")
-    subprocess.run(["lake", "build", "AriaProofs.JournalCommitRank",
+    subprocess.run(["lake", "build", "AriaProofs.JournalReport",
                     "AriaProofs.JournalNodeVM", "AriaProofs.JournalSyntaxVM",
                     "AriaProofs.JournalWorklistReplay", "AriaProofs.ScalarCppText"], cwd=project, check=True)
     choice = tests / "fixtures/JournalChoiceCommit.rebeca"
@@ -30,8 +30,9 @@ def main(project, models):
     cast = tests / "fixtures/JournalCastSend.rebeca"
     cast_fault = tests / "fixtures/JournalCastSendFault.rebeca"
     cast_commit = tests / "fixtures/JournalCastCommit.rebeca"
+    scoped = tests / "fixtures/JournalScopedChoice.rebeca"
     for model in models or [tests / "fixtures/JournalPair.rebeca", choice, stored, null, pair,
-                            effects, sender, cast, cast_fault, cast_commit]:
+                            effects, sender, cast, cast_fault, cast_commit, scoped]:
         print(model, flush=True)
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "run"
@@ -66,6 +67,8 @@ def main(project, models):
                 fixtures.append("CastReceiverFault")
             if model.samefile(cast_commit):
                 fixtures.append("CastCommit")
+            if model.samefile(scoped):
+                fixtures.append("ScopedChoice")
             if model.samefile(choice):
                 fixtures.append("AutomaticFramesNegative")
             for name in fixtures:

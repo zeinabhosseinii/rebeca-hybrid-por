@@ -33,7 +33,7 @@ instance (c : Capture) (obs : Nat → Nat) : Decidable (Local c obs) := by
   unfold Local Factors
   infer_instance
 
-private theorem mem_unique (n : Nat) (xs : List Nat) :
+theorem mem_unique (n : Nat) (xs : List Nat) :
     n ∈ xs.eraseDups ↔ n ∈ xs := by
   have loop (ys acc : List Nat) : n ∈ List.eraseDups.loop ys acc ↔ n ∈ ys ∨ n ∈ acc := by
     induction ys generalizing acc with

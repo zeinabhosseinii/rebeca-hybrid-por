@@ -1,4 +1,4 @@
-import JournalCommitRank
+import JournalReport
 namespace ProjectionTest
 open AriaAutomaticFrames AriaProjection
 def methods : Methods :=
@@ -8,14 +8,14 @@ def ast := include_str "Model.json"
 def full := include_str "full.scoped"
 def online := include_str "online.scoped"
 def parsed := readProjected methods ast full online
--- Establish the rank side of Local by replaying the incremental cycle
--- checks, without asking native_decide for certificate acceptance.
-def capture := parsed.get (by native_decide)
+-- Evaluate only the native log reader and finite comparisons. An invalid
+-- report fails the first theorem, with no unchecked Option.get on the data.
+theorem audited : Nonempty (AriaReport.Witness methods ast full online) :=
+  AriaReport.audit_exact.mp (by native_decide)
 theorem accepted :
     (AriaLocalEvidence.certify methods ast full online (fun _ => 0)).isSome = true := by
-  have log : AriaCommitRank.replay [] capture.graphs.rows = true := by native_decide
-  exact AriaCommitRank.scans_certify (c := capture) (Option.some_get _).symm
-    (by native_decide) (AriaCommitRank.replay_scans log).choose_spec (by native_decide)
+  obtain ⟨w⟩ := audited
+  exact w.guarantee.1
 theorem evidence : ∃ c, parsed = some c ∧ Evidence c (fun _ => 0) := by
   obtain ⟨⟨c,h,_,ev⟩,_⟩ := Option.isSome_iff_exists.mp accepted
   exact ⟨c,h,ev⟩
