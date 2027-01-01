@@ -14,12 +14,16 @@ from run_cycle_barriers import ROOT
 
 def main(project, models):
     tests = ROOT / "tests"
-    for module in ("JournalInitializer", "JournalReport", "JournalCommitRank", "JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
-                   "JournalProjection", "JournalTypeVM", "JournalLocalEvidence", "JournalSyntaxCodec", "JournalNodeVM", "JournalSyntaxVM"):
+    for module in (
+        "JournalQueueProducer", "JournalInitializer", "JournalReport", "JournalCommitRank",
+        "JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
+        "JournalProjection", "JournalTypeVM", "JournalLocalEvidence", "JournalSyntaxCodec",
+        "JournalNodeVM", "JournalSyntaxVM",
+    ):
         mirror = (project / "AriaProofs" / f"{module}.lean").read_text()
         if mirror.replace("import AriaProofs.", "import ") != (tests / "lean" / f"{module}.lean").read_text():
             raise ValueError(f"Stale Lean mirror for {module}")
-    subprocess.run(["lake", "build", "AriaProofs.JournalReport",
+    subprocess.run(["lake", "build", "AriaProofs.JournalQueueProducer", "AriaProofs.JournalReport",
                     "AriaProofs.JournalNodeVM", "AriaProofs.JournalSyntaxVM",
                     "AriaProofs.JournalWorklistReplay", "AriaProofs.ScalarCppText"], cwd=project, check=True)
     choice = tests / "fixtures/JournalChoiceCommit.rebeca"
@@ -33,8 +37,9 @@ def main(project, models):
     cast_commit = tests / "fixtures/JournalCastCommit.rebeca"
     scoped = tests / "fixtures/JournalScopedChoice.rebeca"
     outer = tests / "fixtures/JournalOuterInitializer.rebeca"
+    queue = tests / "fixtures/JournalQueueProducer.rebeca"
     for model in models or [tests / "fixtures/JournalPair.rebeca", choice, stored, null, pair,
-                            effects, sender, cast, cast_fault, cast_commit, scoped, outer]:
+                            effects, sender, cast, cast_fault, cast_commit, scoped, outer, queue]:
         print(model, flush=True)
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "run"
@@ -60,7 +65,9 @@ def main(project, models):
                         expected.insert(0, ["advance", "2_0"])
                     if attempts != expected:
                         raise ValueError(f"{mode}: wrong receiver or fault order: {attempts}")
-            fixtures = ["SyntaxVM", "NodeVM", "Projection", "GeneratedAudit"]
+            fixtures = ["SyntaxVM", "NodeVM", "Projection", "QueueProducer", "GeneratedAudit"]
+            if model.samefile(queue):
+                fixtures.append("QueueFaults")
             if model.samefile(effects):
                 fixtures.append("ExpressionFault")
             if any(model.samefile(f) for f in (stored, null, pair, cast_fault, cast_commit)):

@@ -2167,3 +2167,44 @@ Run from the checker directory after building the executable jar with JDK 17.
 python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs \
   tests/fixtures/JournalOuterInitializer.rebeca
 ```
+
+### From local publications to worklist completion
+
+`JournalQueueProducer.lean` separates two questions. Does a finite
+worklist finish with the right paths when expansion of each state is
+correct? Do the actual Java and C++ programs always supply those rows?
+
+* `worklist_total` answers the first question for every successfully
+  constructed reference graph. Its inputs include a function giving
+  the emitted row at each state. Each row must be a permutation of the
+  reference row, including duplicate occurrences and all fault edges.
+  The scheduler may prefer any pending ID at each step. Removing the
+  expanded ID from a finite inventory bounds the number of pops by the
+  number of live IDs. The theorem produces a terminating run, a list
+  without duplicate visits, and equivalence of finite labeled paths.
+  It needs no successful certificate or registered-state coverage.
+* `full_report` connects the decoded ID registry and visit log to this
+  argument. Registry coverage and the length check in reconstruction
+  bound the number of visits from below. Freshness and closure bound
+  it from above. This derives the permutation, the grouping of rows,
+  acceptance by `checkOrder` and the permutation of full transitions.
+* `accepted` derives report acceptance and preservation of every fault
+  from `LocalRun`. The remaining obligations include AST and log decoding,
+  coverage of the ID registry, the row correspondence, scheduling and
+  publication facts, the transition tables of online decisions and the
+  cycle scans. The modeled queue operates on decoded identifiers.
+  Universal production of these facts by the native programs remains open.
+
+The generic `QueueProducer.lean` fixture gets rows from the two native logs.
+It does not use the verdict of `audit` or `checkOrder` to construct
+`LocalRun`. The separate `QueueFaults.lean` regression keeps two equal
+successors, a self-loop, an assertion, queue overflow and deadlock.
+One real partial decision leaves 7 of 13 audit edges. These counts
+include faults and omit the initial state insertion. The native counters
+are 5 and 9, including that insertion and excluding terminal failures.
+The mutation tests remove one record at a time and check rejection.
+
+```sh
+python3 tests/check_automatic_frames.py ~/Desktop/ARIA-Lean-Proofs \
+  tests/fixtures/JournalQueueProducer.rebeca
+```

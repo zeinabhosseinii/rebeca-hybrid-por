@@ -1,0 +1,20 @@
+// Two different leaves share one successor. One returns to the current
+// state. The final two leaves must both be recorded as terminal failures.
+reactiveclass Probe(2) {
+    Probe() { self.check(); }
+    msgsrv check() {
+        int branch = ?(0, 1, 2, 3, 4);
+        if (branch == 2) { self.check(); }
+        assertion(branch != 3);
+        if (branch == 4) {
+            self.check();
+            self.check();
+            self.check();
+        }
+    }
+}
+reactiveclass Peer(2) {
+    Peer() { self.tick(); }
+    msgsrv tick() {}
+}
+main { Peer peer():(); Probe probe():(); }

@@ -2231,6 +2231,40 @@ private theorem seed_bounds (bs : List (Eval World)) (ws : List World)
         · cases first; exact Nat.le_trans fits more
         · exact old a t tail
 
+-- The ledger of live identifiers is dense, including a virtual constructor
+-- root or a terminal initialization failure. No trace assumptions are needed.
+theorem model_ids_distinct
+    (built : model exported fuel = some (states, frames, reference)) :
+    states.Nodup := by
+  unfold model modelWith modelFrom at built
+  cases parsed : program exported with
+  | none => simp [parsed] at built
+  | some p =>
+    simp only [parsed, Bind.bind, Option.bind] at built
+    split at built
+    · contradiction
+    · contradiction
+    · cases built; simp
+    · rename_i initial _
+      cases done : explore p fuel ⟨[initial], [], []⟩ with
+      | none => simp [done] at built
+      | some result =>
+        simp only [done, Option.bind_some] at built
+        cases built
+        exact List.nodup_range
+    · cases seeded : seedWorlds p.initial [] with
+      | none => simp [seeded] at built
+      | some pair =>
+        obtain ⟨seeds, edges⟩ := pair
+        cases done : explore p fuel ⟨seeds, [], []⟩ with
+        | none => simp [seeded, done] at built
+        | some result =>
+          simp only [seeded, done, Option.bind_some] at built
+          cases built
+          exact List.nodup_range
+
+#print axioms model_ids_distinct
+
 theorem model_closed
     (built : model exported fuel = some (states, frames, reference)) :
     0 ∈ states ∧ ∀ e ∈ edgesOf states reference, e.2.2 ∈ auditVertices states := by
