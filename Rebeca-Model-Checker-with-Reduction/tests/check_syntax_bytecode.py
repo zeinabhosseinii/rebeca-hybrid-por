@@ -1,4 +1,4 @@
-"""Extract the compiled list walker from the exact audit class used in replay."""
+"""Extract projection methods and resolve the dimensions callback before normalization."""
 import re
 import subprocess
 import sys
@@ -32,10 +32,29 @@ def check_projection(text):
         raise ValueError(f"projectSyntax getter sequence changed: {actual}")
 
 
+def check_dimensions(text, verbose):
+    marker = "private static com.google.gson.JsonArray projectType("
+    body = text.split(marker)[1].split("\n\n", 1)[0]
+    targets = re.findall(r"// InvokeDynamic #(\d+):accept:\(Lcom/google/gson/JsonArray;\)Ljava/util/function/Consumer;", body)
+    if len(targets) != 1:
+        raise ValueError("ambiguous dimension callback")
+    table = verbose.partition("\nBootstrapMethods:\n")[2]
+    pattern = (rf"^  {targets[0]}: #\d+ REF_invokeStatic java/lang/invoke/LambdaMetafactory\.metafactory:[^\n]+\n"
+               r"    Method arguments:\n"
+               r"      #\d+ \(Ljava/lang/Object;\)V\n"
+               r"      #\d+ REF_invokeVirtual com/google/gson/JsonArray\.add:\(Ljava/lang/Number;\)V\n"
+               r"      #\d+ \(Ljava/lang/Integer;\)V$")
+    if len(re.findall(pattern, table, re.MULTILINE)) != 1:
+        raise ValueError("projectType must append dimensions as numbers in encounter order")
+
+
 def extract(directory):
     text = subprocess.check_output(
         ["javap", "-p", "-c", "-classpath", str(directory), "HandlerAstAudit"], text=True)
     check_projection(text)
+    verbose = subprocess.check_output(
+        ["javap", "-p", "-v", "-classpath", str(directory), "HandlerAstAudit"], text=True)
+    check_dimensions(text, verbose)
     for name in ("syntaxList", "node", "projectSyntax", "projectType"):
         save_method(text, directory, name)
 

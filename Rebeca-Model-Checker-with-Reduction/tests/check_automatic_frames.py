@@ -14,11 +14,11 @@ from run_cycle_barriers import ROOT
 def main(project, models):
     tests = ROOT / "tests"
     for module in ("JournalAutomaticFrames", "JournalFrameIndependence", "JournalJavaArraySend",
-                   "JournalProjection", "JournalSyntaxCodec", "JournalNodeVM", "JournalSyntaxVM"):
+                   "JournalProjection", "JournalTypeVM", "JournalSyntaxCodec", "JournalNodeVM", "JournalSyntaxVM"):
         mirror = (project / "AriaProofs" / f"{module}.lean").read_text()
         if mirror.replace("import AriaProofs.", "import ") != (tests / "lean" / f"{module}.lean").read_text():
             raise ValueError(f"Stale Lean mirror for {module}")
-    subprocess.run(["lake", "build", "AriaProofs.JournalProjection",
+    subprocess.run(["lake", "build", "AriaProofs.JournalTypeVM",
                     "AriaProofs.JournalNodeVM", "AriaProofs.JournalSyntaxVM"], cwd=project, check=True)
     choice = tests / "fixtures/JournalChoiceCommit.rebeca"
     stored = tests / "fixtures/JournalStoredActor.rebeca"

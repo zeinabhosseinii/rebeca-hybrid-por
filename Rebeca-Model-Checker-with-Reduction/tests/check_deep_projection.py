@@ -40,7 +40,7 @@ def main(project, work):
                 or b"fault assertion" not in run.stderr):
             raise ValueError(f"{mode}: expected an audited assertion failure")
         (work / f"{mode}.scoped").write_bytes(run.stderr)
-    subprocess.run(["lake", "build", "AriaProofs.JournalProjection",
+    subprocess.run(["lake", "build", "AriaProofs.JournalTypeVM",
                     "AriaProofs.JournalNodeVM", "AriaProofs.JournalSyntaxVM"], cwd=project, check=True)
     for name in ("SyntaxVM", "NodeVM", "SyntaxCodec", "Projection"):
         test = work / f"{name}.lean"
